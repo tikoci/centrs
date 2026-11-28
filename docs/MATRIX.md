@@ -174,8 +174,9 @@ maintainer adds it here.
 
 1. **CI cleanup** (in progress): docs-only CI, unit on every OS, the nightly
    CHR channel sweep and the main-health gate landed in #631, and snapshot CHR
-   reuse within a file in #612 PR 1. Left: #612 PR 2 (cross-file CHR reuse),
-   designed for the nightly, and a hermetic integration tier (#654).
+   reuse within a file in #612 PR 1, and a stopgap hermetic integration tier
+   in #679 (#654). Left: #612 PR 2 (cross-file CHR reuse), designed for the
+   nightly.
 2. **Transport selection**, the first work on `0.2.0-next`. native-api becomes
    the default for `retrieve`, `api` and `execute`. Automatic selection falls
    back to the next available transport and reports each hop; a pinned `--via`
@@ -221,11 +222,13 @@ that keeps growing is being used as an issue.
 - **Lean, `centrs.db`:** SQLite, derived, deletable and secret-free; no code
   path depends on it. First tables: `seen` facts from MNDP, ARP and ping. A
   session log records verb, target and error code only until redaction exists.
-- **In progress elsewhere:** the TIKOCI-wide `tikoci-home` skill
-  ([tikoci.github.io#24](https://github.com/tikoci/tikoci.github.io/pull/24),
-  in review) is where this theme's layout is being aligned across tools: user
-  and project scopes under `.tikoci/`, and trust for `local/`. The leans
-  above follow it once it lands; centrs' review points live on that PR.
+- **House standard:** the TIKOCI-wide
+  [`tikoci-home`](https://tikoci.dev/house/skills/tikoci-home/SKILL.md)
+  skill sets the layout this theme aligns to: user and project scopes under
+  `.tikoci/`, and trust for `local/`. centrs adopts its `user` and `sandbox`
+  profiles first; `TIKOCI_SANDBOX` then replaces the test preloads' CDB and
+  `centrs.env` overrides (#550, #654). `project`, `project-data` and `names`
+  follow together as this theme.
 - **Ready when:** now. It adds a settings layer, so the constitution changes
   first.
 - **Absorbed:** #92, #160.

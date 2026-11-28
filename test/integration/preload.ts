@@ -15,50 +15,39 @@
  * after the last file of the `bun test` process, whether that process runs one
  * file (the QA loop) or the whole directory (`bun run test:integration`).
  *
- * And it gives the tier a hermetic HOME (#654), the integration twin of
- * `test/unit/preload.ts`: an encrypted CDB or a `centrs.env` in the
- * developer's real `~/.config/tikoci`, or one exported as `CENTRS_CDB_FILE`,
- * must not reach a test. quickchr keeps its
- * image cache and machine state under HOME, so its data dir is pinned to the
- * real path first; otherwise every run would download a fresh image into the
- * sandbox, and its sockets would outgrow the 108-byte Unix path limit.
+ * And it keeps the developer's own CDB and `centrs.env` out of the tier
+ * (#654): an encrypted CDB at the default path failed tests with
+ * `cdb/password-required`, and a plaintext one or a `centrs.env` could change
+ * resolution silently. This is the stopgap until centrs adopts
+ * `TIKOCI_SANDBOX` (tikoci-home): it sets centrs' own overrides and keeps the
+ * real HOME, so quickchr finds its image cache and machines as usual.
+ * `CENTRS_CDB_FILE` names an empty CDB made per run, because an explicit CDB
+ * file is never created implicitly the way the default one is. A test that
+ * sets HOME to get a fresh default CDB uses that one instead in this tier.
  * `Bun.env`, `runCli` and child processes (`cli-process.ts` passes
- * `process.env` down) all see the sandbox. Bun fixes `os.homedir()` at
- * startup, so a test that hands centrs its own env map must still include a
- * HOME — use `HERMETIC_ENV` (`../unit/hermetic-env.ts`), never a bare `{}`.
+ * `process.env` down) all see the overrides. A test that hands centrs its own
+ * env map gets none of this; it passes `HERMETIC_ENV`
+ * (`../unit/hermetic-env.ts`), never a bare `{}`.
  */
 
 import { afterAll } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { prefetch } from "../../scripts/chr-prefetch.ts";
+import { encodeOpenWinBoxCdb } from "../../src/data/winbox-cdb.ts";
 import { disposeProcessChrReuse, isChrIntegrationEnabled } from "./chr.ts";
 
 if (isChrIntegrationEnabled()) {
-	// quickchr's own rule (`getDataDir` in its `state.ts`, not exported):
-	// QUICKCHR_DATA_DIR, else the local app-data dir on Windows, else
-	// HOME || USERPROFILE. Resolved to an absolute path, so a relative HOME
-	// still names one registry for every process, whatever its cwd.
-	if (!process.env["QUICKCHR_DATA_DIR"] && process.platform !== "win32") {
-		process.env["QUICKCHR_DATA_DIR"] = resolve(
-			process.env["HOME"] || process.env["USERPROFILE"] || "",
-			".local",
-			"share",
-			"quickchr",
-		);
-	}
-	const sandbox = mkdtempSync(join(tmpdir(), "centrs-int-home-"));
-	process.env["HOME"] = sandbox;
-	process.env["XDG_CONFIG_HOME"] = join(sandbox, ".config");
-	// A shell-exported CDB choice would reach the developer's CDB past the
-	// sandbox. Tests that need a CDB pass `--cdb-file` / `cdbFile` themselves.
-	for (const key of [
-		"CENTRS_CDB_FILE",
-		"CENTRS_CDB_PASSWORD",
-		"CENTRS_CDB_PASSWORD_FILE",
-	])
-		delete process.env[key];
+	// An empty, unencrypted CDB per run, removed after the last file.
+	const scratch = mkdtempSync(join(tmpdir(), "centrs-int-"));
+	const cdbFile = join(scratch, "winbox.cdb");
+	writeFileSync(cdbFile, encodeOpenWinBoxCdb([]), { mode: 0o600 });
+	process.env["CENTRS_CDB_FILE"] = cdbFile;
+	process.env["CENTRS_SKIP_ENV_FILE"] = "1";
+	// A shell-exported CDB key would encrypt or unlock the run's CDB.
+	delete process.env["CENTRS_CDB_PASSWORD"];
+	delete process.env["CENTRS_CDB_PASSWORD_FILE"];
 
 	try {
 		console.error(await prefetch());
@@ -70,6 +59,6 @@ if (isChrIntegrationEnabled()) {
 
 	afterAll(async () => {
 		await disposeProcessChrReuse();
-		rmSync(sandbox, { recursive: true, force: true });
+		rmSync(scratch, { recursive: true, force: true });
 	}, 120_000);
 }
