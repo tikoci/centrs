@@ -12,10 +12,27 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { encodeOpenWinBoxCdb } from "../../src/data/winbox-cdb.ts";
 import { runCliProcess } from "./cli-process.ts";
+
+/**
+ * A throwaway empty CDB, named with `CENTRS_CDB_FILE` so it wins over both the
+ * default path and the CHR tier's per-run CDB (#654). Setting HOME would not
+ * do it there, and tikoci-home says tests should not need to change HOME.
+ * centrs never creates an explicit CDB file, so this writes an empty one.
+ */
+async function emptyCdbEnv(): Promise<{
+	dir: string;
+	env: Record<string, string>;
+}> {
+	const dir = await mkdtemp(join(tmpdir(), "centrs-smoke-cdb-"));
+	const cdbFile = join(dir, "winbox.cdb");
+	await writeFile(cdbFile, encodeOpenWinBoxCdb([]), { mode: 0o600 });
+	return { dir, env: { CENTRS_CDB_FILE: cdbFile } };
+}
 
 interface Envelope {
 	ok: boolean;
@@ -99,12 +116,10 @@ describe("CLI smoke (real subprocess, no network)", () => {
 		);
 	});
 
-	test("devices CDB round-trip: add → list → show → remove (temp HOME)", async () => {
-		// A fresh CDB at the *default* path auto-creates on first use, so pointing
-		// HOME at a temp dir gives a throwaway default CDB — the round-trip touches
-		// no real CDB and no router.
-		const home = await mkdtemp(join(tmpdir(), "centrs-smoke-home-"));
-		const env = { HOME: home };
+	test("devices CDB round-trip: add → list → show → remove (temp CDB)", async () => {
+		// A throwaway CDB of its own: the round-trip touches no real or shared
+		// CDB and no router.
+		const { dir, env } = await emptyCdbEnv();
 		const target = "192.0.2.99";
 		try {
 			const add = await runCliProcess({
@@ -161,15 +176,15 @@ describe("CLI smoke (real subprocess, no network)", () => {
 			expect(remove.exitCode).toBe(0);
 			expect(parseEnvelope(remove.stdoutText).ok).toBe(true);
 		} finally {
-			await rm(home, { recursive: true, force: true });
+			await rm(dir, { recursive: true, force: true });
 		}
 	});
 
 	test("terminal MAC over --via ssh with no CDB record errors + tips L2 (JG-01)", async () => {
-		// A temp HOME means the default CDB has no record for the MAC, so the
-		// IP-transport (ssh) MAC→IP resolution fails hermetically — no router, no
-		// ARP opt-in. The tip must lead with the L2 alternative.
-		const home = await mkdtemp(join(tmpdir(), "centrs-smoke-home-"));
+		// An empty CDB has no record for the MAC, so the IP-transport (ssh)
+		// MAC→IP resolution fails hermetically — no router, no ARP opt-in. The
+		// tip must lead with the L2 alternative.
+		const { dir, env } = await emptyCdbEnv();
 		try {
 			const res = await runCliProcess({
 				args: [
@@ -181,7 +196,7 @@ describe("CLI smoke (real subprocess, no network)", () => {
 					"admin",
 					"--json",
 				],
-				env: { HOME: home },
+				env,
 			});
 			expect(res.exitCode).toBe(1);
 			const envelope = parseEnvelope(res.stderrText);
@@ -189,23 +204,23 @@ describe("CLI smoke (real subprocess, no network)", () => {
 			expect(envelope.error?.code).toBe("target/mac-unresolved");
 			expect(res.stderrText).toContain("--via mac-telnet");
 		} finally {
-			await rm(home, { recursive: true, force: true });
+			await rm(dir, { recursive: true, force: true });
 		}
 	});
 
 	test("--user and -u are accepted aliases for --username (JG-23)", async () => {
-		// A temp HOME keeps the default CDB empty, so the missing-target tip is
-		// deterministic and no real inventory leaks into the assertion. With neither
+		// An empty CDB of its own keeps the missing-target tip
+		// deterministic, with no real inventory in the assertion. With neither
 		// a target nor a command, `execute` leads with the missing-target error — but
 		// the alias still has to be *parsed* (consuming "admin") to get there;
 		// otherwise "admin" is read as the target and we'd hit the missing-command
 		// error instead. So the missing-target code path itself proves the alias.
-		const home = await mkdtemp(join(tmpdir(), "centrs-smoke-home-"));
+		const { dir, env } = await emptyCdbEnv();
 		try {
 			for (const alias of ["--user", "-u"]) {
 				const res = await runCliProcess({
 					args: ["execute", alias, "admin", "--json"],
-					env: { HOME: home },
+					env,
 				});
 				expect(res.exitCode).toBe(1);
 				const envelope = parseEnvelope(res.stderrText);
@@ -216,7 +231,7 @@ describe("CLI smoke (real subprocess, no network)", () => {
 				expect(res.stderrText).toContain("tip/no-devices");
 			}
 		} finally {
-			await rm(home, { recursive: true, force: true });
+			await rm(dir, { recursive: true, force: true });
 		}
 	});
 
@@ -349,25 +364,25 @@ describe("CLI smoke (real subprocess, no network)", () => {
 	});
 
 	test("api with no <router> tips toward discover/devices", async () => {
-		const home = await mkdtemp(join(tmpdir(), "centrs-smoke-home-"));
+		const { dir, env } = await emptyCdbEnv();
 		try {
-			const res = await runCliProcess({ args: ["api"], env: { HOME: home } });
+			const res = await runCliProcess({ args: ["api"], env });
 			expect(res.exitCode).toBe(1);
 			expect(res.stderrText).toContain("requires a <router>");
 			expect(res.stderrText).toContain("tip/no-devices");
 		} finally {
-			await rm(home, { recursive: true, force: true });
+			await rm(dir, { recursive: true, force: true });
 		}
 	});
 
 	test("a missing <router> tips toward discover/devices (terminal, JG-?)", async () => {
-		// Empty HOME ⇒ empty registry ⇒ the tip points at `discover --save`. This is
+		// Empty CDB ⇒ empty registry ⇒ the tip points at `discover --save`. This is
 		// the text path, so it exercises the `Tips:` footer the error renderer adds.
-		const home = await mkdtemp(join(tmpdir(), "centrs-smoke-home-"));
+		const { dir, env } = await emptyCdbEnv();
 		try {
 			const res = await runCliProcess({
 				args: ["terminal"],
-				env: { HOME: home },
+				env,
 			});
 			expect(res.exitCode).toBe(1);
 			expect(res.stderrText).toContain("requires a <router>");
@@ -375,7 +390,7 @@ describe("CLI smoke (real subprocess, no network)", () => {
 			expect(res.stderrText).toContain("tip/no-devices");
 			expect(res.stderrText).toContain("centrs discover --save");
 		} finally {
-			await rm(home, { recursive: true, force: true });
+			await rm(dir, { recursive: true, force: true });
 		}
 	});
 

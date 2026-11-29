@@ -72,7 +72,9 @@ export async function runCliProcess(
 				? Buffer.from(options.stdin)
 				: options.stdin;
 
-	const proc = Bun.spawn(["bun", CLI_ENTRY, ...options.args], {
+	// `--no-env-file`: a checkout `.env` would otherwise put back settings the
+	// CHR preload strips (#654). The dotenv tests (#666) launch directly.
+	const proc = Bun.spawn(["bun", "--no-env-file", CLI_ENTRY, ...options.args], {
 		stdin,
 		stdout: "pipe",
 		stderr: "pipe",
