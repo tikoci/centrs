@@ -12,8 +12,8 @@
  * (`{ ...HERMETIC_ENV, CENTRS_PASSWORD: "x" }`), never by mutation.
  *
  * TODO(tikoci-home `user` profile): once centrs' resolver adopts it, drop the
- * fake HOME here. A map with neither `HOME` nor `TIKOCI_HOME` then has no
- * user scope, while a fake HOME moves the host scope (and, once centrs passes
+ * fake HOME here. A caller-supplied empty map then has no user scope, while a
+ * fake HOME moves the host scope (and, once centrs passes
  * its env on to `QuickCHR.get()`, quickchr's data dir). Both tiers use this.
  */
 export const HERMETIC_ENV: Record<string, string | undefined> = {

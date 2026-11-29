@@ -6,14 +6,17 @@
 - Put long-running, RouterOS-backed, or platform-specific tests under `test/integration/` and wire them through QA or lab workflows. "Platform-specific" includes process-level tests that spawn the real `src/cli.ts` through `cli-process.ts` — including the **network-free** CLI smoke tier (`cli-smoke.test.ts`), which is not CHR-gated and so runs in the fast push/PR gate (`bun test`).
 - Keep fixtures under `test/fixtures/` with clear source/provenance notes.
 - Until centrs adopts `TIKOCI_SANDBOX` (tikoci-home), the preloads keep the
-  developer's CDB and `centrs.env` out of both tiers (#550, #654); the
-  integration preload also drops inherited `CENTRS_*` variables. A test that
-  needs its own empty CDB passes its own `CENTRS_CDB_FILE`, not a fake `HOME`.
+  developer's CDB and `centrs.env` at their default paths out of both tiers
+  (#550, #654). Only the CHR preload also drops inherited `CENTRS_*`
+  variables, so an exported `CENTRS_CDB_FILE` still reaches the fast tier.
+  `runCliProcess` launches with `--no-env-file`, so a checkout `.env` does not
+  put them back. A test that needs its own empty CDB passes its own
+  `CENTRS_CDB_FILE`, not a fake `HOME`.
 - A call that hands centrs its own env map gets none of the preloads' work:
   pass `HERMETIC_ENV` (`test/unit/hermetic-env.ts`) or a map with its own
   `HOME`, never a bare `{}`, which falls back to the real home through
   `os.homedir()`. This holds until centrs' resolver adopts the tikoci-home
-  `user` profile, where a map without `HOME` has no user scope.
+  `user` profile, under which a caller-supplied empty map has no user scope.
 
 ## Device-dependent expectations: declare the split, and prove it on long-term
 

@@ -505,6 +505,9 @@ done or declined. A nit that needs more explanation is an issue.
   sets centrs' overrides; when `TIKOCI_SANDBOX` lands, both should call one
   helper. Only the integration preload drops inherited `CENTRS_*` variables
   today (#654).
+- Test isolation: `test/unit/preload.ts` never removes its `centrs-unit-home-*`
+  sandbox (about 3.7 MB a run); 512 of them filled a `/tmp` quota and failed
+  the fast gate with `cdb/create-failed` (2026-11-29).
 - Test isolation: a unit test that fails on a bare `env: {}` under `test/`
   would enforce the `test/AGENTS.md` rule structurally (#654).
 - `test/integration/api-stream-command.test.ts` fails intermittently in the
