@@ -501,6 +501,12 @@ done or declined. A nit that needs more explanation is an issue.
   contract (#659 phase 4); every page since follows it.
 - `docs/errors/routeros/unknown-path.md` does not say that 0.1.x also used the
   code for a missing item, before #659 split out `routeros/no-such-item`.
+- Test isolation: the unit preload fakes HOME and the integration preload
+  sets centrs' overrides; when `TIKOCI_SANDBOX` lands, both should call one
+  helper. Only the integration preload drops inherited `CENTRS_*` variables
+  today (#654).
+- Test isolation: a unit test that fails on a bare `env: {}` under `test/`
+  would enforce the `test/AGENTS.md` rule structurally (#654).
 - `test/integration/api-stream-command.test.ts` fails intermittently in the
   unit tier: its fake server sends "Invalid RouterOS API length descriptor
   0xfb" (1 of 7 local runs, 2026-11-05).
