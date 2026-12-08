@@ -10,6 +10,11 @@
  * `CENTRS_SKIP_ENV_FILE` so the config tier stays skipped even if a future
  * path scheme stops deriving from HOME. Extend per test with a spread
  * (`{ ...HERMETIC_ENV, CENTRS_PASSWORD: "x" }`), never by mutation.
+ *
+ * TODO(tikoci-home `user` profile): once centrs' resolver adopts it, drop the
+ * fake HOME here. A caller-supplied empty map then has no user scope, while a
+ * fake HOME moves the host scope (and, once centrs passes
+ * its env on to `QuickCHR.get()`, quickchr's data dir). Both tiers use this.
  */
 export const HERMETIC_ENV: Record<string, string | undefined> = {
 	CENTRS_SKIP_ENV_FILE: "1",
