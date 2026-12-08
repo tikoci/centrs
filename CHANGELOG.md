@@ -36,6 +36,15 @@ publish `0.2.0-next.<run_number>` to `@next`; `@latest` stays on 0.1.10.
 
 ### Changed
 
+- **`@tikoci/quickchr` range is `>=0.5.4 <1`** (#687), not `^0.5.4`, which
+  on 0.x stopped at 0.6.0. Installed next to quickchr 0.6 or later, centrs
+  used to get its own nested 0.5.x copy, and `--quickchr` read machines
+  through that copy. With quickchr 0.8's new credential store, `--via
+  rest-api` then failed on `--secure-login` machines
+  (`quickchr/unsupported-via`). centrs now resolves the quickchr you
+  installed. A descriptor format centrs does not know is still refused
+  (`SUPPORTED_DESCRIPTOR_VERSION`).
+
 - **A working-directory `.env` no longer reaches centrs** (#666). Bun
   auto-loads `.env`, `.env.local` and `.env.<mode>` into `process.env` and
   reads its own startup settings from them; when it did, the CLI and
