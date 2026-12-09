@@ -41,9 +41,12 @@ publish `0.2.0-next.<run_number>` to `@next`; `@latest` stays on 0.1.10.
   used to get its own nested 0.5.x copy, and `--quickchr` read machines
   through that copy. With quickchr 0.8's new credential store, `--via
   rest-api` then failed on `--secure-login` machines
-  (`quickchr/unsupported-via`). centrs now resolves the quickchr you
-  installed. A descriptor format centrs does not know is still refused
-  (`SUPPORTED_DESCRIPTOR_VERSION`).
+  (`quickchr/unsupported-via`). When centrs and quickchr are installed in
+  one tree, as in a project or the app-t3code image, centrs now uses the
+  same quickchr. Two separate global installs can still leave centrs a
+  nested copy; [`quickchr/unsupported-via`](docs/errors/quickchr/unsupported-via.md)
+  says how to check for one and remove it. A descriptor format centrs does
+  not know is still refused (`SUPPORTED_DESCRIPTOR_VERSION`).
 
 - **A working-directory `.env` no longer reaches centrs** (#666). Bun
   auto-loads `.env`, `.env.local` and `.env.<mode>` into `process.env` and
