@@ -310,9 +310,9 @@ that keeps growing is being used as an issue.
   `centrs.env`, the device property and quickchr provenance, with uneven
   rules and warnings; it needs the same review.
 - **Ready when:** workspace and local state is done, because the workspace
-  trust rule bounds the unlock channel. The file form shipped first (#672, #674): only
-  a flag or the process environment may name a `*_FILE` path, never
-  `centrs.env` or a workspace file, so workspace trust does not bound it.
+  trust rule bounds the unlock channel. The file form shipped first (#672,
+  #674). Only a flag or the process environment may name a `*_FILE` path,
+  never `centrs.env` or a workspace file, so workspace trust does not bound it.
   Value, file and a later command are one choice per secret (setting two is a
   usage error), resolved in one place and read on each CDB load. Removing a
   file after import is the host's job, not centrs's. Key rotation is open: a
