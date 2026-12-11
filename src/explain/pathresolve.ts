@@ -1373,10 +1373,25 @@ function collectBrackets(
 	}
 }
 
-/** First non-ASCII-whitespace index in `[start, end)`, or `end`. */
+/**
+ * First index in `[start, end)` past ASCII whitespace and `\<newline>` line
+ * continuations (LF or CRLF), or `end`. A continuation right after `[` joins
+ * the next line to it, so it is not the inner command's first token (#680).
+ */
 function trimmedStart(text: string, start: number, end: number): number {
 	let i = start;
-	while (i < end && isAsciiWhitespace(text[i])) i++;
+	while (i < end) {
+		if (isAsciiWhitespace(text[i])) i++;
+		else if (text[i] === "\\" && text[i + 1] === "\n" && i + 1 < end) i += 2;
+		else if (
+			text[i] === "\\" &&
+			text[i + 1] === "\r" &&
+			text[i + 2] === "\n" &&
+			i + 2 < end
+		)
+			i += 3;
+		else break;
+	}
 	return i;
 }
 

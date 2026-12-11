@@ -389,3 +389,55 @@ test("a bracket with no command head stays silent (#572)", () => {
 		expect(result.verdict).toBe("pass");
 	}
 });
+
+test("a leading comment line in a bracket body is not its command head (#680)", () => {
+	// `$[…]` keeps its raw body for display; the verb reader reads the masked
+	// one, as `[…]` always did.
+	for (const input of [
+		':put [\n# note\n:len "a"]',
+		':put "$[\n# note\n:len "a"]"',
+	]) {
+		const result = explainCommand(input);
+		expect(result.verdict).toBe("pass");
+		expect(result.diagnostics).toEqual([]);
+	}
+	const unknown = explainCommand(':put "$[\n# note\nnosuchcmd]"');
+	expect(unknown.diagnostics.map((d) => [d.code, d.span])).toEqual([
+		["explain/canonicalizer/unresolved-statement", { start: 6, end: 26 }],
+	]);
+});
+
+test.each([
+	["LF", "\n"],
+	["CRLF", "\r\n"],
+])(
+	"a line continuation right after `[` is not a command head (%s, #680)",
+	(_, eol) => {
+		const call = explainCommand(
+			`:global f do={ :put $a }; :put [\\${eol}$f a=1]`,
+		);
+		expect(call.verdict).toBe("pass");
+		expect(call.diagnostics).toEqual([]);
+		// A real command after the continuation still reads as one.
+		const command = explainCommand(`:put [\\${eol}/ip/address/nosuchverb]`);
+		expect(command.diagnostics.map((d) => [d.code, d.span])).toEqual([
+			[
+				"explain/canonicalizer/ambiguous-statement",
+				{ start: 5, end: 30 + eol.length },
+			],
+		]);
+	},
+);
+
+test("a statement that is only a bracket warns once, with the bracket's reason (#680)", () => {
+	const whole = explainCommand("[nosuchcmd]");
+	expect(whole.diagnostics.map((d) => [d.span, d.message])).toEqual([
+		[{ start: 0, end: 11 }, "bare-word head is not a known verb"],
+	]);
+	// Distinct heads keep both warnings.
+	const two = explainCommand("bad [other]");
+	expect(two.diagnostics.map((d) => d.span)).toEqual([
+		{ start: 0, end: 11 },
+		{ start: 4, end: 11 },
+	]);
+});

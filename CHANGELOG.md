@@ -124,7 +124,11 @@ publish `0.2.0-next.<run_number>` to `@next`; `@latest` stays on 0.1.10.
   top level either (colon-less builtins like `[typeof $b]`, bare no-argument
   commands like `[/terminal/inkey]`). In the 875-case conformance set, 3 move:
   `parameters-and-flags/r20` (rejected), `colon-prefix/p3` and `p12`
-  (accepted, colon-less builtins).
+  (accepted, colon-less builtins). A statement that is only a bracket
+  (`[nosuchcmd]`) gets one warning, the bracket's, not a second
+  "substitution-headed" one over the same bytes. A leading `# comment` line
+  in a `$[…]` body, or a `\` line continuation right after `[`, is not read
+  as the command head.
 - `execute --via mac-telnet` returns the command's output without its echo
   (#575). The reader skipped as many screen columns as the command was long,
   but the console's echo differs from the bytes sent: it drops a trailing

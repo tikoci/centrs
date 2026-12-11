@@ -1620,6 +1620,9 @@ export function explainCommand(
 		subcommand: subcommandOf(r),
 	}));
 	const subcommands = bracketReadings.map(({ subcommand }) => subcommand);
+	const bracketDiagnostics = bracketReadings.flatMap(({ read, subcommand }) =>
+		read ? abstentionDiagnostics(subcommand) : [],
+	);
 	const readStatements: ExplainStatement[] = verbs.splits.map((split, index) =>
 		statementOf(
 			split,
@@ -1707,10 +1710,10 @@ export function explainCommand(
 		...spaced.flatMap((pairs) =>
 			pairs.filter((pair) => pair.valueShaped).map(spacedArgumentDiagnostic),
 		),
-		...statements.flatMap((s) => diagnosticsForStatement(s)),
-		...bracketReadings.flatMap(({ read, subcommand }) =>
-			read ? abstentionDiagnostics(subcommand) : [],
-		),
+		...statements
+			.flatMap((s) => diagnosticsForStatement(s))
+			.filter((d) => !restatesBracket(d, bracketDiagnostics)),
+		...bracketDiagnostics,
 	].sort(compareExplainDiagnostics);
 
 	const valueFacts = valuesOf(
@@ -2732,6 +2735,20 @@ function bracketHasNoCommand(r: Resolution): boolean {
 	return r.path === null && r.tokens.length === 0;
 }
 
+/**
+ * The verb reader over a bracket's body. It reads the comment-masked view, as
+ * Q3 did: a `$[…]` body keeps its raw `inner` for display, and a leading
+ * `# comment` line there is not the command head (#680).
+ */
+function resolveBracketVerb(r: Resolution): VerbSplit {
+	const range = rangeForResolution(r) ?? documentRange(r.inner);
+	return resolveVerb(
+		range.masked.slice(range.start, range.end),
+		r.context,
+		range,
+	);
+}
+
 /** One `[…]` substitution in the envelope's vocabulary. See {@link ExplainSubcommand}. */
 function subcommandOf(r: Resolution): ExplainSubcommand {
 	// Q3 refused: the bracket is unreadable and Q6's reading of the same text
@@ -2741,13 +2758,7 @@ function subcommandOf(r: Resolution): ExplainSubcommand {
 				resolution: "unknown" as const,
 				unresolved: r.unresolved ?? "no reading of this substitution",
 			}
-		: readingOf(
-				resolveVerb(
-					r.inner,
-					r.context,
-					rangeForResolution(r) ?? documentRange(r.inner),
-				),
-			);
+		: readingOf(resolveBracketVerb(r));
 	return {
 		owner: `s${r.owner}`,
 		span: { start: r.span.start, end: r.span.end },
@@ -2787,6 +2798,24 @@ function readingOf(split: VerbSplit): ExplainReading {
 /** The tristate as the envelope renders it: a real `"unknown"`, never a boolean. */
 function renderWriteVerdict(verdict: WriteVerdict): boolean | "unknown" {
 	return verdict === "unknown" ? "unknown" : verdict === "true";
+}
+
+/**
+ * A statement that is only a `[…]` substitution (`[nosuchcmd]`) refuses as
+ * "substitution-headed" over the same bytes the bracket's own, more specific
+ * warning covers; that one says why (#680). A statement with its own head
+ * (`bad [other]`) keeps both.
+ */
+function restatesBracket(
+	d: ExplainDiagnostic,
+	bracketDiagnostics: readonly ExplainDiagnostic[],
+): boolean {
+	return (
+		d.message === "dynamic or substitution-headed statement" &&
+		bracketDiagnostics.some(
+			(b) => b.span?.start === d.span?.start && b.span?.end === d.span?.end,
+		)
+	);
 }
 
 /** Per-statement diagnostics: the abstentions plus the #192 context signal. */
