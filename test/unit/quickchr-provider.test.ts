@@ -601,6 +601,45 @@ describe("quickchrSecureLoginRoute (quickchr 0.10 `set --secure-login`)", () => 
 		expect(route.text).toContain("`quickchr continue lab`");
 	});
 
+	test("a held guest with no usable login → resume, then the login, no command", () => {
+		const route = quickchrSecureLoginRoute({
+			...base,
+			held: true,
+			services: {
+				"rest-api": {
+					available: false,
+					unavailableReason: "no stored password",
+					host: "127.0.0.1",
+					port: 8810,
+					transport: "tcp",
+					tls: false,
+				},
+			},
+			packageVersion: "0.10.0",
+			routerOsVersion: "7.25.3",
+		});
+		expect(route.command).toBeUndefined();
+		const text = route.text;
+		expect(text.indexOf("quickchr continue lab")).toBeLessThan(
+			text.indexOf("saveInstanceCredentials()"),
+		);
+		expect(text).toContain("(no stored password)");
+	});
+
+	test.each([
+		["-lab", "`quickchr continue -- -lab`"],
+		["-T", '`QuickCHR.get("-T")?.continue()`'],
+	])("a held guest named %p resumes with %s", (name, resume) => {
+		const route = quickchrSecureLoginRoute({
+			...base,
+			name,
+			held: true,
+			packageVersion: "0.10.0",
+			routerOsVersion: "7.25.3",
+		});
+		expect(route.text).toContain(resume);
+	});
+
 	test.each([
 		["paused", { paused: true }],
 		["frozen", { frozen: true }],

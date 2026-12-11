@@ -555,6 +555,19 @@ function quickchrSetSecureLoginCommand(machine: string): string {
 }
 
 /**
+ * How to resume a held guest. quickchr 0.10's `continue` strips a `-T`
+ * argument as its `--timeout-extra` alias even after `--`, so a machine named
+ * exactly `-T` gets the library call instead.
+ */
+function quickchrContinueRoute(machine: string): string {
+	if (machine === "-T")
+		return '`QuickCHR.get("-T")?.continue()` in quickchr\'s library (its CLI reads `-T` as a flag)';
+	return machine.startsWith("-")
+		? `\`quickchr continue -- ${shellArg(machine)}\``
+		: `\`quickchr continue ${shellArg(machine)}\``;
+}
+
+/**
  * Parse a SemVer 2.0.0 version into its numeric core and whether it is a
  * prerelease, or undefined when it is not valid SemVer (leading zeros, empty
  * identifiers). Each piece is checked on its own, so no identifier length is
@@ -669,22 +682,24 @@ export function quickchrSecureLoginRoute(resolution: QuickchrResolution): {
 			text: `quickchr installs its managed key over the machine's plain HTTP forward, which this machine excludes; recreate it without excluding the http port, with ${firstBoot}.`,
 		};
 	}
+	const reason = rest.available ? "" : ` (${rest.unavailableReason})`;
+	// Checked before the login: a held guest refuses `set --secure-login`
+	// whatever else is fixed, so the resume step leads.
+	if (quickchrHasSet && resolution.held === true) {
+		const login = hasRestLogin
+			? ""
+			: `, store a known working login again (\`saveInstanceCredentials()\` in quickchr's library; it has none it can use${reason})`;
+		return {
+			text: `The machine is paused or frozen, and quickchr adds its managed key only to a running guest: resume it with ${quickchrContinueRoute(resolution.name)}${login}, then run \`${command}\` and retry.`,
+		};
+	}
 	if (!hasRestLogin) {
-		const reason = rest.available ? "" : ` (${rest.unavailableReason})`;
 		const restore =
 			"Storing a known working login again (`saveInstanceCredentials()` in quickchr's library) brings REST back";
 		return {
 			text: quickchrHasSet
 				? `quickchr installs its managed key over REST with the login it stores for this machine, and it has none it can use${reason}. ${restore}; then run \`${command}\`. Or recreate the machine with ${firstBoot}.`
 				: `quickchr has no REST login it can use for this machine${reason}, and the quickchr centrs loaded (${resolution.packageVersion ?? "version not reported"}) provisions a verified key only with ${firstBoot}. ${restore}, but a managed key still needs the machine recreated that way, or quickchr ${QUICKCHR_SET_SECURE_LOGIN_SINCE}+ and \`${command}\`.`,
-		};
-	}
-	if (quickchrHasSet && resolution.held === true) {
-		const resume = resolution.name.startsWith("-")
-			? `quickchr continue -- ${shellArg(resolution.name)}`
-			: `quickchr continue ${shellArg(resolution.name)}`;
-		return {
-			text: `The machine is paused or frozen, and quickchr adds its managed key only to a running guest: resume it with \`${resume}\`, then run \`${command}\` and retry.`,
 		};
 	}
 	if (quickchrHasSet) {

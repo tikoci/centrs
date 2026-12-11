@@ -7,8 +7,10 @@ missing machine.
 ## Emitted by
 
 Every command that takes `--quickchr`: `execute`, `retrieve`, `api`,
-`transfer`, `terminal` and live `explain` *(code)*. The lookup runs before a
-transport is chosen, so changing `--via` does not help.
+`transfer`, `terminal` and live `explain` *(code)*. A fault in quickchr's
+saved state is not tied to a transport, so switching to another transport the
+command accepts does not help. (`terminal` rejects a transport it cannot use
+before the lookup, so `terminal --via rest-api` fails on that instead.)
 
 ## Typical trigger
 
