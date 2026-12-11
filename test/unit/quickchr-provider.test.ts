@@ -120,6 +120,27 @@ describe("resolveQuickchrTarget", () => {
 		);
 	});
 
+	test("a lookup quickchr refuses (case-ambiguous name) → typed, with its hint", async () => {
+		const err = await expectCode(
+			resolveQuickchrTarget(
+				"LAB",
+				moduleWith(() => {
+					throw Object.assign(
+						new Error('Machine name "LAB" matches "Lab" and "lab"'),
+						{
+							code: "STATE_ERROR",
+							installHint: "Use one of those exact spellings.",
+						},
+					);
+				}),
+			),
+			"quickchr/unsupported",
+		);
+		expect(err.summary).toContain('matches "Lab" and "lab"');
+		expect(err.remediation).toBe("Use one of those exact spellings.");
+		expect(err.context?.["quickchrCode"]).toBe("STATE_ERROR");
+	});
+
 	test("stopped machine (descriptor throws MACHINE_STOPPED) → quickchr/machine-stopped", async () => {
 		const err = await expectCode(
 			resolveQuickchrTarget(
@@ -418,9 +439,17 @@ describe("quickchrConnection (per-`--via` consumption, #134 Phase 4)", () => {
 });
 
 describe("quickchrSecureLoginRoute (quickchr 0.10 `set --secure-login`)", () => {
+	// quickchr resolves rest-api plain-first: tls:false means an http forward.
+	const plainRest = {
+		available: true as const,
+		host: "127.0.0.1",
+		port: 8810,
+		transport: "tcp" as const,
+		tls: false,
+	};
 	const base = {
 		name: "lab",
-		services: {},
+		services: { "rest-api": plainRest },
 		descriptorVersion: 1,
 		arch: "x86_64",
 	};
@@ -467,13 +496,105 @@ describe("quickchrSecureLoginRoute (quickchr 0.10 `set --secure-login`)", () => 
 		});
 		expect(route.command).toBeUndefined();
 		expect(route.text).toContain("RouterOS 7.20.8+");
-		expect(route.text).toContain("recreate the machine");
+		// quickchr's first-boot provisioning has the same floor.
+		expect(route.text).toContain("recreate the machine on 7.20.8+");
 		expect(route.text).not.toContain("upgrade quickchr");
+	});
+
+	test("a machine name the shell would split is quoted", () => {
+		const route = quickchrSecureLoginRoute({
+			...base,
+			name: "lab old",
+			packageVersion: "0.10.0",
+			routerOsVersion: "7.25.3",
+		});
+		expect(route.command).toBe("quickchr set 'lab old' --secure-login");
+	});
+
+	test("an HTTPS-only rest-api (http excluded) → no set command", () => {
+		const route = quickchrSecureLoginRoute({
+			...base,
+			services: { "rest-api": { ...plainRest, port: 8811, tls: true } },
+			packageVersion: "0.10.0",
+			routerOsVersion: "7.25.3",
+		});
+		expect(route.command).toBeUndefined();
+		expect(route.text).toContain("plain HTTP forward");
+	});
+
+	test("no rest-api endpoint at all → no set command", () => {
+		const route = quickchrSecureLoginRoute({
+			...base,
+			services: {},
+			packageVersion: "0.10.0",
+			routerOsVersion: "7.25.3",
+		});
+		expect(route.command).toBeUndefined();
+	});
+
+	test.each([
+		["0.10.0-beta.1", undefined],
+		["0.11.0-next.2", "quickchr set lab --secure-login"],
+		["0.10.1", "quickchr set lab --secure-login"],
+		["1.0.0", "quickchr set lab --secure-login"],
+		["v0.10.0", undefined],
+		["0.10", undefined],
+		["garbage 0.10.0", undefined],
+	])("quickchr packageVersion %p → command %p", (packageVersion, command) => {
+		const route = quickchrSecureLoginRoute({
+			...base,
+			packageVersion,
+			routerOsVersion: "7.25.3",
+		});
+		expect(route.command).toBe(command);
+	});
+
+	test.each([
+		["7.20.8", true],
+		["7.20.8rc1", false],
+		["7.21beta3", true],
+		["unknown version 7.20.8", false],
+		["", false],
+	])("RouterOS %p → set route %p", (routerOsVersion, applies) => {
+		const route = quickchrSecureLoginRoute({
+			...base,
+			packageVersion: "0.10.0",
+			routerOsVersion,
+		});
+		expect(route.command !== undefined).toBe(applies);
+	});
+
+	test("an unreadable RouterOS version says so instead of guessing", () => {
+		const route = quickchrSecureLoginRoute({
+			...base,
+			packageVersion: "0.10.0",
+			routerOsVersion: "unknown version 7.20.8",
+		});
+		expect(route.text).toContain("cannot read this machine's version");
+	});
+
+	test("a non-string packageVersion is dropped, not a TypeError", async () => {
+		const descriptor = descriptorFor("lab") as unknown as {
+			quickchr: { packageVersion: unknown };
+		};
+		descriptor.quickchr.packageVersion = 10;
+		const resolution = await resolveQuickchrTarget(
+			"lab",
+			moduleWith(() => ({ descriptor: async () => descriptor })),
+		);
+		expect(resolution.packageVersion).toBeUndefined();
 	});
 
 	test("the ssh-auth-unavailable error carries the set command in context", async () => {
 		const descriptor = descriptorFor("lab");
 		descriptor.quickchr.packageVersion = "0.10.0";
+		descriptor.services["rest-api"] = {
+			...descriptor.services["rest-api"],
+			port: 8810,
+			tls: false,
+			url: "http://127.0.0.1:8810",
+			source: { provider: "quickchr", portMappingName: "http" },
+		};
 		(
 			descriptor.services.ssh as { auth: { batchModes: string[] } }
 		).auth.batchModes = [];

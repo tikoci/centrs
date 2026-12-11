@@ -21,6 +21,11 @@ Any of:
 - The descriptor version is **newer** than centrs supports
   (`descriptorVersion` > 1); a newer quickchr speaks a schema this centrs
   predates.
+- quickchr refuses the name lookup itself. quickchr 0.10 matches machine
+  names ignoring case, so two saved machines that differ only in case (made
+  earlier on a case-sensitive filesystem) throw `STATE_ERROR`. The summary
+  carries quickchr's message, `context.quickchrCode` its code, and the
+  remediation its hint.
 
 ## Fix
 
@@ -30,6 +35,8 @@ Any of:
 - If the descriptor looks wrong, inspect the machine directly with `quickchr
   inspect <name>` — it may be in a transient state.
 - If the descriptor is newer than centrs supports, upgrade centrs.
+- If quickchr refused the name, pass the exact spelling it lists, or remove or
+  recreate the duplicates under distinct names.
 
 See [`docs/CONSTITUTION.md`](../../CONSTITUTION.md) → Resolution providers for
 the descriptor contract and the supported version boundary.

@@ -28,12 +28,16 @@ A machine with no SSH service at all, or one quickchr marks unavailable, is
 quickchr creates and verifies its managed key, for its `quickchr` user, on a
 machine's **first boot** with secure login. A machine started without
 `--secure-login` (the default) has none. Since quickchr 0.10, `quickchr set
-<name> --secure-login` adds it to a running machine on RouterOS 7.20.8 or
-later. The remediation names that command when the quickchr centrs loaded
-(the descriptor's `quickchr.packageVersion`) is 0.10 or later and the machine
-runs 7.20.8 or later, and the context then carries it as `secureLoginCommand`.
-Otherwise the remediation says to recreate the machine, and with an older
-quickchr, to upgrade.
+<name> --secure-login` adds it to a running machine. Both routes need RouterOS
+7.20.8 or later (quickchr's provisioning floor) and the machine's plain HTTP
+forward, which quickchr uses to reach the REST API. The remediation names the
+set command, with the machine name shell-quoted when needed, only when all of
+these hold: the quickchr centrs loaded (the descriptor's
+`quickchr.packageVersion`) is a 0.10 or later release, the machine reports a
+RouterOS version of 7.20.8 or later, and its `rest-api` endpoint is plain HTTP.
+The context then carries it as `secureLoginCommand`. Otherwise the
+remediation names what is missing: a RouterOS upgrade (recreate on 7.20.8+),
+the http forward (recreate without excluding it), or a newer quickchr.
 
 The error context carries `machine`, `host`, `port`, `username`, `modes`,
 `batchModes`, and `availableServices` (the machine's other live services), so
@@ -43,15 +47,17 @@ key-install command uses (`native-api` first).
 
 ## Fix
 
-- **Add quickchr's managed key** (quickchr 0.10+, RouterOS 7.20.8+):
-  `quickchr set <name> --secure-login` on the running machine, or
+- **Add quickchr's managed key** (quickchr 0.10+, RouterOS 7.20.8+, http
+  forwarded): `quickchr set <name> --secure-login` on the running machine, or
   `instance.setSecureLogin()` in the library. It creates the `quickchr` user
   and makes it the machine's stored login. The descriptor then advertises
   `private-key` in `batchModes`, and `--quickchr` SSH works unchanged.
 - **Or recreate the machine with secure login**: `quickchr add …
   --secure-login` / `quickchr start <name> --secure-login` on its first boot,
-  or `QuickCHR.start({ secureLogin: true })`. This is the only route with an
-  older quickchr or RouterOS before 7.20.8.
+  or `QuickCHR.start({ secureLogin: true })`. This is the route with an
+  older quickchr. It also needs RouterOS 7.20.8+ and the http forward, so on
+  an older RouterOS build recreate the machine on 7.20.8+, or use your own key
+  below.
 - **Or bring your own key** and target the endpoint directly. Install the
   public key over the non-SSH service in `keyInstallVia`, then dial the
   forwarded port. Pin `--via`: execute's default (`native-api`, or a
