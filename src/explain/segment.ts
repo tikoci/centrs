@@ -374,7 +374,6 @@ function scanStringInterpolationWithin(
 	open: number,
 	limit: number,
 	frameBudget: number,
-	opener: "[" | "(" = "[",
 ): { end: number; range: MaskedRange } {
 	const local = text.slice(open, limit);
 	// Masking must find each code-level string boundary comment-aware. Reuse
@@ -387,7 +386,7 @@ function scanStringInterpolationWithin(
 		end: local.length,
 	};
 	if (frameBudget < 1) return { end: limit, range };
-	const frames: string[] = [opener];
+	const frames: string[] = ["["];
 	for (let i = 1; i < range.end; i++) {
 		const c = range.masked[i];
 		if (c === '"') {
@@ -408,34 +407,6 @@ function scanStringInterpolationWithin(
 		if (frames.length === 0) return { end: open + i, range };
 	}
 	return { end: limit, range };
-}
-
-/**
- * A `$(…)` group inside a string, opening at `open` (its `(`), read as code
- * with its own comment mask: `end` is its closing `)`, or `limit` when it does
- * not close. `range` is local to `open`, like {@link scanStringInterpolation}.
- *
- * Masking everything to `limit` for each group would make a string of
- * sequential groups quadratic, so the mask covers a window that doubles until
- * the close falls inside it with a margin. The mask is a forward scan, so a
- * window's mask agrees with the full one before that margin (#680).
- */
-export function scanCodeGroup(
-	text: string,
-	open: number,
-	limit: number = text.length,
-): { end: number; range: MaskedRange } {
-	for (let width = 256; ; width *= 2) {
-		const windowEnd = Math.min(limit, open + width);
-		const scanned = scanStringInterpolationWithin(
-			text,
-			open,
-			windowEnd,
-			MAX_STRING_FRAME_DEPTH - 1,
-			"(",
-		);
-		if (windowEnd === limit || scanned.end < windowEnd - 2) return scanned;
-	}
 }
 
 /**

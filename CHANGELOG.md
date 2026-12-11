@@ -128,8 +128,9 @@ publish `0.2.0-next.<run_number>` to `@next`; `@latest` stays on 0.1.10.
   (`[nosuchcmd]`) gets one warning, the bracket's, not a second
   "substitution-headed" one over the same bytes. A leading `# comment` line
   in a `$[…]` body, or a `\` line continuation right after `[`, is not read
-  as the command head. A `$[…]` inside a string's `$(…)` group gets no
-  warning, and a `$[` in a comment there is not read as a substitution.
+  as the command head. A `$[…]` in a string at or after a `$(…)` group gets
+  no warning, because a `$(…)` group can hold comments that this scan cannot
+  yet tell from code (#695).
 - `execute --via mac-telnet` returns the command's output without its echo
   (#575). The reader skipped as many screen columns as the command was long,
   but the console's echo differs from the bytes sent: it drops a trailing

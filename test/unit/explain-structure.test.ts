@@ -525,10 +525,13 @@ test("a `$[` in a comment inside `$(…)` code is not a substitution (#680)", ()
 		expect(result.verdict).toBe("pass");
 		expect(result.diagnostics).toEqual([]);
 	}
-	// A `$[…]` after the group is outside it, and still reads and warns.
+	// From the first `$(` on, a string's `$[…]` is not warned on, even after
+	// the group closes: telling where it closes needs a comment-aware scan
+	// (#695). One BEFORE the group still warns.
+	expect(explainCommand(':put "$(1) $[nosuchcmd]"').diagnostics).toEqual([]);
 	expect(
-		explainCommand(':put "$(1) $[nosuchcmd]"').diagnostics.map((d) => d.span),
-	).toEqual([{ start: 11, end: 23 }]);
+		explainCommand(':put "$[nosuchcmd] $(1)"').diagnostics.map((d) => d.span),
+	).toEqual([{ start: 6, end: 18 }]);
 });
 
 test("a substitution inside `$(…)` is recorded but never warned on (#680)", () => {
@@ -581,10 +584,16 @@ test("comment text in `$(…)` cannot hide a write or forge a substitution (#680
 	);
 	expect(hidden.structure.subcommands).toHaveLength(2);
 	expect(hidden.structure.containsWrite).toBe(true);
-	// CHR parses this as `:len 1`; the `])` on the comment line closes nothing.
-	const forged = explainCommand(':put "$([\n# ]) $[bad]\n:len 1])"');
-	expect(forged.verdict).toBe("pass");
-	expect(forged.structure.subcommands).toEqual([]);
+	// CHR parses these as `:len 1`, a netwatch `down=` script and `(+ 1 2)`:
+	// each `)` or `$[bad]` is on a comment line. None warns.
+	for (const input of [
+		':put "$([\n# ]) $[bad]\n:len 1])"',
+		`:put "$([/tool/netwatch/add host=127.0.0.1 down={\n # }]) $[bad]\n${" ".repeat(260)}:beep }])"`,
+		':put "$(1 + \\ \n# ) $[bad]\n2)"',
+	]) {
+		const codes = explainCommand(input).diagnostics.map((d) => d.code);
+		expect(codes).not.toContain("explain/canonicalizer/unresolved-statement");
+	}
 });
 
 test("commented `$(…)` groups in one string still scan in linear time (#680)", () => {

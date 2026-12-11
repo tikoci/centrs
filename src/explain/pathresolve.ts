@@ -124,7 +124,6 @@ import {
 	rangeAt,
 	rangeMask,
 	type SegmentResult,
-	scanCodeGroup,
 	scanQuotedString,
 	scanStringInterpolation,
 	segmentScopeBody,
@@ -523,13 +522,13 @@ export interface Resolution {
 
 const resolutionRanges = new WeakMap<Resolution, MaskedRange>();
 
-/** Resolutions found inside a string's `$(…)` code group (#680). */
+/** Resolutions found in a string at or after a `$(…)` group (#680). */
 const inStringCodeGroup = new WeakSet<Resolution>();
 
 /**
- * Whether Q3 found this resolution inside a string's `$(…)` group: it is
- * recorded, but is no basis for a warning, because the string boundaries in
- * that code still come from `scanQuotedString` (#695).
+ * Whether Q3 found this resolution in a string at or after a `$(…)` group:
+ * it is recorded, but is no basis for a warning, because that scan cannot
+ * tell the group's code from its comments (#695).
  */
 export function isInStringCodeGroup(resolution: Resolution): boolean {
 	return inStringCodeGroup.has(resolution);
@@ -1466,9 +1465,15 @@ function scanInterpolations(
 	contextCertain: boolean,
 	loc: Loc,
 	owner: number,
-	inGroup = false,
 ): void {
 	const { text, start: lo, end: hi } = range;
+	// From the first `$(` on, this scan cannot tell code from comments: the
+	// group is code with comments of its own, and where it ends is decided by
+	// the shared quote scanner, which does not mask them (#695). A `$[` found
+	// there is recorded as before, but it and every bracket under it are
+	// marked so they are never warned on (the matrix's "brackets nested in
+	// `$(…)`" gap, #680).
+	let afterGroup = false;
 	for (let i = lo; i < hi - 1; i++) {
 		// `\$[` is literal text: the escape spends the `$` (CHR, the execute
 		// canonicalizer contract), so skip the escaped character whatever it is.
@@ -1477,20 +1482,7 @@ function scanInterpolations(
 			continue;
 		}
 		if (text[i] !== "$") continue;
-		if (text[i + 1] === "(") {
-			i = scanGroupStrings(
-				range,
-				i + 1,
-				ctx,
-				depth,
-				out,
-				defects,
-				contextCertain,
-				loc,
-				owner,
-			);
-			continue;
-		}
+		if (text[i + 1] === "(") afterGroup = true;
 		if (text[i + 1] !== "[") continue;
 		const firstOut = out.length;
 		const scanned = scanStringInterpolation(text, i + 1, hi);
@@ -1536,52 +1528,10 @@ function scanInterpolations(
 			nest(loc, innerAt - lo, loc.fallback),
 			owner,
 		);
-		if (inGroup) for (const r of out.slice(firstOut)) inStringCodeGroup.add(r);
+		if (afterGroup)
+			for (const r of out.slice(firstOut)) inStringCodeGroup.add(r);
 		i = end;
 	}
-}
-
-/**
- * The strings inside a string's `$(…)` group, whose `(` is at `open`; returns
- * the group's last index.
- *
- * The group is CODE, so it is read on its own comment mask (`scanCodeGroup`):
- * a `"`, `)` or `$[` on a comment line there is not one (CHR 7.25.3 `:parse`,
- * #680). Bare brackets in the code are not walked (the matrix's "brackets
- * nested in `$(…)`" gap). A `$[…]` in a string inside it is recorded, with
- * every bracket under it, but marked so it is never warned on.
- */
-function scanGroupStrings(
-	range: MaskedRange,
-	open: number,
-	ctx: string,
-	depth: number,
-	out: Resolution[],
-	defects: Defect[],
-	contextCertain: boolean,
-	loc: Loc,
-	owner: number,
-): number {
-	const { text, start: lo, end: hi } = range;
-	const group = scanCodeGroup(text, open, hi);
-	const masked = group.range.masked;
-	for (let j = open + 1; j < group.end; j++) {
-		if (masked[j - open] !== '"') continue;
-		const close = stringEnd(text, j, group.end);
-		scanInterpolations(
-			rangeAt(range, j + 1, close),
-			ctx,
-			depth,
-			out,
-			defects,
-			contextCertain,
-			nest(loc, j + 1 - lo, loc.fallback),
-			owner,
-			true,
-		);
-		j = close;
-	}
-	return group.end;
 }
 
 /**
