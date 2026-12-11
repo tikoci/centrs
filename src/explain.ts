@@ -148,6 +148,7 @@ import { operatorSpans } from "./explain/operator-tokens.ts";
 import { pastedPromptTips } from "./explain/pasted-prompt.ts";
 import { type PathTokenCandidate, pathSpans } from "./explain/path-tokens.ts";
 import {
+	isWholeBracket,
 	type Resolution,
 	rangeForResolution,
 	resolveDocument,
@@ -1637,7 +1638,6 @@ export function explainCommand(
 				abstentionDiagnostics(reading.subcommand).length > 0
 			);
 		}),
-		brackets.resolutions,
 	);
 	const readStatements: ExplainStatement[] = verbs.splits.map((split, index) =>
 		statementOf(
@@ -2831,26 +2831,23 @@ function restatesBracket(d: ExplainDiagnostic): boolean {
 /**
  * Indices of the statements whose whole text is one bracket in `warned`.
  *
- * Decided on the statement's own text and the brackets it owns, never on
- * display spans: those widen to the statement on a non-ASCII or BOM line, and
- * a parenthesized expression would then look like its bracket. A statement is
- * one bracket when its trimmed text is `[…]` and it owns exactly one depth-0
- * bracket; the first `[` then opens that bracket and the last `]` closes it.
+ * Decided on the statement's own text, never on display spans: those widen to
+ * the statement on a non-ASCII or BOM line, and a parenthesized expression
+ * would then look like its bracket. A statement whose code is exactly one
+ * `[…]` owns one depth-0 bracket, and that is the one that warned. Each
+ * statement is tested once, so this stays linear in the document.
  */
 function statementsThatAreOneBracket(
 	splits: readonly DocumentVerbSplit[],
 	warned: readonly Resolution[],
-	all: readonly Resolution[],
 ): Set<number> {
-	const out = new Set<number>();
+	const tested = new Map<number, boolean>();
 	for (const r of warned) {
-		if (r.depth !== 0) continue;
-		const text = splits[r.owner]?.text.trim() ?? "";
-		if (!text.startsWith("[") || !text.endsWith("]")) continue;
-		const topLevel = all.filter((b) => b.owner === r.owner && b.depth === 0);
-		if (topLevel.length === 1) out.add(r.owner);
+		if (r.depth !== 0 || tested.has(r.owner)) continue;
+		const text = splits[r.owner]?.text;
+		tested.set(r.owner, text !== undefined && isWholeBracket(text));
 	}
-	return out;
+	return new Set([...tested].filter(([, whole]) => whole).map(([i]) => i));
 }
 
 /** Per-statement diagnostics: the abstentions plus the #192 context signal. */

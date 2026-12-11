@@ -119,6 +119,7 @@ import {
 import {
 	documentRange,
 	type MaskedRange,
+	maskComments,
 	nestedRange,
 	rangeAt,
 	rangeMask,
@@ -1444,6 +1445,13 @@ function scanInterpolations(
 	owner: number,
 ): void {
 	const { text, start: lo, end: hi } = range;
+	// A `$(…)` group is CODE, so it has comments of its own that the string's
+	// opaque mask cannot see. While inside one, a `$[` counts only where the
+	// group's own mask keeps its sigil: `"$([\n# $[bad]\n:len 1])"` has no
+	// `$[bad]` on the device (CHR 7.25.3 `:parse`, #680).
+	let groupAt = -1;
+	let groupEnd = -1;
+	let groupMask = "";
 	for (let i = lo; i < hi - 1; i++) {
 		// `\$[` is literal text: the escape spends the `$` (CHR, the execute
 		// canonicalizer contract), so skip the escaped character whatever it is.
@@ -1451,7 +1459,15 @@ function scanInterpolations(
 			i++;
 			continue;
 		}
+		if (i > groupEnd && text[i] === "$" && text[i + 1] === "(") {
+			const group = scanStringInterpolation(text, i + 1, hi);
+			groupAt = i + 1;
+			groupEnd = group.end;
+			groupMask = group.range.masked;
+			continue;
+		}
 		if (text[i] !== "$" || text[i + 1] !== "[") continue;
+		if (i <= groupEnd && groupMask[i - groupAt] !== "$") continue;
 		const scanned = scanStringInterpolation(text, i + 1, hi);
 		const end = scanned.end;
 		// Trim on the comment-masked view, as `collectBrackets` does: a leading
@@ -1657,6 +1673,27 @@ function classify(inner: string, absolute: boolean, depth: number): string {
 	if (head.startsWith(":")) return "scripting-directive";
 	if (head === "find") return "bare-find";
 	return "bare-inner-command";
+}
+
+/**
+ * Whether a statement's code is exactly one `[…]`: its first `[` closes at its
+ * last code character. Read on the comment mask, so a `]` in a trailing
+ * continuation comment (`[bad] arg=1 \\<newline># ]`) is not that close (#680).
+ */
+export function isWholeBracket(text: string): boolean {
+	const masked = maskComments(text);
+	let start = 0;
+	while (start < masked.length && isAsciiWhitespace(masked[start])) start++;
+	let end = masked.length;
+	// Trailing whitespace and a dangling `\<newline>` continuation are not code.
+	while (
+		end > start &&
+		(isAsciiWhitespace(masked[end - 1]) ||
+			(masked[end - 1] === "\\" && /[\r\n]/.test(masked[end] ?? "")))
+	)
+		end--;
+	if (masked[start] !== "[" || masked[end - 1] !== "]") return false;
+	return matchDelim(masked, start, "[", "]", end) === end - 1;
 }
 
 function matchDelim(

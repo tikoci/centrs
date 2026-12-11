@@ -514,3 +514,31 @@ test("a parenthesized expression keeps its own warning on a non-ASCII line (#680
 		explainCommand('"é"\n[nosuchcmd]').diagnostics.map((d) => d.message),
 	).not.toContain("dynamic or substitution-headed statement");
 });
+
+test("a `$[` in a comment inside `$(…)` code is not a substitution (#680)", () => {
+	// CHR 7.25.3 `:parse` lowers only `put` and `len` here.
+	const commented = explainCommand(':put "$([\n# $[bad]\n:len "a"])"');
+	expect(commented.verdict).toBe("pass");
+	expect(commented.diagnostics).toEqual([]);
+	// A real `$[…]` in a string inside the group still reads, as does one after it.
+	for (const [input, span] of [
+		[':put "$([:put "$[nosuchcmd]"])"', { start: 15, end: 27 }],
+		[':put "$(1) $[nosuchcmd]"', { start: 11, end: 23 }],
+	] as const)
+		expect(explainCommand(input).diagnostics.map((d) => d.span)).toEqual([
+			span,
+		]);
+});
+
+test("a `]` in a trailing continuation comment does not make a statement one bracket (#680)", () => {
+	// `arg=1` is outside `[bad]`, so the statement keeps its own warning.
+	for (const input of ["[bad] arg=1 \\\n# ]", "[bad] arg=1 \\\n# note"])
+		expect(explainCommand(input).diagnostics.map((d) => d.message)).toEqual([
+			"dynamic or substitution-headed statement",
+			"bare-word head is not a known verb",
+		]);
+	// A lone bracket with only a dangling continuation after it still warns once.
+	expect(
+		explainCommand("[nosuchcmd] \\\n# ]").diagnostics.map((d) => d.message),
+	).toEqual(["bare-word head is not a known verb"]);
+});
