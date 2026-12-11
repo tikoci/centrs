@@ -547,6 +547,17 @@ test("a comment the quote scanner misreads in `$(…)` exposes no bracket warnin
 	const result = explainCommand(':put "$([\n# ])" [bad] "\n:len 1])"');
 	expect(result.verdict).toBe("pass");
 	expect(result.diagnostics).toEqual([]);
+	// The same, with the group in a body the bracket scan skips: a literal
+	// with no bracket in view, or a scope in a bracket. CHR 7.25.3 lowers only
+	// `(+ 1 2)`, and only `do`, `put` and `len`.
+	for (const input of [
+		':put { "$(1 + \\\n# )" }; :put [bad]; :put { "\n2)" }',
+		':put [:do { :put "$([\n# ])" }; [bad]; :do { :put "\n:len 1])" }]',
+	]) {
+		const skipped = explainCommand(input);
+		expect(skipped.verdict).toBe("pass");
+		expect(skipped.diagnostics).toEqual([]);
+	}
 });
 
 test("a substitution inside `$(…)` is recorded but never warned on (#680)", () => {
@@ -644,10 +655,13 @@ test.each([
 ])(
 	"escaped whitespace before a bracket command is not its head (%s, #680)",
 	(_, ws) => {
-		// CHR 7.25.3 `:parse` lowers each to `len`.
+		// CHR 7.25.3 `:parse` lowers each to `len`. A `#` after the escape
+		// still opens a comment, since that is where the command starts.
 		for (const input of [
 			`:put [\\${ws}:len "a"]`,
 			`:put "$[\\${ws}:len "a"]"`,
+			`:put [\\${ws}# note\n:len 1]`,
+			`:put "$[\\${ws}# note\n:len 1]"`,
 		]) {
 			const result = explainCommand(input);
 			expect(result.verdict).toBe("pass");
@@ -657,8 +671,18 @@ test.each([
 );
 
 test("bare root navigation `[/]` has no command head (#680)", () => {
-	// CHR 7.25.3 `:parse` lowers the body to `(evl /)`.
-	expect(explainCommand(":put [/]").diagnostics).toEqual([]);
+	// CHR 7.25.3 `:parse` lowers each body to `(evl /)`: escaped trailing
+	// whitespace and a separator-only body add no command.
+	for (const input of [
+		":put [/]",
+		":put [/ \\\n]",
+		":put [/ \\ ]",
+		":put [;]",
+		':put "$[;]"',
+	])
+		expect(explainCommand(input).diagnostics).toEqual([]);
+	// A trailing continuation does not make a known menu ambiguous.
+	expect(explainCommand(":put [/ip/address \\\n]").diagnostics).toEqual([]);
 	// Anything after the `/` is still read.
 	expect(explainCommand(":put [/ $x]").verdict).toBe("warn");
 });

@@ -523,17 +523,20 @@ export interface Resolution {
 const resolutionRanges = new WeakMap<Resolution, MaskedRange>();
 
 /**
- * Resolutions in or after a top-level statement whose strings hold a `$(…)`
+ * Resolutions in or after a top-level statement whose text holds a `$(…)`
  * group (#680).
  */
 const pastStringGroup = new WeakSet<Resolution>();
 
-/** Documents (by their `out` list) where a string `$(…)` group was seen. */
+/**
+ * Documents (by their `out` list) where a top-level statement's raw text holds
+ * `$(`. Any `$(` counts, in a string or not: over-silencing is the safe side.
+ */
 const stringGroupSeen = new WeakSet<Resolution[]>();
 
 /**
  * Whether Q3 found this resolution in or after a top-level statement whose
- * strings hold a `$(…)` group. It is recorded, but is no basis for a warning.
+ * text holds a `$(…)` group. It is recorded, but is no basis for a warning.
  * A `$(…)` group is code with comments of its own, and the shared quote
  * scanner does not mask them, so from that statement on it can misplace a
  * string boundary and expose comment or string text as code (#695).
@@ -806,6 +809,10 @@ function walk(
 		const owner = statements.next++;
 		const unitStart = out.length;
 		const { text, loc, range } = unit;
+		// Read off the raw statement, not the bracket scan: that scan skips
+		// literal and scope bodies with no bracket in view, and a misread string
+		// boundary is exactly what can hide one (#680, #695).
+		if (blockDepth === 0 && text.includes("$(")) stringGroupSeen.add(out);
 		// R4 — a menu-navigation statement moves the document context.
 		const nav = menuNavPath(text, ctx, range);
 		if (nav !== null) {
@@ -1401,15 +1408,20 @@ function collectBrackets(
 }
 
 /**
- * First index in `[start, end)` past ASCII whitespace and `\<newline>` line
- * continuations (LF or CRLF), or `end`. A continuation right after `[` joins
- * the next line to it, so it is not the inner command's first token (#680).
+ * First index in `[start, end)` past ASCII whitespace, escaped whitespace and
+ * comments, or `end`. A continuation right after `[` joins the next line to
+ * it, so it is not the inner command's first token (#680). A `#` where a
+ * command starts opens a comment to the end of its line. The mask already
+ * blanks most of them, but not one after escaped whitespace (`[\ # note`),
+ * which CHR 7.25.3 still reads as a comment.
  */
 function trimmedStart(text: string, start: number, end: number): number {
 	let i = start;
 	while (i < end) {
 		if (isAsciiWhitespace(text[i])) i++;
-		else {
+		else if (text[i] === "#") {
+			while (i < end && text[i] !== "\n" && text[i] !== "\r") i++;
+		} else {
 			const after = continuationEnd(text, i, end);
 			if (after === i) break;
 			i = after;
@@ -1431,10 +1443,21 @@ function continuationEnd(text: string, i: number, end: number): number {
 		: i;
 }
 
-/** One past the last non-ASCII-whitespace index in `[start, end)`. */
+/**
+ * One past the last index in `[start, end)` that is neither ASCII whitespace
+ * nor a backslash escaping it. `[/ \<newline>]` and `[/ \ ]` lower like
+ * `[/]` (CHR 7.25.3, #680). A backslash is an escape only when an odd run of
+ * them ends there, so `a\\ ` keeps its escaped backslash.
+ */
 function trimmedEnd(text: string, start: number, end: number): number {
 	let i = end;
-	while (i > start && isAsciiWhitespace(text[i - 1])) i--;
+	while (i > start) {
+		if (!isAsciiWhitespace(text[i - 1])) break;
+		i--;
+		let run = 0;
+		while (i - run > start && text[i - 1 - run] === "\\") run++;
+		if (run % 2 === 1) i--;
+	}
 	return i;
 }
 
@@ -1481,7 +1504,7 @@ function scanInterpolations(
 	const { text, start: lo, end: hi } = range;
 	// A `$(…)` group is code with comments of its own that nothing here masks.
 	// Its substitutions are recorded as before, and `walk` marks the statement
-	// so none of it is warned on (`isPastStringGroup`, #680).
+	// that holds it so none of it is warned on (`isPastStringGroup`, #680).
 	for (let i = lo; i < hi - 1; i++) {
 		// `\$[` is literal text: the escape spends the `$` (CHR, the execute
 		// canonicalizer contract), so skip the escaped character whatever it is.
@@ -1489,9 +1512,7 @@ function scanInterpolations(
 			i++;
 			continue;
 		}
-		if (text[i] !== "$") continue;
-		if (text[i + 1] === "(") stringGroupSeen.add(out);
-		if (text[i + 1] !== "[") continue;
+		if (text[i] !== "$" || text[i + 1] !== "[") continue;
 		const scanned = scanStringInterpolation(text, i + 1, hi);
 		const end = scanned.end;
 		// Trim on the comment-masked view, as `collectBrackets` does: a leading

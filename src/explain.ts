@@ -2748,15 +2748,16 @@ function bracketRefused(r: Resolution): boolean {
 
 /**
  * Q3 found no command head: a `[$f]` call, a `[(…)]` expression, a pasted
- * prompt, or bare root navigation `[/]` (its one token is empty; CHR 7.25.3
- * lowers it to `(evl /)`). A variable path segment or a lost context still
- * has one.
+ * prompt, bare root navigation `[/]` (its one token is empty), or a body of
+ * separators only (`[;]`). CHR 7.25.3 lowers the last two to `(evl /)`. A
+ * variable path segment or a lost context still has a head.
  */
 function bracketHasNoCommand(r: Resolution): boolean {
 	if (r.path === null && r.tokens.length === 0) return true;
 	const range = rangeForResolution(r);
-	const body = range === undefined ? r.inner : rangeMask(range);
-	return r.tokens.length === 1 && r.tokens[0] === "" && body.trim() === "/";
+	const body = (range === undefined ? r.inner : rangeMask(range)).trim();
+	if (/^[\t\n\v\f\r ;]*$/.test(body)) return true;
+	return r.tokens.length === 1 && r.tokens[0] === "" && body === "/";
 }
 
 /**

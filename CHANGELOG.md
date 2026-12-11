@@ -148,11 +148,12 @@ publish `0.2.0-next.<run_number>` to `@next`; `@latest` stays on 0.1.10.
   (`[nosuchcmd]`) gets one warning, the bracket's, not a second
   "substitution-headed" one over the same bytes. A leading `# comment` line
   in a `$[…]` body, or a `\` line continuation right after `[`, is not read
-  as the command head, and neither is an escaped space, tab or CR before it.
-  Bare root navigation `[/]` stays silent. No bracket gets a warning from the
-  top-level statement whose strings hold a `$(…)` group on, because a
-  `$(…)` group can hold comments that the quote scanner does not yet tell
-  from code, so it can misplace a string boundary (#695).
+  as the command head. Neither is an escaped space, tab or CR before it, or
+  a `# comment` after one. Bare root navigation (`[/]`, with or without an
+  escaped trailing space) and a separator-only body (`[;]`) stay silent. No
+  bracket gets a warning from the first top-level statement whose text holds
+  a `$(` on, because a `$(…)` group can hold comments that the quote scanner
+  does not yet tell from code, so it can misplace a string boundary (#695).
 - `execute --via mac-telnet` returns the command's output without its echo
   (#575). The reader skipped as many screen columns as the command was long,
   but the console's echo differs from the bytes sent: it drops a trailing
