@@ -2820,13 +2820,16 @@ function renderWriteVerdict(verdict: WriteVerdict): boolean | "unknown" {
 }
 
 /**
- * A statement that is only a `[…]` substitution (`[nosuchcmd]`) refuses as
- * "substitution-headed" over the same bytes the bracket's own, more specific
- * warning covers; that one says why (#680). A statement with its own head
+ * A statement that is only a `[…]` substitution (`[nosuchcmd]`) refuses over
+ * the same command the bracket's own, more specific warning covers; that one
+ * says why (#680). The statement's reason varies ("substitution-headed", or
+ * "no leading path token" after a leading `\<newline>`), but its head IS the
+ * bracket, so any unresolved-statement refusal of it restates the bracket. The
+ * caller applies this only to such statements; one with its own head
  * (`bad [other]`, `( "é" . [bad] )`) keeps both.
  */
 function restatesBracket(d: ExplainDiagnostic): boolean {
-	return d.message === "dynamic or substitution-headed statement";
+	return d.code === "explain/canonicalizer/unresolved-statement";
 }
 
 /**

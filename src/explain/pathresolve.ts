@@ -124,6 +124,7 @@ import {
 	rangeAt,
 	rangeMask,
 	type SegmentResult,
+	scanCodeGroup,
 	scanQuotedString,
 	scanStringInterpolation,
 	segmentScopeBody,
@@ -1395,16 +1396,26 @@ function trimmedStart(text: string, start: number, end: number): number {
 	let i = start;
 	while (i < end) {
 		if (isAsciiWhitespace(text[i])) i++;
-		else if (text[i] === "\\" && text[i + 1] === "\n" && i + 1 < end) i += 2;
-		else if (
-			text[i] === "\\" &&
-			text[i + 1] === "\r" &&
-			text[i + 2] === "\n" &&
-			i + 2 < end
-		)
-			i += 3;
-		else break;
+		else {
+			const after = continuationEnd(text, i, end);
+			if (after === i) break;
+			i = after;
+		}
 	}
+	return i;
+}
+
+/**
+ * Past a `\<newline>` line continuation at `i` (LF or CRLF, with spaces or
+ * tabs allowed before the newline, as CHR 7.25.3 `:parse` accepts), or `i`
+ * when there is none in `[i, end)`.
+ */
+function continuationEnd(text: string, i: number, end: number): number {
+	if (text[i] !== "\\") return i;
+	let j = i + 1;
+	while (j < end && (text[j] === " " || text[j] === "\t")) j++;
+	if (j < end && text[j] === "\n") return j + 1;
+	if (j + 1 < end && text[j] === "\r" && text[j + 1] === "\n") return j + 2;
 	return i;
 }
 
@@ -1454,45 +1465,33 @@ function scanInterpolations(
 	contextCertain: boolean,
 	loc: Loc,
 	owner: number,
+	inGroup = false,
 ): void {
 	const { text, start: lo, end: hi } = range;
-	// One forward walk over string and code frames. The body is string phase;
-	// `$(` opens a code frame, where a `"` opens a nested string and brackets
-	// nest. A `$[` is read only in string phase, so a `$[` in a `$(…)` comment
-	// is not a substitution (CHR 7.25.3 `:parse`, #680). Code frames are not
-	// comment-masked, so a substitution found inside a `$(…)` group, and every
-	// bracket under it, is recorded but never warned on: that is the matrix's
-	// "brackets nested in `$(…)`" gap, not a reading.
-	const frames: string[] = [];
-	const closes: Record<string, string> = { ")": "(", "]": "[", "}": "{" };
-	for (let i = lo; i < hi; i++) {
-		const c = text[i] as string;
-		const top = frames.at(-1);
-		if (top !== undefined && top !== '"') {
-			// Code phase.
-			if (c === '"' || c === "(" || c === "[" || c === "{") frames.push(c);
-			else if (closes[c] === top) frames.pop();
-			continue;
-		}
-		// String phase. `\$[` is literal text: the escape spends the `$` (CHR,
-		// the execute canonicalizer contract), so skip the escaped character.
-		if (c === "\\") {
+	for (let i = lo; i < hi - 1; i++) {
+		// `\$[` is literal text: the escape spends the `$` (CHR, the execute
+		// canonicalizer contract), so skip the escaped character whatever it is.
+		if (text[i] === "\\") {
 			i++;
 			continue;
 		}
-		if (c === '"') {
-			if (top === '"') frames.pop();
+		if (text[i] !== "$") continue;
+		if (text[i + 1] === "(") {
+			i = scanGroupStrings(
+				range,
+				i + 1,
+				ctx,
+				depth,
+				out,
+				defects,
+				contextCertain,
+				loc,
+				owner,
+			);
 			continue;
 		}
-		if (c !== "$") continue;
-		if (text[i + 1] === "(" && i + 1 < hi) {
-			frames.push("(");
-			i++;
-			continue;
-		}
-		if (text[i + 1] !== "[" || i + 1 >= hi) continue;
+		if (text[i + 1] !== "[") continue;
 		const firstOut = out.length;
-		const inGroup = frames.length > 0;
 		const scanned = scanStringInterpolation(text, i + 1, hi);
 		const end = scanned.end;
 		// Trim on the comment-masked view, as `collectBrackets` does: a leading
@@ -1539,6 +1538,49 @@ function scanInterpolations(
 		if (inGroup) for (const r of out.slice(firstOut)) inStringCodeGroup.add(r);
 		i = end;
 	}
+}
+
+/**
+ * The strings inside a string's `$(…)` group, whose `(` is at `open`; returns
+ * the group's last index.
+ *
+ * The group is CODE, so it is read on its own comment mask (`scanCodeGroup`):
+ * a `"`, `)` or `$[` on a comment line there is not one (CHR 7.25.3 `:parse`,
+ * #680). Bare brackets in the code are not walked (the matrix's "brackets
+ * nested in `$(…)`" gap). A `$[…]` in a string inside it is recorded, with
+ * every bracket under it, but marked so it is never warned on.
+ */
+function scanGroupStrings(
+	range: MaskedRange,
+	open: number,
+	ctx: string,
+	depth: number,
+	out: Resolution[],
+	defects: Defect[],
+	contextCertain: boolean,
+	loc: Loc,
+	owner: number,
+): number {
+	const { text, start: lo, end: hi } = range;
+	const group = scanCodeGroup(text, open, hi);
+	const masked = group.range.masked;
+	for (let j = open + 1; j < group.end; j++) {
+		if (masked[j - open] !== '"') continue;
+		const close = stringEnd(text, j, group.end);
+		scanInterpolations(
+			rangeAt(range, j + 1, close),
+			ctx,
+			depth,
+			out,
+			defects,
+			contextCertain,
+			nest(loc, j + 1 - lo, loc.fallback),
+			owner,
+			true,
+		);
+		j = close;
+	}
+	return group.end;
 }
 
 /**
@@ -1708,16 +1750,15 @@ function classify(inner: string, absolute: boolean, depth: number): string {
  */
 export function isWholeBracket(text: string): boolean {
 	const masked = maskComments(text);
-	let start = 0;
-	while (start < masked.length && isAsciiWhitespace(masked[start])) start++;
+	// Whitespace and `\<newline>` continuations around the code are not code.
+	const start = trimmedStart(masked, 0, masked.length);
 	let end = masked.length;
-	// Trailing whitespace and a dangling `\<newline>` continuation are not code;
-	// the splitter may already have trimmed that newline at the end of input.
+	// Everything after a trailing `\` is whitespace here, so it is a dangling
+	// continuation; the splitter may already have trimmed its newline at the
+	// end of input.
 	while (
 		end > start &&
-		(isAsciiWhitespace(masked[end - 1]) ||
-			(masked[end - 1] === "\\" &&
-				(end === masked.length || /[\r\n]/.test(masked[end] ?? ""))))
+		(isAsciiWhitespace(masked[end - 1]) || masked[end - 1] === "\\")
 	)
 		end--;
 	if (masked[start] !== "[" || masked[end - 1] !== "]") return false;

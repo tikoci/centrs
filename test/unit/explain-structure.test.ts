@@ -572,3 +572,43 @@ test("a `]` in a trailing continuation comment does not make a statement one bra
 			"bare-word head is not a known verb",
 		]);
 });
+
+test("comment text in `$(…)` cannot hide a write or forge a substitution (#680)", () => {
+	// CHR 7.25.3 `:parse` lowers `/ip/address/remove` and `/ip/address/find`
+	// here: the `"` lines are comments, not string boundaries.
+	const hidden = explainCommand(
+		':put "$([\n# "\n:len "$[/ip/address/remove [find]]"\n# "\n])"',
+	);
+	expect(hidden.structure.subcommands).toHaveLength(2);
+	expect(hidden.structure.containsWrite).toBe(true);
+	// CHR parses this as `:len 1`; the `])` on the comment line closes nothing.
+	const forged = explainCommand(':put "$([\n# ]) $[bad]\n:len 1])"');
+	expect(forged.verdict).toBe("pass");
+	expect(forged.structure.subcommands).toEqual([]);
+});
+
+test("commented `$(…)` groups in one string still scan in linear time (#680)", () => {
+	const started = performance.now();
+	explainCommand(`:put "${"$([\n# x\n:len 1])".repeat(20_000)}"`);
+	expect(performance.now() - started).toBeLessThan(2_000);
+});
+
+test.each([
+	["space, LF", " \n"],
+	["tab, LF", "\t\n"],
+	["space, CRLF", " \r\n"],
+])(
+	"a padded continuation right after `[` is not a command head (%s, #680)",
+	(_, tail) => {
+		// CHR 7.25.3 `:parse` lowers each to `/len value=x`.
+		const result = explainCommand(`:put [\\${tail}:len "x"]`);
+		expect(result.verdict).toBe("pass");
+		expect(result.diagnostics).toEqual([]);
+	},
+);
+
+test("a leading continuation does not stop a statement being one bracket (#680)", () => {
+	expect(
+		explainCommand("\\\n[bad]").diagnostics.map((d) => [d.message, d.span]),
+	).toEqual([["bare-word head is not a known verb", { start: 2, end: 7 }]]);
+});
