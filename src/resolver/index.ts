@@ -96,6 +96,7 @@ export {
 	quickchrConnection,
 	quickchrKeyInstallCommand,
 	quickchrKeyInstallVia,
+	quickchrSecureLoginRoute,
 	quickchrSshAuthUnavailable,
 	resolveQuickchrTarget,
 	SUPPORTED_DESCRIPTOR_VERSION,

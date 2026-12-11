@@ -431,6 +431,11 @@ export const errorCatalog: readonly ErrorCatalogEntry[] = [
 			"The installed `@tikoci/quickchr` is too old or speaks a newer descriptor version than centrs understands.",
 	},
 	{
+		code: "quickchr/lookup-failed",
+		summary:
+			"quickchr refused to look up the machine name: its saved state is unreadable, or the name matches several machines that differ only in case.",
+	},
+	{
 		code: "quickchr/machine-not-found",
 		summary: "No quickchr machine is registered under that name.",
 	},

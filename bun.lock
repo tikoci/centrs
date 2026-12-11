@@ -248,7 +248,7 @@
 
     "@textlint/regexp-string-matcher": ["@textlint/regexp-string-matcher@2.0.4", "", {}, "sha512-wK/RrUO/UsfxKa/Flhu2583n2Om38w4Ds5uh4nMedIX/+wL1uL9FH8vgK9YDlsO4jNkp5LbjTp5XDnQTd1VYPg=="],
 
-    "@tikoci/quickchr": ["@tikoci/quickchr@0.6.0", "", { "dependencies": { "@clack/prompts": "^0.11.0", "fflate": "^0.8.2" }, "bin": { "quickchr": "src/cli/index.ts" } }, "sha512-53y23VD7YSQAiMltJ75HNelRGjuOInZek6oqdix0yv1FMbG0MxZ1Mto7waCm6lP/l89SbXscUM9AS+tiUtiUaw=="],
+    "@tikoci/quickchr": ["@tikoci/quickchr@0.10.0", "", { "dependencies": { "@clack/prompts": "^0.11.0", "fflate": "^0.8.2" }, "bin": { "quickchr": "src/cli/index.ts" } }, "sha512-C/9X9SEO7sKyFwN7VI5XcudkWLRSY1QC7vWHB9crm6+PJf53EUTTAqsoUrb4+p77ZRZ8t3fbX9wv9v2/8AkwCQ=="],
 
     "@types/bun": ["@types/bun@1.4.4", "", { "dependencies": { "bun-types": "1.4.4" } }, "sha512-9wkRDXUXK124pEnAutE6n/l18j+i9GC5IAHK8TmX/2nlySETmky0OU6yL5U8pW1AoKh++AN9auDCr647BfurjQ=="],
 
