@@ -407,6 +407,23 @@ test("a leading comment line in a bracket body is not its command head (#680)", 
 	]);
 });
 
+test("a leading comment line does not hide an absolute bracket head (#680)", () => {
+	// After lost context, an absolute head still resolves; the comment masks to
+	// whitespace and must not make `/system/…` read as relative.
+	for (const input of [
+		'/ip/$menu/print; :put "$[\n# note\n/system/resource/get uptime]"',
+		"/ip/$menu/print; :put [\n# note\n/system/resource/get uptime]",
+	]) {
+		const result = explainCommand(input);
+		expect(
+			result.diagnostics.map((d) => [d.code, d.severity, d.span?.start]),
+		).toEqual([
+			["explain/canonicalizer/unresolved-statement", "warning", 0],
+			["explain/canonicalizer/context-lost", "info", 17],
+		]);
+	}
+});
+
 test.each([
 	["LF", "\n"],
 	["CRLF", "\r\n"],

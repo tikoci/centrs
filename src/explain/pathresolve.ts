@@ -1539,7 +1539,9 @@ function resolveInner(
 	depth: number,
 	contextCertain: boolean,
 ): Omit<Resolution, "span" | "innerSpan" | "owner"> {
-	const absolute = inner.startsWith("/");
+	// Trimmed first: a `$[…]` body's leading `# comment` masks to whitespace, and
+	// that must not hide an absolute head (#680).
+	const absolute = trimAsciiStart(inner).startsWith("/");
 	const klass = classify(inner, absolute, depth);
 	if (klass === "cli-prompt-artifact")
 		return {

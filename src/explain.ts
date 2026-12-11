@@ -1623,6 +1623,7 @@ export function explainCommand(
 	const bracketDiagnostics = bracketReadings.flatMap(({ read, subcommand }) =>
 		read ? abstentionDiagnostics(subcommand) : [],
 	);
+	const bracketSpans = new Set(bracketDiagnostics.map((d) => spanKey(d.span)));
 	const readStatements: ExplainStatement[] = verbs.splits.map((split, index) =>
 		statementOf(
 			split,
@@ -1712,7 +1713,7 @@ export function explainCommand(
 		),
 		...statements
 			.flatMap((s) => diagnosticsForStatement(s))
-			.filter((d) => !restatesBracket(d, bracketDiagnostics)),
+			.filter((d) => !restatesBracket(d, bracketSpans)),
 		...bracketDiagnostics,
 	].sort(compareExplainDiagnostics);
 
@@ -2808,14 +2809,17 @@ function renderWriteVerdict(verdict: WriteVerdict): boolean | "unknown" {
  */
 function restatesBracket(
 	d: ExplainDiagnostic,
-	bracketDiagnostics: readonly ExplainDiagnostic[],
+	bracketSpans: ReadonlySet<string>,
 ): boolean {
 	return (
 		d.message === "dynamic or substitution-headed statement" &&
-		bracketDiagnostics.some(
-			(b) => b.span?.start === d.span?.start && b.span?.end === d.span?.end,
-		)
+		bracketSpans.has(spanKey(d.span))
 	);
+}
+
+/** A span as a set key; a missing span keys like any other missing span. */
+function spanKey(span: ExplainDiagnostic["span"]): string {
+	return `${span?.start}:${span?.end}`;
 }
 
 /** Per-statement diagnostics: the abstentions plus the #192 context signal. */
