@@ -1160,3 +1160,7 @@
 {"run_date":"2026-12-09T19:47:05.361Z","channel":"stable","requested_version":"7.26beta5","resolved_version":"7.25.3","outcome":"pass","suites":69,"examples":394,"commit_sha":"9f9a4033d5976f350852c9b75d5c8231ddc00e99"}
 {"run_date":"2026-12-09T19:47:28.921Z","channel":"long-term","requested_version":"7.26beta5","resolved_version":"7.24.8","outcome":"pass","suites":69,"examples":394,"commit_sha":"9f9a4033d5976f350852c9b75d5c8231ddc00e99"}
 {"run_date":"2026-12-09T19:51:51.609Z","channel":"testing","requested_version":"7.26beta5","resolved_version":"7.26rc2","outcome":"fail","suites":68,"examples":394,"commit_sha":"9f9a4033d5976f350852c9b75d5c8231ddc00e99"}
+{"run_date":"2026-12-11T22:52:04.686Z","channel":"development","requested_version":"7.26beta5","resolved_version":"7.26rc2","outcome":"fail","suites":68,"examples":394,"commit_sha":"326c2462ba9b76c7b97098a830f4f944a2aa40a4"}
+{"run_date":"2026-12-11T22:47:50.322Z","channel":"stable","requested_version":"7.26beta5","resolved_version":"7.25.3","outcome":"pass","suites":69,"examples":394,"commit_sha":"326c2462ba9b76c7b97098a830f4f944a2aa40a4"}
+{"run_date":"2026-12-11T22:48:02.798Z","channel":"long-term","requested_version":"7.26beta5","resolved_version":"7.24.8","outcome":"pass","suites":69,"examples":394,"commit_sha":"326c2462ba9b76c7b97098a830f4f944a2aa40a4"}
+{"run_date":"2026-12-11T22:52:14.077Z","channel":"testing","requested_version":"7.26beta5","resolved_version":"7.26rc2","outcome":"fail","suites":68,"examples":394,"commit_sha":"326c2462ba9b76c7b97098a830f4f944a2aa40a4"}
