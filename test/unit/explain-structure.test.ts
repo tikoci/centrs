@@ -458,3 +458,59 @@ test("a statement that is only a bracket warns once, with the bracket's reason (
 		{ start: 4, end: 11 },
 	]);
 });
+
+test.each([
+	["LF", "\n"],
+	["CRLF", "\r\n"],
+])(
+	"a continuation after a leading comment in `$[…]` is not a command head (%s, #680)",
+	(_, eol) => {
+		// The bare `[…]` form already passed; trimming must use the masked body
+		// so the interpolated form agrees. 7.25.2 `:parse` lowers `/len` here.
+		const result = explainCommand(
+			`:put "$[${eol}# note${eol}\\${eol}:len "a"]"`,
+		);
+		expect(result.verdict).toBe("pass");
+		expect(result.diagnostics).toEqual([]);
+		expect(result.structure.subcommands[0]?.resolution).toBe("resolved");
+	},
+);
+
+test("a commented variable-path `$[…]` does not hand its child a menu (#680)", () => {
+	// The child `[find]` must abstain as in the bare form, not resolve at root.
+	for (const input of [
+		':put "$[\n# note\n/ip/$menu/get [find]]"',
+		":put [/ip/$menu/get [find]]",
+	]) {
+		const result = explainCommand(input);
+		const child = result.structure.subcommands[1];
+		expect(child?.resolution).toBe("unknown");
+		expect(child?.contextCertain).toBe(false);
+	}
+});
+
+test("write analysis reads the same masked `$[…]` body (#680)", () => {
+	for (const input of [
+		':put "$[\n# note\n/ip/address/remove [find]]"',
+		":put [/ip/address/remove [find]]",
+	])
+		expect(explainCommand(input).structure.containsWrite).toBe(true);
+});
+
+test("a parenthesized expression keeps its own warning on a non-ASCII line (#680)", () => {
+	// Display spans widen to the statement here (#693); the duplicate check is
+	// by source, so the expression is not mistaken for its bracket.
+	for (const input of ['( "é" . [bad] )', '( "e" . [bad] )']) {
+		const messages = explainCommand(input)
+			.diagnostics.filter((d) => d.severity === "warning")
+			.map((d) => d.message);
+		expect(messages).toEqual([
+			"dynamic or substitution-headed statement",
+			"bare-word head is not a known verb",
+		]);
+	}
+	// A whole-bracket statement still warns once, BOM-free or not.
+	expect(
+		explainCommand('"é"\n[nosuchcmd]').diagnostics.map((d) => d.message),
+	).not.toContain("dynamic or substitution-headed statement");
+});

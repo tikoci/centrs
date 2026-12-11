@@ -99,7 +99,12 @@ import {
 	type StatementAnalysis,
 	type StatementResolution,
 } from "./pathresolve.ts";
-import { documentRange, type MaskedRange, rangeAt } from "./segment.ts";
+import {
+	documentRange,
+	type MaskedRange,
+	rangeAt,
+	rangeMask,
+} from "./segment.ts";
 import {
 	catalogVerbAt,
 	describeStatement,
@@ -714,9 +719,13 @@ function collect(
 	}
 
 	for (const bracket of brackets.resolutions) {
-		const inner = bracket.inner.trim();
+		// The comment-masked body Q3 read, not the raw `inner`: a `$[…]` keeps
+		// its comments in `inner` for display, and a `# note` line there is not
+		// the command (#680). A bare `[…]` inner is already masked.
+		const read = rangeForResolution(bracket);
+		const inner = (read === undefined ? bracket.inner : rangeMask(read)).trim();
 		if (inner.length === 0) continue;
-		const bracketRange = rangeForResolution(bracket) ?? documentRange(inner);
+		const bracketRange = read ?? documentRange(inner);
 		const described = describeStatement(inner, bracketRange);
 		if (isDynamicForm(inner, described)) {
 			out.push({

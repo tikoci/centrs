@@ -1613,8 +1613,10 @@ export function explainCommand(
 	//
 	// A bracketed command that cannot be placed warns like its statement form
 	// (#572). A bracket with no command in it — a `[$f]` call, a `[(…)]`
-	// expression, a pasted prompt — stays silent: the device accepts those
-	// (fixture rows `trailing-selector*`).
+	// expression, a pasted prompt — gets no command warning. Device evidence
+	// covers only `[$f]` in a selector (fixture rows `trailing-selector*`, which
+	// pass). A pasted prompt is still rejected by the device; its syntax
+	// diagnostic comes from elsewhere, not from this bracket.
 	const bracketReadings = brackets.resolutions.map((r) => ({
 		read: !bracketHasNoCommand(r),
 		subcommand: subcommandOf(r),
@@ -1623,7 +1625,20 @@ export function explainCommand(
 	const bracketDiagnostics = bracketReadings.flatMap(({ read, subcommand }) =>
 		read ? abstentionDiagnostics(subcommand) : [],
 	);
-	const bracketSpans = new Set(bracketDiagnostics.map((d) => spanKey(d.span)));
+	// Statements that are nothing but one warned bracket, by source identity:
+	// display spans widen on a non-ASCII line (#693), so they cannot tell
+	// `( "é" . [bad] )` from `[bad]`.
+	const wholeBracketStatements = statementsThatAreOneBracket(
+		verbs.splits,
+		brackets.resolutions.filter((_, index) => {
+			const reading = bracketReadings[index];
+			return (
+				reading?.read === true &&
+				abstentionDiagnostics(reading.subcommand).length > 0
+			);
+		}),
+		brackets.resolutions,
+	);
 	const readStatements: ExplainStatement[] = verbs.splits.map((split, index) =>
 		statementOf(
 			split,
@@ -1711,9 +1726,11 @@ export function explainCommand(
 		...spaced.flatMap((pairs) =>
 			pairs.filter((pair) => pair.valueShaped).map(spacedArgumentDiagnostic),
 		),
-		...statements
-			.flatMap((s) => diagnosticsForStatement(s))
-			.filter((d) => !restatesBracket(d, bracketSpans)),
+		...statements.flatMap((s, index) =>
+			diagnosticsForStatement(s).filter(
+				(d) => !(wholeBracketStatements.has(index) && restatesBracket(d)),
+			),
+		),
 		...bracketDiagnostics,
 	].sort(compareExplainDiagnostics);
 
@@ -2805,21 +2822,35 @@ function renderWriteVerdict(verdict: WriteVerdict): boolean | "unknown" {
  * A statement that is only a `[…]` substitution (`[nosuchcmd]`) refuses as
  * "substitution-headed" over the same bytes the bracket's own, more specific
  * warning covers; that one says why (#680). A statement with its own head
- * (`bad [other]`) keeps both.
+ * (`bad [other]`, `( "é" . [bad] )`) keeps both.
  */
-function restatesBracket(
-	d: ExplainDiagnostic,
-	bracketSpans: ReadonlySet<string>,
-): boolean {
-	return (
-		d.message === "dynamic or substitution-headed statement" &&
-		bracketSpans.has(spanKey(d.span))
-	);
+function restatesBracket(d: ExplainDiagnostic): boolean {
+	return d.message === "dynamic or substitution-headed statement";
 }
 
-/** A span as a set key; a missing span keys like any other missing span. */
-function spanKey(span: ExplainDiagnostic["span"]): string {
-	return `${span?.start}:${span?.end}`;
+/**
+ * Indices of the statements whose whole text is one bracket in `warned`.
+ *
+ * Decided on the statement's own text and the brackets it owns, never on
+ * display spans: those widen to the statement on a non-ASCII or BOM line, and
+ * a parenthesized expression would then look like its bracket. A statement is
+ * one bracket when its trimmed text is `[…]` and it owns exactly one depth-0
+ * bracket; the first `[` then opens that bracket and the last `]` closes it.
+ */
+function statementsThatAreOneBracket(
+	splits: readonly DocumentVerbSplit[],
+	warned: readonly Resolution[],
+	all: readonly Resolution[],
+): Set<number> {
+	const out = new Set<number>();
+	for (const r of warned) {
+		if (r.depth !== 0) continue;
+		const text = splits[r.owner]?.text.trim() ?? "";
+		if (!text.startsWith("[") || !text.endsWith("]")) continue;
+		const topLevel = all.filter((b) => b.owner === r.owner && b.depth === 0);
+		if (topLevel.length === 1) out.add(r.owner);
+	}
+	return out;
 }
 
 /** Per-statement diagnostics: the abstentions plus the #192 context signal. */

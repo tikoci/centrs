@@ -121,6 +121,7 @@ import {
 	type MaskedRange,
 	nestedRange,
 	rangeAt,
+	rangeMask,
 	type SegmentResult,
 	scanQuotedString,
 	scanStringInterpolation,
@@ -1453,18 +1454,21 @@ function scanInterpolations(
 		if (text[i] !== "$" || text[i + 1] !== "[") continue;
 		const scanned = scanStringInterpolation(text, i + 1, hi);
 		const end = scanned.end;
-		const innerAt = trimmedStart(text, i + 2, end);
-		const innerEnd = trimmedEnd(text, innerAt, end);
+		// Trim on the comment-masked view, as `collectBrackets` does: a leading
+		// `# comment` line is whitespace there, so a continuation after it is
+		// skipped and `inner` starts at the real command head (#680). The mask is
+		// local to the substitution, anchored at `i + 1`.
+		const local = scanned.range.masked;
+		const innerAt = i + 1 + trimmedStart(local, 1, end - (i + 1));
+		const innerEnd =
+			i + 1 + trimmedEnd(local, innerAt - (i + 1), end - (i + 1));
 		const inner = text.slice(innerAt, innerEnd);
 		const innerRange = rangeAt(
 			scanned.range,
 			innerAt - (i + 1),
 			innerEnd - (i + 1),
 		);
-		const maskedInner = innerRange.masked.slice(
-			innerRange.start,
-			innerRange.end,
-		);
+		const maskedInner = rangeMask(innerRange);
 		// Span the `$[…]` from its sigil through the closing bracket; `innerSpan`
 		// is the two-byte-in start that difference makes non-derivable.
 		const resolution: Resolution = {
@@ -1482,7 +1486,12 @@ function scanInterpolations(
 			depth + 1,
 			out,
 			defects,
-			nestedCertainty(resolution, contextCertain),
+			// The masked body, not the raw `inner`: a comment line inside it must
+			// not hide a variable path segment from the R6 test (#680).
+			nestedCertainty(
+				{ path: resolution.path, inner: maskedInner },
+				contextCertain,
+			),
 			nest(loc, innerAt - lo, loc.fallback),
 			owner,
 		);
