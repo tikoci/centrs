@@ -39,19 +39,21 @@ publish `0.2.0-next.<run_number>` to `@next`; `@latest` stays on 0.1.10.
 - **A machine with no verified SSH key can now be fixed in place.**
   quickchr 0.10 adds `quickchr set <name> --secure-login`, which gives a
   running machine the managed `quickchr` user and key. When the quickchr
-  centrs loaded is a 0.10 or later release, the machine runs RouterOS 7.20.8
-  or later and forwards plain HTTP, `quickchr/ssh-auth-unavailable` (execute,
-  transfer and terminal) names that command instead of recreating the
-  machine, and its context carries it as `secureLoginCommand`. Otherwise the
-  remediation names what is missing: RouterOS 7.20.8+ (which first-boot
-  secure login needs too), the http forward, or a newer quickchr. The
+  centrs loaded is 0.10.0 or later (not a 0.10.0 prerelease), the machine
+  runs RouterOS 7.20.8 or later, and it forwards plain HTTP with a stored
+  login quickchr can use, `quickchr/ssh-auth-unavailable` (execute, transfer
+  and terminal) names that command instead of recreating the machine, and
+  its context carries it as `secureLoginCommand`. Otherwise the remediation
+  names what is missing: RouterOS 7.20.8+ (which first-boot secure login
+  needs too), the http forward, the stored login, or a newer quickchr. The
   lockfile, and so CI, now uses quickchr 0.10.0; the accepted range is
   unchanged.
 
-- **A machine name quickchr cannot resolve is a typed error.** quickchr 0.10
-  matches names ignoring case and refuses a name that matches two saved
-  machines; `--quickchr` now reports that as `quickchr/unsupported` with
-  quickchr's own hint, not an internal error.
+- **A machine name quickchr cannot look up is a typed error,
+  `quickchr/lookup-failed`.** quickchr 0.10 matches names ignoring case and
+  refuses a name that matches two saved machines; it also refuses an
+  unreadable `machine.json`. `--quickchr` used to report either as an
+  internal error.
 
 - **`@tikoci/quickchr` range is `>=0.5.4 <1`** (#687), not `^0.5.4`, which
   on 0.x stopped at 0.6.0. Installed next to quickchr 0.6 or later, centrs

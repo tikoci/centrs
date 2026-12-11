@@ -83,8 +83,9 @@ bypassed for them. Terminal-specific points:
   never an ambient-agent login or a password prompt (an agent cannot answer
   one). quickchr provisions that key on a machine first booted with
   `--secure-login` (the `secure-login` setting), and quickchr 0.10+ adds it to
-  a running machine on RouterOS 7.20.8+ with `quickchr set <name>
-  --secure-login`. For any other machine the error names that route, plus a
+  a running machine with `quickchr set <name> --secure-login`. Both need
+  RouterOS 7.20.8+, and the set route needs the machine's http forward and a
+  stored login quickchr can use. For any other machine the error names that route, plus a
   bring-your-own-key route: install a key with `execute --quickchr --via
   <keyInstallVia>` (a non-SSH service the machine forwards), then
   `terminal --host 127.0.0.1 --port <ssh port> --username <user> --ssh-key <key>

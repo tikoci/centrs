@@ -207,12 +207,13 @@ no agent and no password prompt available. Covered by
 ### TQ4. The same machine, fixed in place with `quickchr set --secure-login`
 
 ```bash
-quickchr set $NAME --secure-login
-printf '/system/identity/print\n/quit\n' | centrs terminal --quickchr $NAME
+quickchr set "$NAME" --secure-login
+printf '/system/identity/print\n/quit\n' | centrs terminal --quickchr "$NAME"
 ```
 
-With quickchr 0.10+ loaded and RouterOS 7.20.8+ on the machine, TQ3's
-remediation names `quickchr set $NAME --secure-login`, and `error.context`
+With quickchr 0.10+ loaded, RouterOS 7.20.8+ on the machine, and its http
+forward and stored login in place (the default), TQ3's remediation names
+`quickchr set $NAME --secure-login`, and `error.context`
 carries it as `secureLoginCommand`. After it runs (the test calls quickchr's
 `setSecureLogin()`, the same operation), the descriptor vouches for the
 managed key and `terminal --quickchr` prints the device identity, with no agent

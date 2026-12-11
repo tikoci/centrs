@@ -120,26 +120,41 @@ describe("resolveQuickchrTarget", () => {
 		);
 	});
 
-	test("a lookup quickchr refuses (case-ambiguous name) → typed, with its hint", async () => {
-		const err = await expectCode(
-			resolveQuickchrTarget(
-				"LAB",
-				moduleWith(() => {
-					throw Object.assign(
-						new Error('Machine name "LAB" matches "Lab" and "lab"'),
-						{
+	test.each([
+		[
+			"a case-ambiguous name",
+			'Machine name "LAB" matches "Lab" and "lab", which differ only in case.',
+			"Use one of those exact spellings, and remove or recreate the others under distinct names.",
+		],
+		[
+			"an unreadable machine.json",
+			'Machine "lab old" has an unreadable machine.json (JSON Parse error)',
+			"Inspect /data/machines/lab old/machine.json, or clear the machine with 'quickchr remove lab old'",
+		],
+	])(
+		"a lookup quickchr refuses (%s) → quickchr/lookup-failed, inspect first",
+		async (_, message, installHint) => {
+			const err = await expectCode(
+				resolveQuickchrTarget(
+					"LAB",
+					moduleWith(() => {
+						throw Object.assign(new Error(message), {
 							code: "STATE_ERROR",
-							installHint: "Use one of those exact spellings.",
-						},
-					);
-				}),
-			),
-			"quickchr/unsupported",
-		);
-		expect(err.summary).toContain('matches "Lab" and "lab"');
-		expect(err.remediation).toBe("Use one of those exact spellings.");
-		expect(err.context?.["quickchrCode"]).toBe("STATE_ERROR");
-	});
+							installHint,
+						});
+					}),
+				),
+				"quickchr/lookup-failed",
+			);
+			expect(err.summary).toContain(message);
+			// quickchr's hint is data, never the remediation: unquoted, its
+			// `quickchr remove lab old` would remove a machine named `lab`.
+			expect(err.remediation).not.toContain("quickchr remove");
+			expect(err.remediation).toContain("quickchr doctor");
+			expect(err.context?.["quickchrCode"]).toBe("STATE_ERROR");
+			expect(err.context?.["quickchrHint"]).toBe(installHint);
+		},
+	);
 
 	test("stopped machine (descriptor throws MACHINE_STOPPED) → quickchr/machine-stopped", async () => {
 		const err = await expectCode(
@@ -522,6 +537,52 @@ describe("quickchrSecureLoginRoute (quickchr 0.10 `set --secure-login`)", () => 
 		expect(route.text).toContain("plain HTTP forward");
 	});
 
+	test("an echoed http port with no usable login → restore the login, no command", () => {
+		// quickchr 0.10 keeps the port on an unavailable endpoint (admin
+		// disabled with no stored login, or the stored password missing).
+		const route = quickchrSecureLoginRoute({
+			...base,
+			services: {
+				"rest-api": {
+					available: false,
+					unavailableReason: "admin disabled, no user provisioned",
+					host: "127.0.0.1",
+					port: 8810,
+					transport: "tcp",
+					tls: false,
+				},
+			},
+			packageVersion: "0.10.0",
+			routerOsVersion: "7.25.3",
+		});
+		expect(route.command).toBeUndefined();
+		expect(route.text).toContain("(admin disabled, no user provisioned)");
+		expect(route.text).toContain("saveInstanceCredentials()");
+		expect(route.text).toContain("then run `quickchr set lab --secure-login`");
+	});
+
+	test("an unreadable RouterOS version without http names no set command", () => {
+		const route = quickchrSecureLoginRoute({
+			...base,
+			services: {},
+			packageVersion: "0.10.0",
+			routerOsVersion: "unknown",
+		});
+		expect(route.command).toBeUndefined();
+		expect(route.text).not.toContain("quickchr set");
+		expect(route.text).toContain("cannot read this machine's version");
+	});
+
+	test("a legacy name that starts with `--` goes after quickchr's `--`", () => {
+		const route = quickchrSecureLoginRoute({
+			...base,
+			name: "--lab",
+			packageVersion: "0.10.0",
+			routerOsVersion: "7.25.3",
+		});
+		expect(route.command).toBe("quickchr set --secure-login -- --lab");
+	});
+
 	test("no rest-api endpoint at all → no set command", () => {
 		const route = quickchrSecureLoginRoute({
 			...base,
@@ -540,6 +601,12 @@ describe("quickchrSecureLoginRoute (quickchr 0.10 `set --secure-login`)", () => 
 		["v0.10.0", undefined],
 		["0.10", undefined],
 		["garbage 0.10.0", undefined],
+		["00.10.0", undefined],
+		["0.10.0+.", undefined],
+		["0.11.0-01", undefined],
+		["0.11.0-rc..1", undefined],
+		["0.11.0-rc.1+build.5", "quickchr set lab --secure-login"],
+		["0.10.0+build.5", "quickchr set lab --secure-login"],
 	])("quickchr packageVersion %p → command %p", (packageVersion, command) => {
 		const route = quickchrSecureLoginRoute({
 			...base,

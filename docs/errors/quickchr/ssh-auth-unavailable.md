@@ -29,15 +29,25 @@ quickchr creates and verifies its managed key, for its `quickchr` user, on a
 machine's **first boot** with secure login. A machine started without
 `--secure-login` (the default) has none. Since quickchr 0.10, `quickchr set
 <name> --secure-login` adds it to a running machine. Both routes need RouterOS
-7.20.8 or later (quickchr's provisioning floor) and the machine's plain HTTP
-forward, which quickchr uses to reach the REST API. The remediation names the
-set command, with the machine name shell-quoted when needed, only when all of
-these hold: the quickchr centrs loaded (the descriptor's
-`quickchr.packageVersion`) is a 0.10 or later release, the machine reports a
-RouterOS version of 7.20.8 or later, and its `rest-api` endpoint is plain HTTP.
-The context then carries it as `secureLoginCommand`. Otherwise the
-remediation names what is missing: a RouterOS upgrade (recreate on 7.20.8+),
-the http forward (recreate without excluding it), or a newer quickchr.
+7.20.8 or later (quickchr's provisioning floor). The set route also logs in to
+the REST API over the machine's plain HTTP forward, with the login quickchr
+stores for the machine.
+
+The remediation names the set command only when all of these hold:
+
+- the quickchr centrs loaded (the descriptor's `quickchr.packageVersion`) is
+  valid SemVer at 0.10.0 or later; a 0.10.0 prerelease does not count, a later
+  version's prerelease does;
+- the machine reports a readable RouterOS version of 7.20.8 or later;
+- its `rest-api` endpoint is plain HTTP, and available, which means quickchr
+  has a login it can use.
+
+The context then carries the command as `secureLoginCommand`. The machine name
+is shell-quoted when it needs to be, and a name starting with `--` goes after
+quickchr's `--` separator. Otherwise the remediation names what is missing:
+RouterOS 7.20.8+ (recreate the machine on it), the http forward (recreate
+without excluding it), the stored login (store it again with quickchr's
+`saveInstanceCredentials()`), or a newer quickchr.
 
 The error context carries `machine`, `host`, `port`, `username`, `modes`,
 `batchModes`, and `availableServices` (the machine's other live services), so
@@ -48,7 +58,8 @@ key-install command uses (`native-api` first).
 ## Fix
 
 - **Add quickchr's managed key** (quickchr 0.10+, RouterOS 7.20.8+, http
-  forwarded): `quickchr set <name> --secure-login` on the running machine, or
+  forwarded, a stored login quickchr can use): `quickchr set <name>
+  --secure-login` on the running machine, or
   `instance.setSecureLogin()` in the library. It creates the `quickchr` user
   and makes it the machine's stored login. The descriptor then advertises
   `private-key` in `batchModes`, and `--quickchr` SSH works unchanged.
