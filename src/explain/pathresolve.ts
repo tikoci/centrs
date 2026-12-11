@@ -522,6 +522,17 @@ export interface Resolution {
 
 const resolutionRanges = new WeakMap<Resolution, MaskedRange>();
 
+/** Resolutions found inside a string's `$(…)` code group (#680). */
+const inStringCodeGroup = new WeakSet<Resolution>();
+
+/**
+ * Whether Q3 found this resolution inside a string's `$(…)` group, where code
+ * is not comment-masked: it is recorded, but is no basis for a warning.
+ */
+export function isInStringCodeGroup(resolution: Resolution): boolean {
+	return inStringCodeGroup.has(resolution);
+}
+
 /** The exact masked view used to read one resolution's inner text. */
 export function rangeForResolution(
 	resolution: Resolution,
@@ -1445,29 +1456,43 @@ function scanInterpolations(
 	owner: number,
 ): void {
 	const { text, start: lo, end: hi } = range;
-	// A `$(…)` group is CODE, so it has comments of its own that the string's
-	// opaque mask cannot see. While inside one, a `$[` counts only where the
-	// group's own mask keeps its sigil: `"$([\n# $[bad]\n:len 1])"` has no
-	// `$[bad]` on the device (CHR 7.25.3 `:parse`, #680).
-	let groupAt = -1;
-	let groupEnd = -1;
-	let groupMask = "";
-	for (let i = lo; i < hi - 1; i++) {
-		// `\$[` is literal text: the escape spends the `$` (CHR, the execute
-		// canonicalizer contract), so skip the escaped character whatever it is.
-		if (text[i] === "\\") {
+	// One forward walk over string and code frames. The body is string phase;
+	// `$(` opens a code frame, where a `"` opens a nested string and brackets
+	// nest. A `$[` is read only in string phase, so a `$[` in a `$(…)` comment
+	// is not a substitution (CHR 7.25.3 `:parse`, #680). Code frames are not
+	// comment-masked, so a substitution found inside a `$(…)` group, and every
+	// bracket under it, is recorded but never warned on: that is the matrix's
+	// "brackets nested in `$(…)`" gap, not a reading.
+	const frames: string[] = [];
+	const closes: Record<string, string> = { ")": "(", "]": "[", "}": "{" };
+	for (let i = lo; i < hi; i++) {
+		const c = text[i] as string;
+		const top = frames.at(-1);
+		if (top !== undefined && top !== '"') {
+			// Code phase.
+			if (c === '"' || c === "(" || c === "[" || c === "{") frames.push(c);
+			else if (closes[c] === top) frames.pop();
+			continue;
+		}
+		// String phase. `\$[` is literal text: the escape spends the `$` (CHR,
+		// the execute canonicalizer contract), so skip the escaped character.
+		if (c === "\\") {
 			i++;
 			continue;
 		}
-		if (i > groupEnd && text[i] === "$" && text[i + 1] === "(") {
-			const group = scanStringInterpolation(text, i + 1, hi);
-			groupAt = i + 1;
-			groupEnd = group.end;
-			groupMask = group.range.masked;
+		if (c === '"') {
+			if (top === '"') frames.pop();
 			continue;
 		}
-		if (text[i] !== "$" || text[i + 1] !== "[") continue;
-		if (i <= groupEnd && groupMask[i - groupAt] !== "$") continue;
+		if (c !== "$") continue;
+		if (text[i + 1] === "(" && i + 1 < hi) {
+			frames.push("(");
+			i++;
+			continue;
+		}
+		if (text[i + 1] !== "[" || i + 1 >= hi) continue;
+		const firstOut = out.length;
+		const inGroup = frames.length > 0;
 		const scanned = scanStringInterpolation(text, i + 1, hi);
 		const end = scanned.end;
 		// Trim on the comment-masked view, as `collectBrackets` does: a leading
@@ -1511,6 +1536,7 @@ function scanInterpolations(
 			nest(loc, innerAt - lo, loc.fallback),
 			owner,
 		);
+		if (inGroup) for (const r of out.slice(firstOut)) inStringCodeGroup.add(r);
 		i = end;
 	}
 }
@@ -1685,11 +1711,13 @@ export function isWholeBracket(text: string): boolean {
 	let start = 0;
 	while (start < masked.length && isAsciiWhitespace(masked[start])) start++;
 	let end = masked.length;
-	// Trailing whitespace and a dangling `\<newline>` continuation are not code.
+	// Trailing whitespace and a dangling `\<newline>` continuation are not code;
+	// the splitter may already have trimmed that newline at the end of input.
 	while (
 		end > start &&
 		(isAsciiWhitespace(masked[end - 1]) ||
-			(masked[end - 1] === "\\" && /[\r\n]/.test(masked[end] ?? "")))
+			(masked[end - 1] === "\\" &&
+				(end === masked.length || /[\r\n]/.test(masked[end] ?? ""))))
 	)
 		end--;
 	if (masked[start] !== "[" || masked[end - 1] !== "]") return false;

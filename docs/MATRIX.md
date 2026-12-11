@@ -495,7 +495,9 @@ done or declined. A nit that needs more explanation is an issue.
   bracket's context.
 - `explain` offline: brackets nested in `$(…)` (`"$([nosuchcmd])"`) or in a
   scope body inside a bracket (`[:do { :put [nosuchcmd] }]`) are never
-  walked, so they pass with no reading.
+  walked, so they pass with no reading. A `$[…]` in a string inside a
+  `$(…)` group is recorded but never warned on, because `$(…)` code is not
+  comment-masked.
 - `.github/instructions/`: trim Copilot-era verbosity when the TIKOCI-wide
   files are collected in `tikoci.github.io`.
 - Error fields: `docs/CONSTITUTION.md` → Error model specifies `message` and

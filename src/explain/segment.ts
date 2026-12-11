@@ -386,8 +386,7 @@ function scanStringInterpolationWithin(
 		end: local.length,
 	};
 	if (frameBudget < 1) return { end: limit, range };
-	// The opener is `[` for `$[…]`, or `(` when a caller scans a `$(…)` group.
-	const frames: string[] = [local[0] === "(" ? "(" : "["];
+	const frames: string[] = ["["];
 	for (let i = 1; i < range.end; i++) {
 		const c = range.masked[i];
 		if (c === '"') {

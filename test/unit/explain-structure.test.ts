@@ -516,18 +516,42 @@ test("a parenthesized expression keeps its own warning on a non-ASCII line (#680
 });
 
 test("a `$[` in a comment inside `$(…)` code is not a substitution (#680)", () => {
-	// CHR 7.25.3 `:parse` lowers only `put` and `len` here.
-	const commented = explainCommand(':put "$([\n# $[bad]\n:len "a"])"');
-	expect(commented.verdict).toBe("pass");
-	expect(commented.diagnostics).toEqual([]);
-	// A real `$[…]` in a string inside the group still reads, as does one after it.
-	for (const [input, span] of [
-		[':put "$([:put "$[nosuchcmd]"])"', { start: 15, end: 27 }],
-		[':put "$(1) $[nosuchcmd]"', { start: 11, end: 23 }],
-	] as const)
-		expect(explainCommand(input).diagnostics.map((d) => d.span)).toEqual([
-			span,
-		]);
+	// CHR 7.25.3 `:parse` lowers only the `put` commands and `len`.
+	for (const input of [
+		':put "$([\n# $[bad]\n:len "a"])"',
+		':put "$([:put "$([\n# $[bad]\n:len "a"])"])"',
+	]) {
+		const result = explainCommand(input);
+		expect(result.verdict).toBe("pass");
+		expect(result.diagnostics).toEqual([]);
+	}
+	// A `$[…]` after the group is outside it, and still reads and warns.
+	expect(
+		explainCommand(':put "$(1) $[nosuchcmd]"').diagnostics.map((d) => d.span),
+	).toEqual([{ start: 11, end: 23 }]);
+});
+
+test("a substitution inside `$(…)` is recorded but never warned on (#680)", () => {
+	// `$(…)` code is not comment-masked, so a reading there is no basis for a
+	// warning (the matrix's "brackets nested in `$(…)`" gap). It still counts
+	// for write analysis.
+	const nested = explainCommand(
+		':put "$(:put "$[/ip/$menu/get [nosuchcmd]]")"',
+	);
+	expect(nested.structure.subcommands).toHaveLength(2);
+	expect(nested.diagnostics).toEqual([]);
+	expect(
+		explainCommand(':put "$(:put "$[/ip/address/remove [find]]")"').structure
+			.containsWrite,
+	).toBe(true);
+});
+
+test("sequential `$(…)` groups in one string scan in linear time (#680)", () => {
+	// Each group used to re-mask the rest of the string: 20,000 groups is
+	// seconds of work when that is quadratic and milliseconds when it is not.
+	const started = performance.now();
+	explainCommand(`:put "${"$(1)".repeat(20_000)}"`);
+	expect(performance.now() - started).toBeLessThan(2_000);
 });
 
 test("a `]` in a trailing continuation comment does not make a statement one bracket (#680)", () => {
@@ -537,8 +561,14 @@ test("a `]` in a trailing continuation comment does not make a statement one bra
 			"dynamic or substitution-headed statement",
 			"bare-word head is not a known verb",
 		]);
-	// A lone bracket with only a dangling continuation after it still warns once.
-	expect(
-		explainCommand("[nosuchcmd] \\\n# ]").diagnostics.map((d) => d.message),
-	).toEqual(["bare-word head is not a known verb"]);
+	// A lone bracket with only a dangling continuation after it still warns
+	// once, also at the end of input, where the splitter trims the newline.
+	for (const input of [
+		"[nosuchcmd] \\\n# ]",
+		"[nosuchcmd] \\\n",
+		"[nosuchcmd] \\\r\n",
+	])
+		expect(explainCommand(input).diagnostics.map((d) => d.message)).toEqual([
+			"bare-word head is not a known verb",
+		]);
 });

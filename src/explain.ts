@@ -148,6 +148,7 @@ import { operatorSpans } from "./explain/operator-tokens.ts";
 import { pastedPromptTips } from "./explain/pasted-prompt.ts";
 import { type PathTokenCandidate, pathSpans } from "./explain/path-tokens.ts";
 import {
+	isInStringCodeGroup,
 	isWholeBracket,
 	type Resolution,
 	rangeForResolution,
@@ -1619,7 +1620,7 @@ export function explainCommand(
 	// pass). A pasted prompt is still rejected by the device; its syntax
 	// diagnostic comes from elsewhere, not from this bracket.
 	const bracketReadings = brackets.resolutions.map((r) => ({
-		read: !bracketHasNoCommand(r),
+		read: !bracketHasNoCommand(r) && !isInStringCodeGroup(r),
 		subcommand: subcommandOf(r),
 	}));
 	const subcommands = bracketReadings.map(({ subcommand }) => subcommand);
