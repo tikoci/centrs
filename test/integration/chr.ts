@@ -63,9 +63,6 @@ interface ChrInstance {
 	): Promise<{ output: string }>;
 	/** Issue a REST request; GET is the default when no init is supplied. */
 	rest(path: string, init?: RequestInit): Promise<unknown>;
-	/** quickchr 0.10+: add the managed `quickchr` user and SSH key to the running
-	 *  machine (`quickchr set <name> --secure-login`). RouterOS 7.20.8+. */
-	setSecureLogin(): Promise<unknown>;
 	/** Stop and delete the machine (alias of destroy on newer quickchr). */
 	remove(): Promise<void>;
 	/** QEMU live snapshots (qcow2 boot disk; quickchr's default). */

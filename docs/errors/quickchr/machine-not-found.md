@@ -14,7 +14,7 @@ quickchr's own `MACHINE_NOT_FOUND`.
 - List the registered machines with `quickchr list` and pass an existing name.
 - Create/start the machine first if it does not exist yet (`quickchr start
   <name>`).
-- Check for typos. quickchr 0.10 and later match names ignoring case; older
+- Check for typos. quickchr 0.9 and later match names ignoring case; older
   releases need the exact case.
 
 If the machine exists but is not running, you will see

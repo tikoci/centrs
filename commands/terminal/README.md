@@ -70,7 +70,10 @@ bypassed for them. Terminal-specific points:
   so a pinned `--via mac-telnet` is `quickchr/unsupported-via`, never swapped to
   ssh. `rest-api` / `native-api` are `transport/capability-unsupported`, as for
   any target. An unknown or stopped machine is `quickchr/machine-not-found` /
-  `quickchr/machine-stopped`; centrs never starts a VM.
+  `quickchr/machine-stopped`, and a name quickchr refuses to look up (an
+  unreadable machine, or names that differ only in case) is
+  [`quickchr/lookup-failed`](../../docs/errors/quickchr/lookup-failed.md);
+  centrs never starts a VM.
 - **Auth is the provider's verified key.** The interactive argv still omits
   `BatchMode=yes`, but the descriptor's SSH endpoint must carry a
   batch-verified `privateKeyPath`. This is stricter than execute and sftp,
@@ -84,8 +87,8 @@ bypassed for them. Terminal-specific points:
   one). quickchr provisions that key on a machine first booted with
   `--secure-login` (the `secure-login` setting), and quickchr 0.10+ adds it to
   a running machine with `quickchr set <name> --secure-login`. Both need
-  RouterOS 7.20.8+, and the set route needs the machine's http forward and a
-  stored login quickchr can use. For any other machine the error names that route, plus a
+  RouterOS 7.20.8+, and the set route needs a running (not paused) guest, the
+  machine's http forward and a stored login quickchr can use. For any other machine the error names that route, plus a
   bring-your-own-key route: install a key with `execute --quickchr --via
   <keyInstallVia>` (a non-SSH service the machine forwards), then
   `terminal --host 127.0.0.1 --port <ssh port> --username <user> --ssh-key <key>

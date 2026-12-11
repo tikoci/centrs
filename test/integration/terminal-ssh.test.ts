@@ -14,7 +14,7 @@
 import { describe, expect, test } from "bun:test";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { runCli } from "../../src/cli.ts";
 import {
 	collapsePrintWrapping,
@@ -244,7 +244,22 @@ describeFast("terminal over ssh (host ssh relay)", () => {
 					(tq3Error.context as { secureLoginCommand?: string })
 						.secureLoginCommand,
 				).toBe(setCommand);
-				await chr.setSecureLogin();
+				// Run the advertised command through quickchr's own CLI (the pinned
+				// package's bin), so its argv is what a caller copies, not the
+				// library call behind it. The generated machine name needs no
+				// quoting, so splitting on spaces gives the same argv as a shell.
+				const quickchrCli = join(
+					dirname(Bun.resolveSync("@tikoci/quickchr", import.meta.dir)),
+					"cli/index.ts",
+				);
+				const set = Bun.spawnSync(
+					[process.execPath, quickchrCli, ...setCommand.split(" ").slice(1)],
+					{ stdin: "ignore", stdout: "pipe", stderr: "pipe" },
+				);
+				expect(
+					set.exitCode,
+					`${setCommand}: stdout=${set.stdout.toString()} stderr=${set.stderr.toString()}`,
+				).toBe(0);
 				const tq4 = await runCliProcess({
 					args: ["terminal", "--quickchr", chr.name],
 					stdin: "/system/identity/print\n/quit\n",

@@ -47,6 +47,8 @@ interface QuickChrInstance {
 	// The descriptor crosses an optional-dependency boundary, so it is `unknown`
 	// until validated by `validateDescriptor()` — never trust its runtime shape.
 	descriptor(): Promise<unknown>;
+	/** quickchr's machine state; only its live `paused`/`frozen` markers are read. */
+	state?: unknown;
 }
 
 interface QuickChrModule {
@@ -93,6 +95,12 @@ export interface QuickchrResolution {
 	routerOsVersion: string;
 	/** The CHR architecture (e.g. `x86_64`). */
 	arch: string;
+	/**
+	 * quickchr's live marker for a guest held by `quickchr pause` or a
+	 * `--frozen` start. The descriptor still reads as running, but guest
+	 * operations such as `set --secure-login` refuse until `quickchr continue`.
+	 */
+	held?: true;
 }
 
 async function loadQuickChr(): Promise<QuickChrModule> {
@@ -235,6 +243,13 @@ function mapServices(
 	return map;
 }
 
+/** Whether quickchr's untrusted machine state carries a `paused` or `frozen` marker. */
+function isHeld(state: unknown): boolean {
+	if (typeof state !== "object" || state === null) return false;
+	const { paused, frozen } = state as { paused?: unknown; frozen?: unknown };
+	return paused === true || frozen === true;
+}
+
 /**
  * Resolve a `--quickchr <name>` target into its live connection facts. Throws a
  * typed `quickchr/*` error for every failure mode — a missing package, an
@@ -355,6 +370,7 @@ export async function resolveQuickchrTarget(
 				: undefined,
 		routerOsVersion: descriptor.version,
 		arch: descriptor.arch,
+		...(isHeld(instance.state) ? { held: true as const } : {}),
 	};
 }
 
@@ -529,20 +545,51 @@ function shellArg(token: string): string {
 
 /**
  * quickchr's `set` command for one machine. A legacy name that starts with
- * `--` would parse as a flag, so it goes after quickchr's `--` separator.
+ * `-` could parse as a flag (`--all`) or as help (`-h`), so it goes after
+ * quickchr's `--` separator.
  */
 function quickchrSetSecureLoginCommand(machine: string): string {
-	return machine.startsWith("--")
+	return machine.startsWith("-")
 		? `quickchr set --secure-login -- ${shellArg(machine)}`
 		: `quickchr set ${shellArg(machine)} --secure-login`;
 }
 
-const SEMVER_NUMBER = "(?:0|[1-9]\\d{0,5})";
-const SEMVER_ID = `(?:${SEMVER_NUMBER}|\\d{0,63}[A-Za-z-][0-9A-Za-z-]{0,63})`;
-/** SemVer 2.0.0: no leading zeros, non-empty dot-separated identifiers. */
-const SEMVER = new RegExp(
-	`^(${SEMVER_NUMBER})\\.(${SEMVER_NUMBER})\\.(${SEMVER_NUMBER})(?:-(${SEMVER_ID}(?:\\.${SEMVER_ID}){0,15}))?(?:\\+[0-9A-Za-z-]{1,64}(?:\\.[0-9A-Za-z-]{1,64}){0,15})?$`,
-);
+/**
+ * Parse a SemVer 2.0.0 version into its numeric core and whether it is a
+ * prerelease, or undefined when it is not valid SemVer (leading zeros, empty
+ * identifiers). Each piece is checked on its own, so no identifier length is
+ * capped and no pattern backtracks.
+ */
+function parseSemver(
+	version: string,
+): { core: [number, number, number]; prerelease: boolean } | undefined {
+	const plus = version.indexOf("+");
+	const build = plus === -1 ? undefined : version.slice(plus + 1);
+	const main = plus === -1 ? version : version.slice(0, plus);
+	const dash = main.indexOf("-");
+	const pre = dash === -1 ? undefined : main.slice(dash + 1);
+	const core = (dash === -1 ? main : main.slice(0, dash)).split(".");
+	const numeric = (id: string) => /^(?:0|[1-9][0-9]*)$/.test(id);
+	const ids = (part: string) => part.split(".");
+	if (core.length !== 3 || !core.every(numeric)) return undefined;
+	if (
+		pre !== undefined &&
+		!ids(pre).every(
+			(id) =>
+				/^[0-9A-Za-z-]+$/.test(id) && (!/^[0-9]+$/.test(id) || numeric(id)),
+		)
+	)
+		return undefined;
+	if (
+		build !== undefined &&
+		!ids(build).every((id) => /^[0-9A-Za-z-]+$/.test(id))
+	)
+		return undefined;
+	return {
+		core: core.map(Number) as [number, number, number],
+		prerelease: pre !== undefined,
+	};
+}
 
 /**
  * True when `version` is valid SemVer at or past the release `since`. A
@@ -552,14 +599,14 @@ const SEMVER = new RegExp(
  * has it.
  */
 function semverAtLeast(version: string, since: string): boolean {
-	const have = SEMVER.exec(version);
-	const want = SEMVER.exec(since);
-	if (have === null || want === null) return false;
-	for (const i of [1, 2, 3]) {
-		const diff = Number(have[i]) - Number(want[i]);
+	const have = parseSemver(version);
+	const want = parseSemver(since);
+	if (have === undefined || want === undefined) return false;
+	for (const [i, part] of have.core.entries()) {
+		const diff = part - (want.core[i] ?? 0);
 		if (diff !== 0) return diff > 0;
 	}
-	return have[4] === undefined;
+	return !have.prerelease;
 }
 
 /** A RouterOS version string as quickchr records one: `7.20.8`, `7.21beta3`, `7.22rc1`. */
@@ -624,13 +671,25 @@ export function quickchrSecureLoginRoute(resolution: QuickchrResolution): {
 	}
 	if (!hasRestLogin) {
 		const reason = rest.available ? "" : ` (${rest.unavailableReason})`;
+		const restore =
+			"Storing a known working login again (`saveInstanceCredentials()` in quickchr's library) brings REST back";
 		return {
-			text: `quickchr installs its managed key over REST with the login it stores for this machine, and it has none it can use${reason}. Store that login again (\`saveInstanceCredentials()\` in quickchr's library)${quickchrHasSet ? `, then run \`${command}\`` : ""}, or recreate the machine with ${firstBoot}.`,
+			text: quickchrHasSet
+				? `quickchr installs its managed key over REST with the login it stores for this machine, and it has none it can use${reason}. ${restore}; then run \`${command}\`. Or recreate the machine with ${firstBoot}.`
+				: `quickchr has no REST login it can use for this machine${reason}, and the quickchr centrs loaded (${resolution.packageVersion ?? "version not reported"}) provisions a verified key only with ${firstBoot}. ${restore}, but a managed key still needs the machine recreated that way, or quickchr ${QUICKCHR_SET_SECURE_LOGIN_SINCE}+ and \`${command}\`.`,
+		};
+	}
+	if (quickchrHasSet && resolution.held === true) {
+		const resume = resolution.name.startsWith("-")
+			? `quickchr continue -- ${shellArg(resolution.name)}`
+			: `quickchr continue ${shellArg(resolution.name)}`;
+		return {
+			text: `The machine is paused or frozen, and quickchr adds its managed key only to a running guest: resume it with \`${resume}\`, then run \`${command}\` and retry.`,
 		};
 	}
 	if (quickchrHasSet) {
 		return {
-			text: `Give the running machine quickchr's managed key with \`${command}\`, then retry; it adds the \`quickchr\` user and makes it the stored login.`,
+			text: `Give the running machine quickchr's managed key with \`${command}\`, then retry; it logs in over REST with the login quickchr stores, adds the \`quickchr\` user and makes it the stored login.`,
 			command,
 		};
 	}

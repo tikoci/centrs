@@ -40,20 +40,21 @@ publish `0.2.0-next.<run_number>` to `@next`; `@latest` stays on 0.1.10.
   quickchr 0.10 adds `quickchr set <name> --secure-login`, which gives a
   running machine the managed `quickchr` user and key. When the quickchr
   centrs loaded is 0.10.0 or later (not a 0.10.0 prerelease), the machine
-  runs RouterOS 7.20.8 or later, and it forwards plain HTTP with a stored
-  login quickchr can use, `quickchr/ssh-auth-unavailable` (execute, transfer
-  and terminal) names that command instead of recreating the machine, and
-  its context carries it as `secureLoginCommand`. Otherwise the remediation
-  names what is missing: RouterOS 7.20.8+ (which first-boot secure login
-  needs too), the http forward, the stored login, or a newer quickchr. The
+  runs RouterOS 7.20.8 or later and is not paused, and it forwards plain
+  HTTP with a stored login quickchr can use, `quickchr/ssh-auth-unavailable`
+  (execute, transfer and terminal) names that command instead of recreating
+  the machine, and its context carries it as `secureLoginCommand`. Otherwise
+  the remediation names what is missing: RouterOS 7.20.8+ (which first-boot
+  secure login needs too), the http forward, the stored login, a resume
+  (`quickchr continue`), or a newer quickchr. The
   lockfile, and so CI, now uses quickchr 0.10.0; the accepted range is
   unchanged.
 
 - **A machine name quickchr cannot look up is a typed error,
-  `quickchr/lookup-failed`.** quickchr 0.10 matches names ignoring case and
-  refuses a name that matches two saved machines; it also refuses an
-  unreadable `machine.json`. `--quickchr` used to report either as an
-  internal error.
+  `quickchr/lookup-failed`.** quickchr 0.9 and later match names ignoring
+  case and refuse a name that matches two saved machines; quickchr also
+  refuses an unreadable `machine.json`. `--quickchr` used to report either as
+  an internal error.
 
 - **`@tikoci/quickchr` range is `>=0.5.4 <1`** (#687), not `^0.5.4`, which
   on 0.x stopped at 0.6.0. Installed next to quickchr 0.6 or later, centrs

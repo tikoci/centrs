@@ -40,14 +40,20 @@ The remediation names the set command only when all of these hold:
   version's prerelease does;
 - the machine reports a readable RouterOS version of 7.20.8 or later;
 - its `rest-api` endpoint is plain HTTP, and available, which means quickchr
-  has a login it can use.
+  has a stored login for it;
+- the guest is not held by `quickchr pause` or a `--frozen` start.
 
 The context then carries the command as `secureLoginCommand`. The machine name
-is shell-quoted when it needs to be, and a name starting with `--` goes after
-quickchr's `--` separator. Otherwise the remediation names what is missing:
+is shell-quoted when it needs to be, and a name starting with `-` goes after
+quickchr's `--` separator. The command can still fail if RouterOS no longer
+accepts the stored login (a password changed on the router); quickchr then
+reports the login failure. Otherwise the remediation names what is missing:
 RouterOS 7.20.8+ (recreate the machine on it), the http forward (recreate
-without excluding it), the stored login (store it again with quickchr's
-`saveInstanceCredentials()`), or a newer quickchr.
+without excluding it), the stored login, a held guest (`quickchr continue
+<name>` first), or a newer quickchr. Storing a known working login again
+(quickchr's `saveInstanceCredentials()`) brings REST back. With quickchr
+before 0.10 that also restores the bring-your-own-key route below, but a
+managed key still needs the machine recreated or quickchr upgraded.
 
 The error context carries `machine`, `host`, `port`, `username`, `modes`,
 `batchModes`, and `availableServices` (the machine's other live services), so

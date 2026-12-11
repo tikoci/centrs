@@ -214,8 +214,8 @@ printf '/system/identity/print\n/quit\n' | centrs terminal --quickchr "$NAME"
 With quickchr 0.10+ loaded, RouterOS 7.20.8+ on the machine, and its http
 forward and stored login in place (the default), TQ3's remediation names
 `quickchr set $NAME --secure-login`, and `error.context`
-carries it as `secureLoginCommand`. After it runs (the test calls quickchr's
-`setSecureLogin()`, the same operation), the descriptor vouches for the
+carries it as `secureLoginCommand`. After it runs (the test runs it through the
+pinned quickchr's own CLI and checks it exits 0), the descriptor vouches for the
 managed key and `terminal --quickchr` prints the device identity, with no agent
 and no password prompt available. On older RouterOS the remediation says to
 recreate the machine instead, and the test skips this step. Covered by
