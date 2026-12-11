@@ -527,8 +527,9 @@ const resolutionRanges = new WeakMap<Resolution, MaskedRange>();
 const inStringCodeGroup = new WeakSet<Resolution>();
 
 /**
- * Whether Q3 found this resolution inside a string's `$(…)` group, where code
- * is not comment-masked: it is recorded, but is no basis for a warning.
+ * Whether Q3 found this resolution inside a string's `$(…)` group: it is
+ * recorded, but is no basis for a warning, because the string boundaries in
+ * that code still come from `scanQuotedString` (#695).
  */
 export function isInStringCodeGroup(resolution: Resolution): boolean {
 	return inStringCodeGroup.has(resolution);

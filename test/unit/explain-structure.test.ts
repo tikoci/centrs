@@ -532,9 +532,9 @@ test("a `$[` in a comment inside `$(…)` code is not a substitution (#680)", ()
 });
 
 test("a substitution inside `$(…)` is recorded but never warned on (#680)", () => {
-	// `$(…)` code is not comment-masked, so a reading there is no basis for a
-	// warning (the matrix's "brackets nested in `$(…)`" gap). It still counts
-	// for write analysis.
+	// String boundaries in `$(…)` code still come from the quote scanner (#695),
+	// so a reading there is no basis for a warning (the matrix's "brackets
+	// nested in `$(…)`" gap). It still counts for write analysis.
 	const nested = explainCommand(
 		':put "$(:put "$[/ip/$menu/get [nosuchcmd]]")"',
 	);
