@@ -118,9 +118,9 @@ publish `0.2.0-next.<run_number>` to `@next`; `@latest` stays on 0.1.10.
   `:put [/ip/$menu/x]` were `pass`. It stays a warning, never an error. A
   bracket with no command in it, such as `[$f]` or `[($a . $b)]`, stays
   silent, as before, and an escaped `\$[…]` inside a string is now read as
-  text rather than as a substitution. On the pinned 948-script corpus, 14
+  text rather than as a substitution. On the pinned 948-script corpus, 13
   scripts move from `pass` to `warn`: 3 that every recorded RouterOS version
-  rejects, and 11 it accepts, which the offline reader cannot place at the
+  rejects, and 10 it accepts, which the offline reader cannot place at the
   top level either (colon-less builtins like `[typeof $b]`, bare no-argument
   commands like `[/terminal/inkey]`). In the 875-case conformance set, 3 move:
   `parameters-and-flags/r20` (rejected), `colon-prefix/p3` and `p12`
@@ -128,9 +128,11 @@ publish `0.2.0-next.<run_number>` to `@next`; `@latest` stays on 0.1.10.
   (`[nosuchcmd]`) gets one warning, the bracket's, not a second
   "substitution-headed" one over the same bytes. A leading `# comment` line
   in a `$[…]` body, or a `\` line continuation right after `[`, is not read
-  as the command head. A `$[…]` in a string at or after a `$(…)` group gets
-  no warning, because a `$(…)` group can hold comments that this scan cannot
-  yet tell from code (#695).
+  as the command head, and neither is an escaped space, tab or CR before it.
+  Bare root navigation `[/]` stays silent. No bracket gets a warning from the
+  top-level statement whose strings hold a `$(…)` group on, because a
+  `$(…)` group can hold comments that the quote scanner does not yet tell
+  from code, so it can misplace a string boundary (#695).
 - `execute --via mac-telnet` returns the command's output without its echo
   (#575). The reader skipped as many screen columns as the command was long,
   but the console's echo differs from the bytes sent: it drops a trailing

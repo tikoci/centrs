@@ -148,7 +148,7 @@ import { operatorSpans } from "./explain/operator-tokens.ts";
 import { pastedPromptTips } from "./explain/pasted-prompt.ts";
 import { type PathTokenCandidate, pathSpans } from "./explain/path-tokens.ts";
 import {
-	isInStringCodeGroup,
+	isPastStringGroup,
 	isWholeBracket,
 	type Resolution,
 	rangeForResolution,
@@ -1620,7 +1620,7 @@ export function explainCommand(
 	// pass). A pasted prompt is still rejected by the device; its syntax
 	// diagnostic comes from elsewhere, not from this bracket.
 	const bracketReadings = brackets.resolutions.map((r) => ({
-		read: !bracketHasNoCommand(r) && !isInStringCodeGroup(r),
+		read: !bracketHasNoCommand(r) && !isPastStringGroup(r),
 		subcommand: subcommandOf(r),
 	}));
 	const subcommands = bracketReadings.map(({ subcommand }) => subcommand);
@@ -2747,11 +2747,16 @@ function bracketRefused(r: Resolution): boolean {
 }
 
 /**
- * Q3 found no command head: a `[$f]` call, a `[(…)]` expression or a pasted
- * prompt. A variable path segment or a lost context still has one.
+ * Q3 found no command head: a `[$f]` call, a `[(…)]` expression, a pasted
+ * prompt, or bare root navigation `[/]` (its one token is empty; CHR 7.25.3
+ * lowers it to `(evl /)`). A variable path segment or a lost context still
+ * has one.
  */
 function bracketHasNoCommand(r: Resolution): boolean {
-	return r.path === null && r.tokens.length === 0;
+	if (r.path === null && r.tokens.length === 0) return true;
+	const range = rangeForResolution(r);
+	const body = range === undefined ? r.inner : rangeMask(range);
+	return r.tokens.length === 1 && r.tokens[0] === "" && body.trim() === "/";
 }
 
 /**

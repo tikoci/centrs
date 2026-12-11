@@ -522,16 +522,24 @@ export interface Resolution {
 
 const resolutionRanges = new WeakMap<Resolution, MaskedRange>();
 
-/** Resolutions found in a string at or after a `$(…)` group (#680). */
-const inStringCodeGroup = new WeakSet<Resolution>();
+/**
+ * Resolutions in or after a top-level statement whose strings hold a `$(…)`
+ * group (#680).
+ */
+const pastStringGroup = new WeakSet<Resolution>();
+
+/** Documents (by their `out` list) where a string `$(…)` group was seen. */
+const stringGroupSeen = new WeakSet<Resolution[]>();
 
 /**
- * Whether Q3 found this resolution in a string at or after a `$(…)` group:
- * it is recorded, but is no basis for a warning, because that scan cannot
- * tell the group's code from its comments (#695).
+ * Whether Q3 found this resolution in or after a top-level statement whose
+ * strings hold a `$(…)` group. It is recorded, but is no basis for a warning.
+ * A `$(…)` group is code with comments of its own, and the shared quote
+ * scanner does not mask them, so from that statement on it can misplace a
+ * string boundary and expose comment or string text as code (#695).
  */
-export function isInStringCodeGroup(resolution: Resolution): boolean {
-	return inStringCodeGroup.has(resolution);
+export function isPastStringGroup(resolution: Resolution): boolean {
+	return pastStringGroup.has(resolution);
 }
 
 /** The exact masked view used to read one resolution's inner text. */
@@ -796,6 +804,7 @@ function walk(
 		// Count navigation and unreadable statements too, exactly as the Q4 walk
 		// does. Brackets in one unit (including nested brackets) share its owner.
 		const owner = statements.next++;
+		const unitStart = out.length;
 		const { text, loc, range } = unit;
 		// R4 — a menu-navigation statement moves the document context.
 		const nav = menuNavPath(text, ctx, range);
@@ -858,6 +867,10 @@ function walk(
 				statements,
 			);
 		}
+		// From the top-level statement where a string `$(…)` group appears on,
+		// nothing is a basis for a warning (see `isPastStringGroup`).
+		if (blockDepth === 0 && stringGroupSeen.has(out))
+			for (const r of out.slice(unitStart)) pastStringGroup.add(r);
 	}
 }
 
@@ -1406,17 +1419,16 @@ function trimmedStart(text: string, start: number, end: number): number {
 }
 
 /**
- * Past a `\<newline>` line continuation at `i` (LF or CRLF, with spaces or
- * tabs allowed before the newline, as CHR 7.25.3 `:parse` accepts), or `i`
- * when there is none in `[i, end)`.
+ * Past an escaped whitespace character at `i`, or `i` when there is none in
+ * `[i, end)`. In code, a backslash is valid before whitespace and the pair
+ * reads as whitespace: `\<newline>` is a line continuation, and `\ `, `\<tab>`
+ * or a lone `\<CR>` lowers the same way (CHR 7.25.3 `:parse`, #680). A
+ * padded continuation (`\ <newline>`) is the pair and then the newline.
  */
 function continuationEnd(text: string, i: number, end: number): number {
-	if (text[i] !== "\\") return i;
-	let j = i + 1;
-	while (j < end && (text[j] === " " || text[j] === "\t")) j++;
-	if (j < end && text[j] === "\n") return j + 1;
-	if (j + 1 < end && text[j] === "\r" && text[j + 1] === "\n") return j + 2;
-	return i;
+	return text[i] === "\\" && i + 1 < end && isAsciiWhitespace(text[i + 1])
+		? i + 2
+		: i;
 }
 
 /** One past the last non-ASCII-whitespace index in `[start, end)`. */
@@ -1467,13 +1479,9 @@ function scanInterpolations(
 	owner: number,
 ): void {
 	const { text, start: lo, end: hi } = range;
-	// From the first `$(` on, this scan cannot tell code from comments: the
-	// group is code with comments of its own, and where it ends is decided by
-	// the shared quote scanner, which does not mask them (#695). A `$[` found
-	// there is recorded as before, but it and every bracket under it are
-	// marked so they are never warned on (the matrix's "brackets nested in
-	// `$(…)`" gap, #680).
-	let afterGroup = false;
+	// A `$(…)` group is code with comments of its own that nothing here masks.
+	// Its substitutions are recorded as before, and `walk` marks the statement
+	// so none of it is warned on (`isPastStringGroup`, #680).
 	for (let i = lo; i < hi - 1; i++) {
 		// `\$[` is literal text: the escape spends the `$` (CHR, the execute
 		// canonicalizer contract), so skip the escaped character whatever it is.
@@ -1482,9 +1490,8 @@ function scanInterpolations(
 			continue;
 		}
 		if (text[i] !== "$") continue;
-		if (text[i + 1] === "(") afterGroup = true;
+		if (text[i + 1] === "(") stringGroupSeen.add(out);
 		if (text[i + 1] !== "[") continue;
-		const firstOut = out.length;
 		const scanned = scanStringInterpolation(text, i + 1, hi);
 		const end = scanned.end;
 		// Trim on the comment-masked view, as `collectBrackets` does: a leading
@@ -1528,8 +1535,6 @@ function scanInterpolations(
 			nest(loc, innerAt - lo, loc.fallback),
 			owner,
 		);
-		if (afterGroup)
-			for (const r of out.slice(firstOut)) inStringCodeGroup.add(r);
 		i = end;
 	}
 }

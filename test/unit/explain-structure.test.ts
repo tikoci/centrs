@@ -525,13 +525,28 @@ test("a `$[` in a comment inside `$(…)` code is not a substitution (#680)", ()
 		expect(result.verdict).toBe("pass");
 		expect(result.diagnostics).toEqual([]);
 	}
-	// From the first `$(` on, a string's `$[…]` is not warned on, even after
-	// the group closes: telling where it closes needs a comment-aware scan
-	// (#695). One BEFORE the group still warns.
-	expect(explainCommand(':put "$(1) $[nosuchcmd]"').diagnostics).toEqual([]);
+	// From the top-level statement holding a string `$(` on, no bracket is
+	// warned on: the quote scanner can misplace a string boundary there (#695).
+	// A bracket in an EARLIER statement still warns.
+	for (const input of [
+		':put "$(1) $[nosuchcmd]"',
+		':put "$[nosuchcmd] $(1)"',
+		':put "$(1)"\n:put [nosuchcmd]',
+	])
+		expect(explainCommand(input).diagnostics).toEqual([]);
 	expect(
-		explainCommand(':put "$[nosuchcmd] $(1)"').diagnostics.map((d) => d.span),
-	).toEqual([{ start: 6, end: 18 }]);
+		explainCommand(':put [nosuchcmd]\n:put "$(1)"').diagnostics.map(
+			(d) => d.span,
+		),
+	).toEqual([{ start: 5, end: 16 }]);
+});
+
+test("a comment the quote scanner misreads in `$(…)` exposes no bracket warning (#680)", () => {
+	// CHR 7.25.3 `:parse` lowers only `put` and `len`. The scanner ends the
+	// string at the comment's `])"`, so `[bad]` looks like a bare bracket.
+	const result = explainCommand(':put "$([\n# ])" [bad] "\n:len 1])"');
+	expect(result.verdict).toBe("pass");
+	expect(result.diagnostics).toEqual([]);
 });
 
 test("a substitution inside `$(…)` is recorded but never warned on (#680)", () => {
@@ -620,4 +635,30 @@ test("a leading continuation does not stop a statement being one bracket (#680)"
 	expect(
 		explainCommand("\\\n[bad]").diagnostics.map((d) => [d.message, d.span]),
 	).toEqual([["bare-word head is not a known verb", { start: 2, end: 7 }]]);
+});
+
+test.each([
+	["space", " "],
+	["tab", "\t"],
+	["lone CR", "\r"],
+])(
+	"escaped whitespace before a bracket command is not its head (%s, #680)",
+	(_, ws) => {
+		// CHR 7.25.3 `:parse` lowers each to `len`.
+		for (const input of [
+			`:put [\\${ws}:len "a"]`,
+			`:put "$[\\${ws}:len "a"]"`,
+		]) {
+			const result = explainCommand(input);
+			expect(result.verdict).toBe("pass");
+			expect(result.diagnostics).toEqual([]);
+		}
+	},
+);
+
+test("bare root navigation `[/]` has no command head (#680)", () => {
+	// CHR 7.25.3 `:parse` lowers the body to `(evl /)`.
+	expect(explainCommand(":put [/]").diagnostics).toEqual([]);
+	// Anything after the `/` is still read.
+	expect(explainCommand(":put [/ $x]").verdict).toBe("warn");
 });
