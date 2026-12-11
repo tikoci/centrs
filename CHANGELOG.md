@@ -113,7 +113,8 @@ publish `0.2.0-next.<run_number>` to `@next`; `@latest` stays on 0.1.10.
 - `explain` warns on an unknown or ambiguous command inside `[ … ]` (#572),
   the same `explain/canonicalizer/unresolved-statement` or
   `ambiguous-statement` warning its top-level form already got, spanned on
-  the substitution: `:put [/ip/address/nosuchverb]` and
+  the substitution (on a non-ASCII or BOM line the span still widens to the
+  whole statement, #693): `:put [/ip/address/nosuchverb]` and
   `:put [/ip/$menu/x]` were `pass`. It stays a warning, never an error. A
   bracket with no command in it, such as `[$f]` or `[($a . $b)]`, stays
   silent, as before, and an escaped `\$[…]` inside a string is now read as

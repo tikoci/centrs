@@ -368,9 +368,21 @@ test("an escaped `\\$[` in a string is text, not a substitution (#572)", () => {
 	expect(result.verdict).toBe("pass");
 });
 
+test("an escaped backslash before `$[` leaves the substitution active (#572)", () => {
+	// RouterOS reads `\\$[` as an escaped backslash, then an active `$[`. A
+	// scanner that only checks the character before `$` would miss this.
+	const result = explainCommand(':put "\\\\$[nosuchcmd]"');
+	expect(result.structure.subcommands).toHaveLength(1);
+	expect(result.verdict).toBe("warn");
+	expect(result.diagnostics.map((d) => [d.code, d.span])).toEqual([
+		["explain/canonicalizer/unresolved-statement", { start: 8, end: 20 }],
+	]);
+});
+
 test("a bracket with no command head stays silent (#572)", () => {
-	// `[$f]` and `[(…)]` are a call and an expression, not commands, and the
-	// device accepts them (corrected-anchors rows `trailing-selector*`).
+	// `[$f]`, `[$f arg=1]` and `[(…)]` have no command head for the reader:
+	// a call and an expression. Device evidence covers `[$f]` only, inside a
+	// selector (corrected-anchors rows `trailing-selector*`).
 	for (const input of [":put [$f]", ":put [$f arg=1]", ":put [($a . $b)]"]) {
 		const result = explainCommand(input);
 		expect(result.structure.subcommands[0]?.resolution).toBe("unknown");
