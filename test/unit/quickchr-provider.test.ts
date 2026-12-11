@@ -4,6 +4,7 @@ import {
 	assertNoQuickchrOverrideConflict,
 	isEndpointAvailable,
 	quickchrConnection,
+	quickchrSecureLoginRoute,
 	resolveQuickchrTarget,
 } from "../../src/resolver/index.ts";
 
@@ -413,6 +414,85 @@ describe("quickchrConnection (per-`--via` consumption, #134 Phase 4)", () => {
 		const { auth } = quickchrConnection(resolution, "ssh");
 		expect(auth.sshKey).toBeUndefined();
 		expect(auth.username).toBe("admin");
+	});
+});
+
+describe("quickchrSecureLoginRoute (quickchr 0.10 `set --secure-login`)", () => {
+	const base = {
+		name: "lab",
+		services: {},
+		descriptorVersion: 1,
+		arch: "x86_64",
+	};
+
+	test("quickchr 0.10+ on RouterOS 7.20.8+ → set on the running machine", () => {
+		const route = quickchrSecureLoginRoute({
+			...base,
+			packageVersion: "0.10.0",
+			routerOsVersion: "7.20.8",
+		});
+		expect(route.command).toBe("quickchr set lab --secure-login");
+		expect(route.text).toContain("`quickchr set lab --secure-login`");
+		expect(route.text).not.toContain("recreate");
+	});
+
+	test("an older quickchr → recreate, or upgrade and set", () => {
+		const route = quickchrSecureLoginRoute({
+			...base,
+			packageVersion: "0.9.0",
+			routerOsVersion: "7.24.5",
+		});
+		expect(route.command).toBeUndefined();
+		expect(route.text).toContain("(0.9.0)");
+		expect(route.text).toContain("recreate the machine");
+		expect(route.text).toContain(
+			"upgrade quickchr to 0.10.0+ and run `quickchr set lab --secure-login`",
+		);
+	});
+
+	test("no reported quickchr version counts as older", () => {
+		const route = quickchrSecureLoginRoute({
+			...base,
+			routerOsVersion: "7.24.5",
+		});
+		expect(route.command).toBeUndefined();
+		expect(route.text).toContain("version not reported");
+	});
+
+	test("RouterOS before 7.20.8 → recreate only, even on quickchr 0.10", () => {
+		const route = quickchrSecureLoginRoute({
+			...base,
+			packageVersion: "0.10.0",
+			routerOsVersion: "7.20.7",
+		});
+		expect(route.command).toBeUndefined();
+		expect(route.text).toContain("RouterOS 7.20.8+");
+		expect(route.text).toContain("recreate the machine");
+		expect(route.text).not.toContain("upgrade quickchr");
+	});
+
+	test("the ssh-auth-unavailable error carries the set command in context", async () => {
+		const descriptor = descriptorFor("lab");
+		descriptor.quickchr.packageVersion = "0.10.0";
+		(
+			descriptor.services.ssh as { auth: { batchModes: string[] } }
+		).auth.batchModes = [];
+		const resolution = await resolveQuickchrTarget(
+			"lab",
+			moduleWith(() => ({ descriptor: async () => descriptor })),
+		);
+		const error = expectThrowCode(
+			() => quickchrConnection(resolution, "ssh"),
+			"quickchr/ssh-auth-unavailable",
+		);
+		expect(error.context?.["secureLoginCommand"]).toBe(
+			"quickchr set lab --secure-login",
+		);
+		expect(error.remediation).toStartWith(
+			"Give the running machine quickchr's managed key with `quickchr set lab --secure-login`",
+		);
+		// The bring-your-own-key route stays next to it.
+		expect(error.remediation).toContain("/user/ssh-keys/add");
 	});
 });
 

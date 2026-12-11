@@ -25,11 +25,15 @@ rejected key fails rather than prompting for a password.
 A machine with no SSH service at all, or one quickchr marks unavailable, is
 [`quickchr/unsupported-via`](unsupported-via.md) instead.
 
-quickchr creates and verifies its managed key only on a machine's **first
-boot** with secure login, for its auto-created `quickchr` user. A machine
-started without `--secure-login` (the default), or created with `--add-user`,
-has none, and a booted machine cannot gain one yet
-([tikoci/quickchr#253](https://github.com/tikoci/quickchr/issues/253)).
+quickchr creates and verifies its managed key, for its `quickchr` user, on a
+machine's **first boot** with secure login. A machine started without
+`--secure-login` (the default) has none. Since quickchr 0.10, `quickchr set
+<name> --secure-login` adds it to a running machine on RouterOS 7.20.8 or
+later. The remediation names that command when the quickchr centrs loaded
+(the descriptor's `quickchr.packageVersion`) is 0.10 or later and the machine
+runs 7.20.8 or later, and the context then carries it as `secureLoginCommand`.
+Otherwise the remediation says to recreate the machine, and with an older
+quickchr, to upgrade.
 
 The error context carries `machine`, `host`, `port`, `username`, `modes`,
 `batchModes`, and `availableServices` (the machine's other live services), so
@@ -39,10 +43,15 @@ key-install command uses (`native-api` first).
 
 ## Fix
 
-- **Recreate the machine with secure login**: `quickchr add … --secure-login`
-  / `quickchr start <name> --secure-login` on its first boot, or
-  `QuickCHR.start({ secureLogin: true })`. The descriptor then advertises
+- **Add quickchr's managed key** (quickchr 0.10+, RouterOS 7.20.8+):
+  `quickchr set <name> --secure-login` on the running machine, or
+  `instance.setSecureLogin()` in the library. It creates the `quickchr` user
+  and makes it the machine's stored login. The descriptor then advertises
   `private-key` in `batchModes`, and `--quickchr` SSH works unchanged.
+- **Or recreate the machine with secure login**: `quickchr add …
+  --secure-login` / `quickchr start <name> --secure-login` on its first boot,
+  or `QuickCHR.start({ secureLogin: true })`. This is the only route with an
+  older quickchr or RouterOS before 7.20.8.
 - **Or bring your own key** and target the endpoint directly. Install the
   public key over the non-SSH service in `keyInstallVia`, then dial the
   forwarded port. Pin `--via`: execute's default (`native-api`, or a

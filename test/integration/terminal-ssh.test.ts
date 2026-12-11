@@ -21,6 +21,7 @@ import {
 	isChrIntegrationEnabled,
 	readEnv,
 	recordIntegrationEvidence,
+	routerOsAtLeast,
 	splitQuickChrAuth,
 	startIntegrationChr,
 } from "./chr.ts";
@@ -230,6 +231,36 @@ describeFast("terminal over ssh (host ssh relay)", () => {
 				collapsePrintWrapping(tq3Direct.stdoutText),
 				`terminal own-key exit ${tq3Direct.exitCode}; stderr=${tq3Direct.stderrText}`,
 			).toContain(`name: ${identity}`);
+			const exampleIds: (number | string)[] = [1, 2, "TS5", "TQ3"];
+
+			// TQ4 — quickchr 0.10 can give the running machine its managed key, so
+			// on RouterOS 7.20.8+ the remediation names `quickchr set --secure-login`
+			// (also in context). Following it, `terminal --quickchr` opens the
+			// console with the provider's key, again with no agent and no prompt.
+			if (routerOsAtLeast(chr.state.version, "7.20.8")) {
+				const setCommand = `quickchr set ${chr.name} --secure-login`;
+				expect(tq3Error.remediation).toContain(`\`${setCommand}\``);
+				expect(
+					(tq3Error.context as { secureLoginCommand?: string })
+						.secureLoginCommand,
+				).toBe(setCommand);
+				await chr.setSecureLogin();
+				const tq4 = await runCliProcess({
+					args: ["terminal", "--quickchr", chr.name],
+					stdin: "/system/identity/print\n/quit\n",
+					env: {
+						CENTRS_SKIP_ENV_FILE: "1",
+						SSH_AUTH_SOCK: "",
+						SSH_ASKPASS_REQUIRE: "never",
+					},
+					killAfterMs: 60_000,
+				});
+				expect(
+					collapsePrintWrapping(tq4.stdoutText),
+					`terminal --quickchr after set --secure-login exit ${tq4.exitCode}; stderr=${tq4.stderrText}`,
+				).toContain(`name: ${identity}`);
+				exampleIds.push("TQ4");
+			}
 
 			const resource = asRecord(await chr.rest("/system/resource"));
 			await recordIntegrationEvidence({
@@ -241,7 +272,7 @@ describeFast("terminal over ssh (host ssh relay)", () => {
 				quickChrName: chr.name,
 				requestedChannel: started.requestedChannel,
 				requestedVersion: started.requestedVersion,
-				exampleIds: [1, 2, "TS5", "TQ3"],
+				exampleIds,
 			});
 		} finally {
 			await chr.destroy();

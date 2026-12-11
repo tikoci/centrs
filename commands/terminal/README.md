@@ -81,10 +81,10 @@ bypassed for them. Terminal-specific points:
   without a key path is
   [`quickchr/ssh-auth-unavailable`](../../docs/errors/quickchr/ssh-auth-unavailable.md),
   never an ambient-agent login or a password prompt (an agent cannot answer
-  one). quickchr provisions that key only for a machine first booted with
-  `--secure-login` (the `secure-login` setting;
-  [tikoci/quickchr#253](https://github.com/tikoci/quickchr/issues/253) tracks
-  adding one later). For any other machine the error names that, plus a
+  one). quickchr provisions that key on a machine first booted with
+  `--secure-login` (the `secure-login` setting), and quickchr 0.10+ adds it to
+  a running machine on RouterOS 7.20.8+ with `quickchr set <name>
+  --secure-login`. For any other machine the error names that route, plus a
   bring-your-own-key route: install a key with `execute --quickchr --via
   <keyInstallVia>` (a non-SSH service the machine forwards), then
   `terminal --host 127.0.0.1 --port <ssh port> --username <user> --ssh-key <key>

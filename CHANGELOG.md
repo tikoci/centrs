@@ -36,6 +36,16 @@ publish `0.2.0-next.<run_number>` to `@next`; `@latest` stays on 0.1.10.
 
 ### Changed
 
+- **A machine with no verified SSH key can now be fixed in place.**
+  quickchr 0.10 adds `quickchr set <name> --secure-login`, which gives a
+  running machine the managed `quickchr` user and key. When the quickchr
+  centrs loaded is 0.10 or later and the machine runs RouterOS 7.20.8 or
+  later, `quickchr/ssh-auth-unavailable` (execute, transfer and terminal)
+  names that command instead of recreating the machine, and its context
+  carries it as `secureLoginCommand`. With an older quickchr the remediation
+  says to recreate the machine or upgrade. The lockfile, and so CI, now uses
+  quickchr 0.10.0; the accepted range is unchanged.
+
 - **`@tikoci/quickchr` range is `>=0.5.4 <1`** (#687), not `^0.5.4`, which
   on 0.x stopped at 0.6.0. Installed next to quickchr 0.6 or later, centrs
   used to get its own nested 0.5.x copy, and `--quickchr` read machines

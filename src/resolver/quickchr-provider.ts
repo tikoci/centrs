@@ -21,6 +21,7 @@
  *     and must never be logged.
  */
 
+import { compareRouterOsVersion } from "../core/preflight.ts";
 import { CentrsError } from "../errors.ts";
 import { plannedProtocols, type RouterOsProtocol } from "../protocols/index.ts";
 import type {
@@ -485,6 +486,55 @@ export function quickchrKeyInstallCommand(
 	return `centrs execute --quickchr ${machine} --via ${via} '/user/ssh-keys/add user=${username} key="<public key>"' --yes`;
 }
 
+/** First quickchr release with `quickchr set <name> --secure-login` (#280 there). */
+export const QUICKCHR_SET_SECURE_LOGIN_SINCE = "0.10.0";
+/** quickchr's `setSecureLogin()` refuses RouterOS before this build. */
+export const QUICKCHR_SET_SECURE_LOGIN_ROUTEROS_SINCE = "7.20.8";
+
+/**
+ * How a machine with no verified SSH key gets quickchr's managed one. quickchr
+ * 0.10 can add it to the running machine (`quickchr set <name>
+ * --secure-login`) on RouterOS 7.20.8+; before that, or with an older
+ * quickchr, only a first boot with `--secure-login` provisions it. The
+ * descriptor's `packageVersion` names the quickchr centrs loaded; an absent
+ * one is treated as older. `command` is set only when the set route applies.
+ */
+export function quickchrSecureLoginRoute(resolution: QuickchrResolution): {
+	text: string;
+	command?: string;
+} {
+	const firstBoot =
+		"`quickchr add/start --secure-login` on its first boot, or `QuickCHR.start({ secureLogin: true })`";
+	const command = `quickchr set ${resolution.name} --secure-login`;
+	// compareRouterOsVersion reads any `major.minor.patch`; quickchr's package
+	// version has that shape too.
+	const quickchrHasSet =
+		resolution.packageVersion !== undefined &&
+		compareRouterOsVersion(
+			resolution.packageVersion,
+			QUICKCHR_SET_SECURE_LOGIN_SINCE,
+		) >= 0;
+	const routerOsHasSet =
+		compareRouterOsVersion(
+			resolution.routerOsVersion,
+			QUICKCHR_SET_SECURE_LOGIN_ROUTEROS_SINCE,
+		) >= 0;
+	if (quickchrHasSet && routerOsHasSet) {
+		return {
+			text: `Give the running machine quickchr's managed key with \`${command}\`, then retry; it adds the \`quickchr\` user and makes it the stored login.`,
+			command,
+		};
+	}
+	if (!routerOsHasSet) {
+		return {
+			text: `quickchr adds its managed key to a running machine only on RouterOS ${QUICKCHR_SET_SECURE_LOGIN_ROUTEROS_SINCE}+, and this one runs ${resolution.routerOsVersion}; recreate the machine with ${firstBoot}.`,
+		};
+	}
+	return {
+		text: `The quickchr centrs loaded (${resolution.packageVersion ?? "version not reported"}) provisions a verified key only with ${firstBoot}; recreate the machine that way, or upgrade quickchr to ${QUICKCHR_SET_SECURE_LOGIN_SINCE}+ and run \`${command}\`.`,
+	};
+}
+
 /**
  * The machine forwards SSH, but quickchr vouches for no key centrs can hand to
  * the client (#610). Distinct from {@link unsupportedVia} so an agent can
@@ -517,10 +567,11 @@ export function quickchrSshAuthUnavailable(
 		installVia !== undefined
 			? ` Or install your own key (\`${quickchrKeyInstallCommand(machine, username, installVia)}\`) and target the endpoint directly: ${directCall}.`
 			: ` The machine forwards no REST or API service to install your own key over, so secure login is the only provider route.`;
+	const secureLogin = quickchrSecureLoginRoute(resolution);
 	return new CentrsError({
 		code: "quickchr/ssh-auth-unavailable",
 		summary: `quickchr machine "${machine}" forwards SSH but ${detail}.`,
-		remediation: `quickchr provisions a verified key only on a machine's first boot with \`--secure-login\` (\`quickchr add/start --secure-login\`, or \`QuickCHR.start({ secureLogin: true })\`); recreate the machine that way.${ownKeyRoute}${otherServices.length > 0 ? ` Commands that do not need SSH can use \`--via ${otherServices.join("` / `--via ")}\`.` : ""}`,
+		remediation: `${secureLogin.text}${ownKeyRoute}${otherServices.length > 0 ? ` Commands that do not need SSH can use \`--via ${otherServices.join("` / `--via ")}\`.` : ""}`,
 		context: {
 			machine,
 			via: "ssh",
@@ -531,6 +582,9 @@ export function quickchrSshAuthUnavailable(
 			batchModes: auth?.batchModes ?? [],
 			availableServices: otherServices,
 			...(installVia !== undefined ? { keyInstallVia: installVia } : {}),
+			...(secureLogin.command !== undefined
+				? { secureLoginCommand: secureLogin.command }
+				: {}),
 		},
 	});
 }
