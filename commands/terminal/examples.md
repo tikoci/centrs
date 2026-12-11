@@ -149,7 +149,7 @@ There's no `<router>` and no `--via`. The host-only target selects ssh, as a
 host `<router>` does, with no CDB lookup. stdout contains the device identity,
 checked as in TS1.
 
-## quickchr targets (TQ1–TQ3, #610)
+## quickchr targets (TQ1–TQ4, #610)
 
 `$NAME` is the machine name of a running quickchr-managed CHR. TQ1–TQ2 are
 covered by `test/integration/quickchr-target.test.ts`, which shares that suite's
@@ -202,6 +202,23 @@ gets no install command and no `keyInstallVia`. Following the remediation, the
 key install over that service succeeds, and the direct console, filled in from that
 context with `$OWN_KEY` (minted by the test), prints the device identity with
 no agent and no password prompt available. Covered by
+`test/integration/terminal-ssh.test.ts`.
+
+### TQ4. The same machine, fixed in place with `quickchr set --secure-login`
+
+```bash
+quickchr set "$NAME" --secure-login
+printf '/system/identity/print\n/quit\n' | centrs terminal --quickchr "$NAME"
+```
+
+With quickchr 0.10+ loaded, RouterOS 7.20.8+ on the machine, and its http
+forward and stored login in place (the default), TQ3's remediation names
+`quickchr set $NAME --secure-login`, and `error.context`
+carries it as `secureLoginCommand`. After it runs (the test runs it through the
+pinned quickchr's own CLI and checks it exits 0), the descriptor vouches for the
+managed key and `terminal --quickchr` prints the device identity, with no agent
+and no password prompt available. On older RouterOS the remediation says to
+recreate the machine instead, and the test skips this step. Covered by
 `test/integration/terminal-ssh.test.ts`.
 
 ## MAC target over `--via ssh` resolution (behavior note — not a numbered CHR example)

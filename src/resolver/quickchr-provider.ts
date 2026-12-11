@@ -21,6 +21,7 @@
  *     and must never be logged.
  */
 
+import { compareRouterOsVersion } from "../core/preflight.ts";
 import { CentrsError } from "../errors.ts";
 import { plannedProtocols, type RouterOsProtocol } from "../protocols/index.ts";
 import type {
@@ -46,6 +47,8 @@ interface QuickChrInstance {
 	// The descriptor crosses an optional-dependency boundary, so it is `unknown`
 	// until validated by `validateDescriptor()` — never trust its runtime shape.
 	descriptor(): Promise<unknown>;
+	/** quickchr's machine state; only its live `paused`/`frozen` markers are read. */
+	state?: unknown;
 }
 
 interface QuickChrModule {
@@ -58,7 +61,7 @@ interface QuickChrModule {
  *  identical to centrs' neutral {@link AnyServiceEndpoint} (deliberately shared). */
 interface QuickchrDescriptor {
 	descriptorVersion: number;
-	quickchr?: { packageVersion?: string };
+	quickchr?: { packageVersion?: unknown };
 	name: string;
 	version: string;
 	arch: string;
@@ -92,6 +95,12 @@ export interface QuickchrResolution {
 	routerOsVersion: string;
 	/** The CHR architecture (e.g. `x86_64`). */
 	arch: string;
+	/**
+	 * quickchr's live marker for a guest held by `quickchr pause` or a
+	 * `--frozen` start. The descriptor still reads as running, but guest
+	 * operations such as `set --secure-login` refuse until `quickchr continue`.
+	 */
+	held?: true;
 }
 
 async function loadQuickChr(): Promise<QuickChrModule> {
@@ -234,6 +243,13 @@ function mapServices(
 	return map;
 }
 
+/** Whether quickchr's untrusted machine state carries a `paused` or `frozen` marker. */
+function isHeld(state: unknown): boolean {
+	if (typeof state !== "object" || state === null) return false;
+	const { paused, frozen } = state as { paused?: unknown; frozen?: unknown };
+	return paused === true || frozen === true;
+}
+
 /**
  * Resolve a `--quickchr <name>` target into its live connection facts. Throws a
  * typed `quickchr/*` error for every failure mode — a missing package, an
@@ -274,7 +290,29 @@ export async function resolveQuickchrTarget(
 		});
 	}
 
-	const instance = mod.QuickCHR.get(name);
+	let instance: QuickChrInstance | null | undefined;
+	try {
+		instance = mod.QuickCHR.get(name);
+	} catch (cause) {
+		// quickchr 0.10 folds name case, so two saved machines that differ only
+		// in case throw `STATE_ERROR` here; so does an unreadable machine.json.
+		// quickchr's own hint can name `quickchr remove <name>`, which an
+		// unquoted legacy name turns into removing a different machine, so it
+		// travels as data and the remediation is centrs' own: look first.
+		const hint = (cause as { installHint?: unknown } | null)?.installHint;
+		throw new CentrsError({
+			code: "quickchr/lookup-failed",
+			summary: `quickchr could not look up machine "${name}": ${cause instanceof Error ? cause.message : String(cause)}`,
+			remediation:
+				"Run `quickchr list` and `quickchr doctor` to see the saved machines, including unreadable ones and names that differ only in case. Pass the exact spelling quickchr shows, and inspect a machine's `machine.json` before removing anything.",
+			context: {
+				machine: name,
+				quickchrCode: quickchrErrorCode(cause),
+				...(typeof hint === "string" ? { quickchrHint: hint } : {}),
+			},
+			cause,
+		});
+	}
 	if (instance === null || instance === undefined) {
 		throw new CentrsError({
 			code: "quickchr/machine-not-found",
@@ -325,9 +363,14 @@ export async function resolveQuickchrTarget(
 		name: descriptor.name,
 		services: mapServices(descriptor.services),
 		descriptorVersion: descriptor.descriptorVersion,
-		packageVersion: descriptor.quickchr?.packageVersion,
+		// Optional metadata: a non-string value is dropped rather than trusted.
+		packageVersion:
+			typeof descriptor.quickchr?.packageVersion === "string"
+				? descriptor.quickchr.packageVersion
+				: undefined,
 		routerOsVersion: descriptor.version,
 		arch: descriptor.arch,
+		...(isHeld(instance.state) ? { held: true as const } : {}),
 	};
 }
 
@@ -485,6 +528,191 @@ export function quickchrKeyInstallCommand(
 	return `centrs execute --quickchr ${machine} --via ${via} '/user/ssh-keys/add user=${username} key="<public key>"' --yes`;
 }
 
+/** First quickchr release with `quickchr set <name> --secure-login` (#280 there). */
+export const QUICKCHR_SET_SECURE_LOGIN_SINCE = "0.10.0";
+/**
+ * quickchr refuses its managed login, at first boot (its provisioning floor)
+ * and through `setSecureLogin()`, on RouterOS before this build.
+ */
+export const QUICKCHR_SET_SECURE_LOGIN_ROUTEROS_SINCE = "7.20.8";
+
+/** Single-quote a shell argument a user copies, unless it is plain. */
+function shellArg(token: string): string {
+	return /^[\w/:=.,@%+-]+$/.test(token)
+		? token
+		: `'${token.replaceAll("'", `'\\''`)}'`;
+}
+
+/**
+ * quickchr's `set` command for one machine. A legacy name that starts with
+ * `-` could parse as a flag (`--all`) or as help (`-h`), so it goes after
+ * quickchr's `--` separator.
+ */
+function quickchrSetSecureLoginCommand(machine: string): string {
+	return machine.startsWith("-")
+		? `quickchr set --secure-login -- ${shellArg(machine)}`
+		: `quickchr set ${shellArg(machine)} --secure-login`;
+}
+
+/**
+ * How to resume a held guest. quickchr 0.10's `continue` strips a `-T`
+ * argument as its `--timeout-extra` alias even after `--`, so a machine named
+ * exactly `-T` gets the library call instead.
+ */
+function quickchrContinueRoute(machine: string): string {
+	if (machine === "-T")
+		return '`QuickCHR.get("-T")?.continue()` in quickchr\'s library (its CLI reads `-T` as a flag)';
+	return machine.startsWith("-")
+		? `\`quickchr continue -- ${shellArg(machine)}\``
+		: `\`quickchr continue ${shellArg(machine)}\``;
+}
+
+/**
+ * Parse a SemVer 2.0.0 version into its numeric core and whether it is a
+ * prerelease, or undefined when it is not valid SemVer (leading zeros, empty
+ * identifiers). Each piece is checked on its own, so no identifier length is
+ * capped and no pattern backtracks.
+ */
+function parseSemver(
+	version: string,
+): { core: [number, number, number]; prerelease: boolean } | undefined {
+	const plus = version.indexOf("+");
+	const build = plus === -1 ? undefined : version.slice(plus + 1);
+	const main = plus === -1 ? version : version.slice(0, plus);
+	const dash = main.indexOf("-");
+	const pre = dash === -1 ? undefined : main.slice(dash + 1);
+	const core = (dash === -1 ? main : main.slice(0, dash)).split(".");
+	const numeric = (id: string) => /^(?:0|[1-9][0-9]*)$/.test(id);
+	const ids = (part: string) => part.split(".");
+	if (core.length !== 3 || !core.every(numeric)) return undefined;
+	if (
+		pre !== undefined &&
+		!ids(pre).every(
+			(id) =>
+				/^[0-9A-Za-z-]+$/.test(id) && (!/^[0-9]+$/.test(id) || numeric(id)),
+		)
+	)
+		return undefined;
+	if (
+		build !== undefined &&
+		!ids(build).every((id) => /^[0-9A-Za-z-]+$/.test(id))
+	)
+		return undefined;
+	return {
+		core: core.map(Number) as [number, number, number],
+		prerelease: pre !== undefined,
+	};
+}
+
+/**
+ * True when `version` is valid SemVer at or past the release `since`. A
+ * prerelease of `since` itself sorts before it and does not count; a
+ * prerelease of a later version does. Anything that is not valid SemVer does
+ * not count: centrs offers a command only when it knows the loaded quickchr
+ * has it.
+ */
+function semverAtLeast(version: string, since: string): boolean {
+	const have = parseSemver(version);
+	const want = parseSemver(since);
+	if (have === undefined || want === undefined) return false;
+	for (const [i, part] of have.core.entries()) {
+		const diff = part - (want.core[i] ?? 0);
+		if (diff !== 0) return diff > 0;
+	}
+	return !have.prerelease;
+}
+
+/** A RouterOS version string as quickchr records one: `7.20.8`, `7.21beta3`, `7.22rc1`. */
+function isRouterOsVersion(version: string): boolean {
+	return /^\d{1,4}\.\d{1,4}(?:\.\d{1,4})?(?:(?:beta|rc)\d{1,4})?$/.test(
+		version,
+	);
+}
+
+/**
+ * How a machine with no verified SSH key gets quickchr's managed one. quickchr
+ * 0.10 can add it to the running machine (`quickchr set <name>
+ * --secure-login`); older releases provision it only on a first boot with
+ * `--secure-login`. Both need RouterOS 7.20.8+. The set route also logs in over
+ * the machine's plain HTTP forward with the login quickchr stores, so it needs
+ * both. The descriptor's `packageVersion` names the quickchr centrs loaded; an
+ * absent or malformed one is treated as older. `command` is set only when the
+ * set route applies.
+ */
+export function quickchrSecureLoginRoute(resolution: QuickchrResolution): {
+	text: string;
+	command?: string;
+} {
+	const firstBoot =
+		"`quickchr add/start --secure-login` on its first boot, or `QuickCHR.start({ secureLogin: true })`";
+	const command = quickchrSetSecureLoginCommand(resolution.name);
+	const floor = QUICKCHR_SET_SECURE_LOGIN_ROUTEROS_SINCE;
+	const quickchrHasSet =
+		resolution.packageVersion !== undefined &&
+		semverAtLeast(resolution.packageVersion, QUICKCHR_SET_SECURE_LOGIN_SINCE);
+	const routerOsKnown = isRouterOsVersion(resolution.routerOsVersion);
+	const routerOsHasSet =
+		routerOsKnown &&
+		compareRouterOsVersion(resolution.routerOsVersion, floor) >= 0;
+	// quickchr resolves `rest-api` plain-first, so a plain endpoint with a port
+	// means the machine forwards HTTP; an HTTPS-only one means the http forward
+	// was excluded. The endpoint still echoes that port when quickchr has no
+	// usable login for it (admin disabled, or the stored password missing), and
+	// marks it unavailable: the set route needs both.
+	const rest = resolution.services["rest-api"];
+	const hasHttpForward =
+		rest !== undefined && rest.tls === false && typeof rest.port === "number";
+	const hasRestLogin = hasHttpForward && rest.available;
+
+	if (!routerOsKnown) {
+		return {
+			text:
+				quickchrHasSet && hasRestLogin
+					? `quickchr's managed key needs RouterOS ${floor}+, and centrs cannot read this machine's version ("${resolution.routerOsVersion}"). On ${floor}+, run \`${command}\`; otherwise recreate the machine on ${floor}+ with ${firstBoot}.`
+					: `quickchr's managed key needs RouterOS ${floor}+, and centrs cannot read this machine's version ("${resolution.routerOsVersion}"); recreate the machine on ${floor}+ with ${firstBoot}.`,
+		};
+	}
+	if (!routerOsHasSet) {
+		return {
+			text: `quickchr's managed key needs RouterOS ${floor}+, both on a running machine and at first boot, and this one runs ${resolution.routerOsVersion}; recreate the machine on ${floor}+ with ${firstBoot}.`,
+		};
+	}
+	if (!hasHttpForward) {
+		return {
+			text: `quickchr installs its managed key over the machine's plain HTTP forward, which this machine excludes; recreate it without excluding the http port, with ${firstBoot}.`,
+		};
+	}
+	const reason = rest.available ? "" : ` (${rest.unavailableReason})`;
+	// Checked before the login: a held guest refuses `set --secure-login`
+	// whatever else is fixed, so the resume step leads.
+	if (quickchrHasSet && resolution.held === true) {
+		const login = hasRestLogin
+			? ""
+			: `, store a known working login again (\`saveInstanceCredentials()\` in quickchr's library; it has none it can use${reason})`;
+		return {
+			text: `The machine is paused or frozen, and quickchr adds its managed key only to a running guest: resume it with ${quickchrContinueRoute(resolution.name)}${login}, then run \`${command}\` and retry.`,
+		};
+	}
+	if (!hasRestLogin) {
+		const restore =
+			"Storing a known working login again (`saveInstanceCredentials()` in quickchr's library) brings REST back";
+		return {
+			text: quickchrHasSet
+				? `quickchr installs its managed key over REST with the login it stores for this machine, and it has none it can use${reason}. ${restore}; then run \`${command}\`. Or recreate the machine with ${firstBoot}.`
+				: `quickchr has no REST login it can use for this machine${reason}, and the quickchr centrs loaded (${resolution.packageVersion ?? "version not reported"}) provisions a verified key only with ${firstBoot}. ${restore}, but a managed key still needs the machine recreated that way, or quickchr ${QUICKCHR_SET_SECURE_LOGIN_SINCE}+ and \`${command}\`.`,
+		};
+	}
+	if (quickchrHasSet) {
+		return {
+			text: `Give the running machine quickchr's managed key with \`${command}\`, then retry; it logs in over REST with the login quickchr stores, adds the \`quickchr\` user and makes it the stored login.`,
+			command,
+		};
+	}
+	return {
+		text: `The quickchr centrs loaded (${resolution.packageVersion ?? "version not reported"}) provisions a verified key only with ${firstBoot}; recreate the machine that way, or upgrade quickchr to ${QUICKCHR_SET_SECURE_LOGIN_SINCE}+ and run \`${command}\`.`,
+	};
+}
+
 /**
  * The machine forwards SSH, but quickchr vouches for no key centrs can hand to
  * the client (#610). Distinct from {@link unsupportedVia} so an agent can
@@ -517,10 +745,11 @@ export function quickchrSshAuthUnavailable(
 		installVia !== undefined
 			? ` Or install your own key (\`${quickchrKeyInstallCommand(machine, username, installVia)}\`) and target the endpoint directly: ${directCall}.`
 			: ` The machine forwards no REST or API service to install your own key over, so secure login is the only provider route.`;
+	const secureLogin = quickchrSecureLoginRoute(resolution);
 	return new CentrsError({
 		code: "quickchr/ssh-auth-unavailable",
 		summary: `quickchr machine "${machine}" forwards SSH but ${detail}.`,
-		remediation: `quickchr provisions a verified key only on a machine's first boot with \`--secure-login\` (\`quickchr add/start --secure-login\`, or \`QuickCHR.start({ secureLogin: true })\`); recreate the machine that way.${ownKeyRoute}${otherServices.length > 0 ? ` Commands that do not need SSH can use \`--via ${otherServices.join("` / `--via ")}\`.` : ""}`,
+		remediation: `${secureLogin.text}${ownKeyRoute}${otherServices.length > 0 ? ` Commands that do not need SSH can use \`--via ${otherServices.join("` / `--via ")}\`.` : ""}`,
 		context: {
 			machine,
 			via: "ssh",
@@ -531,6 +760,9 @@ export function quickchrSshAuthUnavailable(
 			batchModes: auth?.batchModes ?? [],
 			availableServices: otherServices,
 			...(installVia !== undefined ? { keyInstallVia: installVia } : {}),
+			...(secureLogin.command !== undefined
+				? { secureLoginCommand: secureLogin.command }
+				: {}),
 		},
 	});
 }

@@ -14,9 +14,12 @@ quickchr's own `MACHINE_NOT_FOUND`.
 - List the registered machines with `quickchr list` and pass an existing name.
 - Create/start the machine first if it does not exist yet (`quickchr start
   <name>`).
-- Names are exact — check for typos and case.
+- Check for typos. quickchr 0.9 and later match names ignoring case; older
+  releases need the exact case.
 
 If the machine exists but is not running, you will see
-[`quickchr/machine-stopped`](./machine-stopped.md) instead.
+[`quickchr/machine-stopped`](./machine-stopped.md) instead. If quickchr refuses
+the lookup itself, you will see
+[`quickchr/lookup-failed`](./lookup-failed.md).
 
 See [`docs/CONSTITUTION.md`](../../CONSTITUTION.md) → Resolution providers.

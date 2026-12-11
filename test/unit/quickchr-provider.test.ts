@@ -4,6 +4,7 @@ import {
 	assertNoQuickchrOverrideConflict,
 	isEndpointAvailable,
 	quickchrConnection,
+	quickchrSecureLoginRoute,
 	resolveQuickchrTarget,
 } from "../../src/resolver/index.ts";
 
@@ -118,6 +119,42 @@ describe("resolveQuickchrTarget", () => {
 			"quickchr/machine-not-found",
 		);
 	});
+
+	test.each([
+		[
+			"a case-ambiguous name",
+			'Machine name "LAB" matches "Lab" and "lab", which differ only in case.',
+			"Use one of those exact spellings, and remove or recreate the others under distinct names.",
+		],
+		[
+			"an unreadable machine.json",
+			'Machine "lab old" has an unreadable machine.json (JSON Parse error)',
+			"Inspect /data/machines/lab old/machine.json, or clear the machine with 'quickchr remove lab old'",
+		],
+	])(
+		"a lookup quickchr refuses (%s) → quickchr/lookup-failed, inspect first",
+		async (_, message, installHint) => {
+			const err = await expectCode(
+				resolveQuickchrTarget(
+					"LAB",
+					moduleWith(() => {
+						throw Object.assign(new Error(message), {
+							code: "STATE_ERROR",
+							installHint,
+						});
+					}),
+				),
+				"quickchr/lookup-failed",
+			);
+			expect(err.summary).toContain(message);
+			// quickchr's hint is data, never the remediation: unquoted, its
+			// `quickchr remove lab old` would remove a machine named `lab`.
+			expect(err.remediation).not.toContain("quickchr remove");
+			expect(err.remediation).toContain("quickchr doctor");
+			expect(err.context?.["quickchrCode"]).toBe("STATE_ERROR");
+			expect(err.context?.["quickchrHint"]).toBe(installHint);
+		},
+	);
 
 	test("stopped machine (descriptor throws MACHINE_STOPPED) → quickchr/machine-stopped", async () => {
 		const err = await expectCode(
@@ -413,6 +450,346 @@ describe("quickchrConnection (per-`--via` consumption, #134 Phase 4)", () => {
 		const { auth } = quickchrConnection(resolution, "ssh");
 		expect(auth.sshKey).toBeUndefined();
 		expect(auth.username).toBe("admin");
+	});
+});
+
+describe("quickchrSecureLoginRoute (quickchr 0.10 `set --secure-login`)", () => {
+	// quickchr resolves rest-api plain-first: tls:false means an http forward.
+	const plainRest = {
+		available: true as const,
+		host: "127.0.0.1",
+		port: 8810,
+		transport: "tcp" as const,
+		tls: false,
+	};
+	const base = {
+		name: "lab",
+		services: { "rest-api": plainRest },
+		descriptorVersion: 1,
+		arch: "x86_64",
+	};
+
+	test("quickchr 0.10+ on RouterOS 7.20.8+ → set on the running machine", () => {
+		const route = quickchrSecureLoginRoute({
+			...base,
+			packageVersion: "0.10.0",
+			routerOsVersion: "7.20.8",
+		});
+		expect(route.command).toBe("quickchr set lab --secure-login");
+		expect(route.text).toContain("`quickchr set lab --secure-login`");
+		expect(route.text).not.toContain("recreate");
+	});
+
+	test("an older quickchr → recreate, or upgrade and set", () => {
+		const route = quickchrSecureLoginRoute({
+			...base,
+			packageVersion: "0.9.0",
+			routerOsVersion: "7.24.5",
+		});
+		expect(route.command).toBeUndefined();
+		expect(route.text).toContain("(0.9.0)");
+		expect(route.text).toContain("recreate the machine");
+		expect(route.text).toContain(
+			"upgrade quickchr to 0.10.0+ and run `quickchr set lab --secure-login`",
+		);
+	});
+
+	test("no reported quickchr version counts as older", () => {
+		const route = quickchrSecureLoginRoute({
+			...base,
+			routerOsVersion: "7.24.5",
+		});
+		expect(route.command).toBeUndefined();
+		expect(route.text).toContain("version not reported");
+	});
+
+	test("RouterOS before 7.20.8 → recreate only, even on quickchr 0.10", () => {
+		const route = quickchrSecureLoginRoute({
+			...base,
+			packageVersion: "0.10.0",
+			routerOsVersion: "7.20.7",
+		});
+		expect(route.command).toBeUndefined();
+		expect(route.text).toContain("RouterOS 7.20.8+");
+		// quickchr's first-boot provisioning has the same floor.
+		expect(route.text).toContain("recreate the machine on 7.20.8+");
+		expect(route.text).not.toContain("upgrade quickchr");
+	});
+
+	test("a machine name the shell would split is quoted", () => {
+		const route = quickchrSecureLoginRoute({
+			...base,
+			name: "lab old",
+			packageVersion: "0.10.0",
+			routerOsVersion: "7.25.3",
+		});
+		expect(route.command).toBe("quickchr set 'lab old' --secure-login");
+	});
+
+	test("an HTTPS-only rest-api (http excluded) → no set command", () => {
+		const route = quickchrSecureLoginRoute({
+			...base,
+			services: { "rest-api": { ...plainRest, port: 8811, tls: true } },
+			packageVersion: "0.10.0",
+			routerOsVersion: "7.25.3",
+		});
+		expect(route.command).toBeUndefined();
+		expect(route.text).toContain("plain HTTP forward");
+	});
+
+	test("an echoed http port with no usable login → restore the login, no command", () => {
+		// quickchr 0.10 keeps the port on an unavailable endpoint (admin
+		// disabled with no stored login, or the stored password missing).
+		const route = quickchrSecureLoginRoute({
+			...base,
+			services: {
+				"rest-api": {
+					available: false,
+					unavailableReason: "admin disabled, no user provisioned",
+					host: "127.0.0.1",
+					port: 8810,
+					transport: "tcp",
+					tls: false,
+				},
+			},
+			packageVersion: "0.10.0",
+			routerOsVersion: "7.25.3",
+		});
+		expect(route.command).toBeUndefined();
+		expect(route.text).toContain("(admin disabled, no user provisioned)");
+		expect(route.text).toContain("saveInstanceCredentials()");
+		expect(route.text).toContain("then run `quickchr set lab --secure-login`");
+	});
+
+	test("an unreadable RouterOS version without http names no set command", () => {
+		const route = quickchrSecureLoginRoute({
+			...base,
+			services: {},
+			packageVersion: "0.10.0",
+			routerOsVersion: "unknown",
+		});
+		expect(route.command).toBeUndefined();
+		expect(route.text).not.toContain("quickchr set");
+		expect(route.text).toContain("cannot read this machine's version");
+	});
+
+	test.each([
+		["--all", "quickchr set --secure-login -- --all"],
+		["-h", "quickchr set --secure-login -- -h"],
+		["-lab old", "quickchr set --secure-login -- '-lab old'"],
+	])(
+		"a legacy name %p that starts with `-` goes after `--`",
+		(name, command) => {
+			const route = quickchrSecureLoginRoute({
+				...base,
+				name,
+				packageVersion: "0.10.0",
+				routerOsVersion: "7.25.3",
+			});
+			expect(route.command).toBe(command);
+		},
+	);
+
+	test("a paused or frozen guest → resume first, no command", () => {
+		const route = quickchrSecureLoginRoute({
+			...base,
+			held: true,
+			packageVersion: "0.10.0",
+			routerOsVersion: "7.25.3",
+		});
+		expect(route.command).toBeUndefined();
+		expect(route.text).toContain("`quickchr continue lab`");
+	});
+
+	test("a held guest with no usable login → resume, then the login, no command", () => {
+		const route = quickchrSecureLoginRoute({
+			...base,
+			held: true,
+			services: {
+				"rest-api": {
+					available: false,
+					unavailableReason: "no stored password",
+					host: "127.0.0.1",
+					port: 8810,
+					transport: "tcp",
+					tls: false,
+				},
+			},
+			packageVersion: "0.10.0",
+			routerOsVersion: "7.25.3",
+		});
+		expect(route.command).toBeUndefined();
+		const text = route.text;
+		expect(text.indexOf("quickchr continue lab")).toBeLessThan(
+			text.indexOf("saveInstanceCredentials()"),
+		);
+		expect(text).toContain("(no stored password)");
+	});
+
+	test.each([
+		["-lab", "`quickchr continue -- -lab`"],
+		["-T", '`QuickCHR.get("-T")?.continue()`'],
+	])("a held guest named %p resumes with %s", (name, resume) => {
+		const route = quickchrSecureLoginRoute({
+			...base,
+			name,
+			held: true,
+			packageVersion: "0.10.0",
+			routerOsVersion: "7.25.3",
+		});
+		expect(route.text).toContain(resume);
+	});
+
+	test.each([
+		["paused", { paused: true }],
+		["frozen", { frozen: true }],
+	])("quickchr's %s marker reaches the resolution", async (_, state) => {
+		const resolution = await resolveQuickchrTarget(
+			"lab",
+			moduleWith(() => ({
+				descriptor: async () => descriptorFor("lab"),
+				state: { status: "running", ...state },
+			})),
+		);
+		expect(resolution.held).toBe(true);
+	});
+
+	test("a running guest has no held marker", async () => {
+		const resolution = await resolveQuickchrTarget(
+			"lab",
+			moduleWith(() => ({
+				descriptor: async () => descriptorFor("lab"),
+				state: { status: "running", paused: false },
+			})),
+		);
+		expect(resolution.held).toBeUndefined();
+	});
+
+	test("missing login on an older quickchr: restoring it is not the whole fix", () => {
+		const route = quickchrSecureLoginRoute({
+			...base,
+			services: {
+				"rest-api": {
+					available: false,
+					unavailableReason: "no stored password",
+					host: "127.0.0.1",
+					port: 8810,
+					transport: "tcp",
+					tls: false,
+				},
+			},
+			packageVersion: "0.9.0",
+			routerOsVersion: "7.25.3",
+		});
+		expect(route.command).toBeUndefined();
+		expect(route.text).toContain(
+			"a managed key still needs the machine recreated",
+		);
+	});
+
+	test("no rest-api endpoint at all → no set command", () => {
+		const route = quickchrSecureLoginRoute({
+			...base,
+			services: {},
+			packageVersion: "0.10.0",
+			routerOsVersion: "7.25.3",
+		});
+		expect(route.command).toBeUndefined();
+	});
+
+	test.each([
+		["0.10.0-beta.1", undefined],
+		["0.11.0-next.2", "quickchr set lab --secure-login"],
+		["0.10.1", "quickchr set lab --secure-login"],
+		["1.0.0", "quickchr set lab --secure-login"],
+		["v0.10.0", undefined],
+		["0.10", undefined],
+		["garbage 0.10.0", undefined],
+		["00.10.0", undefined],
+		["0.10.0+.", undefined],
+		["0.11.0-01", undefined],
+		["0.11.0-rc..1", undefined],
+		["0.11.0-rc.1+build.5", "quickchr set lab --secure-login"],
+		["0.10.0+build.5", "quickchr set lab --secure-login"],
+		[`0.10.0+${"b".repeat(65)}`, "quickchr set lab --secure-login"],
+		[`0.11.0-${"x".repeat(80)}`, "quickchr set lab --secure-login"],
+		["0.10.0-", undefined],
+		["0.10.0+", undefined],
+		["0.10.0-rc.1-", undefined],
+	])("quickchr packageVersion %p → command %p", (packageVersion, command) => {
+		const route = quickchrSecureLoginRoute({
+			...base,
+			packageVersion,
+			routerOsVersion: "7.25.3",
+		});
+		expect(route.command).toBe(command);
+	});
+
+	test.each([
+		["7.20.8", true],
+		["7.20.8rc1", false],
+		["7.21beta3", true],
+		["unknown version 7.20.8", false],
+		["", false],
+	])("RouterOS %p → set route %p", (routerOsVersion, applies) => {
+		const route = quickchrSecureLoginRoute({
+			...base,
+			packageVersion: "0.10.0",
+			routerOsVersion,
+		});
+		expect(route.command !== undefined).toBe(applies);
+	});
+
+	test("an unreadable RouterOS version says so instead of guessing", () => {
+		const route = quickchrSecureLoginRoute({
+			...base,
+			packageVersion: "0.10.0",
+			routerOsVersion: "unknown version 7.20.8",
+		});
+		expect(route.text).toContain("cannot read this machine's version");
+	});
+
+	test("a non-string packageVersion is dropped, not a TypeError", async () => {
+		const descriptor = descriptorFor("lab") as unknown as {
+			quickchr: { packageVersion: unknown };
+		};
+		descriptor.quickchr.packageVersion = 10;
+		const resolution = await resolveQuickchrTarget(
+			"lab",
+			moduleWith(() => ({ descriptor: async () => descriptor })),
+		);
+		expect(resolution.packageVersion).toBeUndefined();
+	});
+
+	test("the ssh-auth-unavailable error carries the set command in context", async () => {
+		const descriptor = descriptorFor("lab");
+		descriptor.quickchr.packageVersion = "0.10.0";
+		descriptor.services["rest-api"] = {
+			...descriptor.services["rest-api"],
+			port: 8810,
+			tls: false,
+			url: "http://127.0.0.1:8810",
+			source: { provider: "quickchr", portMappingName: "http" },
+		};
+		(
+			descriptor.services.ssh as { auth: { batchModes: string[] } }
+		).auth.batchModes = [];
+		const resolution = await resolveQuickchrTarget(
+			"lab",
+			moduleWith(() => ({ descriptor: async () => descriptor })),
+		);
+		const error = expectThrowCode(
+			() => quickchrConnection(resolution, "ssh"),
+			"quickchr/ssh-auth-unavailable",
+		);
+		expect(error.context?.["secureLoginCommand"]).toBe(
+			"quickchr set lab --secure-login",
+		);
+		expect(error.remediation).toStartWith(
+			"Give the running machine quickchr's managed key with `quickchr set lab --secure-login`",
+		);
+		// The bring-your-own-key route stays next to it.
+		expect(error.remediation).toContain("/user/ssh-keys/add");
 	});
 });
 

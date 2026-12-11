@@ -38,6 +38,7 @@ import {
 	quickchrConnection,
 	quickchrKeyInstallCommand,
 	quickchrKeyInstallVia,
+	quickchrSecureLoginRoute,
 	quickchrSshAuthUnavailable,
 	type ResolvedAuth,
 	type ResolvedTarget,
@@ -389,7 +390,7 @@ function terminalQuickchrConnection(
 			const user = username ?? "admin";
 			const installVia = quickchrKeyInstallVia(availableServices ?? []);
 			const direct = `\`centrs terminal --host ${host} --port ${port} --username ${user} --ssh-key <private key> --insecure\``;
-			remediation = `quickchr provisions a verified key only on a machine's first boot with \`--secure-login\` (\`quickchr add/start --secure-login\`); recreate the machine that way.${
+			remediation = `${quickchrSecureLoginRoute(resolution).text}${
 				installVia !== undefined
 					? ` Or install your own key (\`${quickchrKeyInstallCommand(machine, user, installVia)}\`) and open the console directly: ${direct}.`
 					: ` The machine forwards no REST or API service to install your own key over; with a key already on the router, open the console directly: ${direct}.`
