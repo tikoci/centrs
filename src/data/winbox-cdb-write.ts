@@ -10,6 +10,8 @@
  *   2. Prune backups beyond the retention count (newest kept).
  *   3. Write the new bytes to a temp file in the SAME directory, `fsync` it.
  *   4. `rename()` the temp file over the target (atomic on one filesystem).
+ *      A write that creates the file publishes with `link()` instead, which
+ *      never replaces one that appeared meanwhile (`publishNew`).
  *
  * Serialization reuses {@link encodeOpenWinBoxCdb}, so unknown-tcode `rawTail`
  * fields round-trip byte-for-byte. When `encryptWith` is supplied, the open
@@ -46,6 +48,7 @@ import {
 } from "./winbox-cdb.ts";
 import {
 	assertWinBoxCdbRevision,
+	isHardLinkUnsupported,
 	WINBOX_CDB_ABSENT_REVISION,
 	type WinBoxCdbLockOptions,
 	type WinBoxCdbRevision,
@@ -90,8 +93,8 @@ export interface WriteWinBoxCdbOptions {
 	/**
 	 * Test seam: runs after the temp file is written and synced, just before it
 	 * is published. Lets a test create the target in the window between the
-	 * revision check and the publish, which a non-locking writer (`devices
-	 * init`, WinBox) can hit.
+	 * revision check and the publish, which a writer outside the lock (WinBox)
+	 * can hit.
 	 */
 	beforePublish?: () => Promise<void>;
 	/**
@@ -269,27 +272,21 @@ async function writeUnlocked(
 		}
 		await options.beforePublish?.();
 		if (options.expectedRevision === WINBOX_CDB_ABSENT_REVISION) {
-			// The caller loaded no file, so this write creates it. Publish without
-			// replacing: a CDB another writer created after the revision check
-			// (`devices init` takes no lock) must not be overwritten, possibly
-			// with plaintext over an encrypted file. `link` fails EEXIST instead,
-			// which becomes `cdb/conflict`, and a retrying caller reloads the new
-			// file and its encryption (#697 review).
-			try {
-				await link(tempPath, target);
-			} catch (error) {
-				if (errorCode(error) === "EEXIST") {
-					await assertWinBoxCdbRevision(target, WINBOX_CDB_ABSENT_REVISION);
+			// The caller loaded no file, so this write creates it, and must not
+			// replace a CDB that WinBox (or another writer that skips the lock)
+			// created after the revision check, possibly with plaintext over an
+			// encrypted file. A collision becomes `cdb/conflict`, and a retrying
+			// caller reloads the new file and its encryption (#697 review).
+			if (await publishNew(tempPath, target, options.platform)) {
+				// Linked: drop the temp name, which holds the same bytes,
+				// credentials included. A failure here must not report the write
+				// as failed (a caller would retry a committed write), but Windows
+				// can hold the name briefly, so retry as the rename does, then
+				// report what is left.
+				await options.afterPublish?.();
+				if (!(await unlinkWithRetry(tempPath, options.platform))) {
+					leftoverTempPath = tempPath;
 				}
-				throw error;
-			}
-			// Published: drop the temp name, which holds the same bytes, credentials
-			// included. A failure here must not report the write as failed (a
-			// caller would retry a committed write), but Windows can hold the name
-			// briefly, so retry as the rename does, then report what is left.
-			await options.afterPublish?.();
-			if (!(await unlinkWithRetry(tempPath, options.platform))) {
-				leftoverTempPath = tempPath;
 			}
 		} else {
 			await renameReplacing(tempPath, target, options.platform);
@@ -377,6 +374,35 @@ async function renameReplacing(
 			await Bun.sleep(delay);
 		}
 	}
+}
+
+/**
+ * Publish a new CDB at `target` without replacing one that is there. `link`
+ * fails EEXIST instead of replacing; true means it linked, and the temp name
+ * still exists. A filesystem without hard links (FAT/exFAT, some SMB shares)
+ * gets a check under the lock and then a rename, and false: the temp name is
+ * gone. The rename still never shows a half-written CDB. Only a writer that
+ * skips the lock can land between the check and the rename (#698).
+ */
+async function publishNew(
+	tempPath: string,
+	target: string,
+	platform: NodeJS.Platform | undefined,
+): Promise<boolean> {
+	try {
+		await link(tempPath, target);
+		return true;
+	} catch (error) {
+		if (errorCode(error) === "EEXIST") {
+			await assertWinBoxCdbRevision(target, WINBOX_CDB_ABSENT_REVISION);
+		}
+		if (!isHardLinkUnsupported(error)) {
+			throw error;
+		}
+	}
+	await assertWinBoxCdbRevision(target, WINBOX_CDB_ABSENT_REVISION);
+	await renameReplacing(tempPath, target, platform);
+	return false;
 }
 
 /**

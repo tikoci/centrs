@@ -16,6 +16,8 @@
  * is the same no-clobber primitive `devices init` already relies on, and it maps
  * to `CreateHardLinkW` on Windows. No handle is held open while the lock is
  * held, so release (`unlink`) is not blocked by an open handle on Windows.
+ * A filesystem without hard links (FAT/exFAT on a USB stick, some SMB shares)
+ * gets an exclusive-create lock instead ({@link createLockExclusive}, #698).
  * Dead-holder recovery is serialized by a SQLite write transaction on the
  * persistent sibling `<cdb>.lock.guard`. SQLite releases that OS lock when a
  * breaker exits, including on a crash. Never unlink the guard: replacing its
@@ -32,7 +34,7 @@
 
 import { Database } from "bun:sqlite";
 import { createHash, randomUUID } from "node:crypto";
-import { link, readFile, unlink, writeFile } from "node:fs/promises";
+import { link, open, readFile, unlink, writeFile } from "node:fs/promises";
 import { hostname as osHostname } from "node:os";
 import { CentrsError } from "../errors.ts";
 
@@ -181,13 +183,46 @@ async function acquireLock(
 	}
 }
 
+/**
+ * `link()` error codes that mean the filesystem has no hard links, given that
+ * the caller has just created the link's source file in the same directory.
+ * That rules out a directory permission problem, which is why `EPERM` and
+ * `EACCES` count: Linux returns `EPERM` for vfat and exfat, and SMB servers
+ * answer with either. Windows maps `CreateHardLinkW`'s
+ * `ERROR_INVALID_FUNCTION` on FAT32 to `EISDIR`. A wrong guess only sends the
+ * caller to its no-clobber fallback, which is safe on its own and fails with
+ * its own error if the cause was something else (#698).
+ */
+const HARD_LINK_UNSUPPORTED_CODES = new Set([
+	"EPERM",
+	"EACCES",
+	"ENOTSUP",
+	"EOPNOTSUPP",
+	"ENOSYS",
+	"EINVAL",
+	"EISDIR",
+]);
+
+/** True when a `link()` failure means hard links are unsupported here. */
+export function isHardLinkUnsupported(error: unknown): boolean {
+	return HARD_LINK_UNSUPPORTED_CODES.has(errorCode(error) ?? "");
+}
+
+/** Codes an exclusive create fails with when the filesystem cannot do it. */
+const EXCLUSIVE_CREATE_UNSUPPORTED_CODES = new Set([
+	"ENOTSUP",
+	"EOPNOTSUPP",
+	"ENOSYS",
+]);
+
 /** Atomically create the lock with its contents; `false` when one exists. */
 async function tryCreateLock(
 	lockPath: string,
 	holder: WinBoxCdbLockHolder,
 ): Promise<boolean> {
+	const contents = `${JSON.stringify(holder)}\n`;
 	const tempPath = `${lockPath}.${holder.token}.tmp`;
-	await writeFile(tempPath, `${JSON.stringify(holder)}\n`, { mode: 0o600 });
+	await writeFile(tempPath, contents, { mode: 0o600 });
 	try {
 		await link(tempPath, lockPath);
 		return true;
@@ -195,20 +230,58 @@ async function tryCreateLock(
 		if (errorCode(error) === "EEXIST") {
 			return false;
 		}
-		if (["ENOTSUP", "EOPNOTSUPP", "ENOSYS"].includes(errorCode(error) ?? "")) {
+		if (!isHardLinkUnsupported(error)) {
+			throw error;
+		}
+	} finally {
+		await unlink(tempPath).catch(() => undefined);
+	}
+	return createLockExclusive(lockPath, contents);
+}
+
+/**
+ * The lock on a filesystem without hard links: an exclusive create (`O_EXCL`),
+ * which FAT, exFAT and SMB all support, then the holder record. Until the
+ * record is written the lock is empty. A waiter reads an empty lock as a live
+ * holder it cannot name and keeps waiting, which is the safe direction. A crash
+ * in that gap leaves a lock nobody can prove dead, so it times out as
+ * `cdb/locked`, whose remediation names the file to delete.
+ */
+async function createLockExclusive(
+	lockPath: string,
+	contents: string,
+): Promise<boolean> {
+	let handle: Awaited<ReturnType<typeof open>>;
+	try {
+		handle = await open(lockPath, "wx", 0o600);
+	} catch (error) {
+		if (errorCode(error) === "EEXIST") {
+			return false;
+		}
+		if (EXCLUSIVE_CREATE_UNSUPPORTED_CODES.has(errorCode(error) ?? "")) {
 			throw new CentrsError({
 				code: "cdb/lock-unsupported",
-				summary: `The filesystem cannot create the hard-link lock at ${lockPath}; the CDB was not changed.`,
+				summary: `The filesystem supports neither hard links nor exclusive creates, so the lock at ${lockPath} could not be taken; the CDB was not changed.`,
 				remediation:
-					"Move the CDB to a filesystem that supports hard links (such as NTFS on Windows or a local filesystem on Linux/macOS), then select it with --cdb-file or CENTRS_CDB_FILE. Do not bypass the lock.",
+					"Move the CDB to a local filesystem (or a share that supports exclusive file creation), then select it with --cdb-file or CENTRS_CDB_FILE. Do not bypass the lock.",
 				context: { lockFile: lockPath },
 				cause: error,
 			});
 		}
 		throw error;
-	} finally {
-		await unlink(tempPath).catch(() => undefined);
 	}
+	try {
+		try {
+			await handle.writeFile(contents);
+		} finally {
+			await handle.close();
+		}
+	} catch (error) {
+		// This lock is ours and no caller will release it: take it back.
+		await unlink(lockPath).catch(() => undefined);
+		throw error;
+	}
+	return true;
 }
 
 /** Parsed holder, `undefined` when unreadable, `"gone"` when released meanwhile. */

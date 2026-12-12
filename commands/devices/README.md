@@ -661,9 +661,18 @@ a lock.
   hostname, start time, token): it is written to a temp file and hard-linked
   into place, which never replaces an existing lock. Waiting is bounded (10 s),
   then `cdb/locked` names the lock file and holder. Reads never lock.
-  If the filesystem explicitly reports that hard links are unsupported, the
-  write fails with `cdb/lock-unsupported`; move the CDB to a filesystem that
-  supports them. Permission errors are not classified as missing support.
+- **Filesystems without hard links** (#698). FAT and exFAT (a USB stick) and
+  some SMB shares cannot hard-link; Linux answers `EPERM`. There the lock is
+  created with an exclusive create (`O_EXCL`) and the holder record is written
+  into it afterwards. A waiter that finds it still empty waits. A crash in that
+  gap leaves a lock that cannot be proven dead, so it is never broken
+  automatically: it times out as `cdb/locked`. A write that creates the CDB
+  (first write, `devices init`) checks once more under the lock that no file
+  appeared, then renames. Only a writer outside the lock can land between that
+  check and the rename. A filesystem with neither hard links nor exclusive
+  creates fails `cdb/lock-unsupported`. File modes on FAT and exFAT come from
+  the mount (`fmask`), not from centrs: the CDB is world-readable under the
+  usual `fmask=0022`. Mount with `fmask=0077` or encrypt the CDB.
 - **Check under the lock.** Holding the lock, the writer re-reads the file and
   compares revisions; a mismatch is `cdb/conflict` and nothing is written (no
   backup either). Check and replacement are one critical section.
@@ -683,6 +692,8 @@ a lock.
   persistent `<cdb>.lock.guard` file. The OS releases that mutex if a breaker
   crashes. The guard stores no CDB data and must stay in place: deleting it
   while writers are running could let two recovery attempts overlap.
+- **`devices init`** takes the same lock, so it waits for a centrs write in
+  progress instead of racing it.
 - **Low-level writes.** `writeWinBoxCdb()` without `expectedRevision` stays an
   unsynchronized primitive for callers that own the file exclusively. Every
   centrs mutation passes it.

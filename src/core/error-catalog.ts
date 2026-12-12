@@ -107,7 +107,7 @@ export const errorCatalog: readonly ErrorCatalogEntry[] = [
 	{
 		code: "cdb/lock-unsupported",
 		summary:
-			"The CDB filesystem does not support the hard links required for write locking.",
+			"The CDB filesystem supports neither hard links nor exclusive creates, so the write lock cannot be taken. Nothing was written.",
 	},
 	{
 		code: "cdb/locked",
