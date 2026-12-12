@@ -159,6 +159,11 @@ export const errorCatalog: readonly ErrorCatalogEntry[] = [
 			"The target is not a registered CDB device, and this surface only acts on registered devices. Register it with centrs_devices (op add) first.",
 	},
 	{
+		code: "cdb/temp-file-left",
+		summary:
+			"A CDB write succeeded but could not remove its temp file, which holds the same records (warning).",
+	},
+	{
 		code: "cdb/unknown-field",
 		summary:
 			"A device record holds CDB fields centrs cannot decode; they are kept byte for byte (warning).",

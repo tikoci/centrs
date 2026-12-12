@@ -94,6 +94,11 @@ export interface WriteWinBoxCdbOptions {
 	 * init`, WinBox) can hit.
 	 */
 	beforePublish?: () => Promise<void>;
+	/**
+	 * Test seam: runs after an absent-revision write's `link` publish, before
+	 * its temp name is removed, so a test can make that removal fail.
+	 */
+	afterPublish?: () => Promise<void>;
 }
 
 export interface WriteWinBoxCdbResult {
@@ -107,6 +112,11 @@ export interface WriteWinBoxCdbResult {
 	backupPath?: string;
 	/** Backup paths pruned by retention, in deletion order. */
 	prunedBackups: readonly string[];
+	/**
+	 * A temp file this write published from but could not remove. It holds the
+	 * same bytes as the CDB, credentials included; the write itself succeeded.
+	 */
+	leftoverTempPath?: string;
 }
 
 /** Filesystem-safe, lexicographically-sortable timestamp for backup names. */
@@ -241,6 +251,7 @@ async function writeUnlocked(
 		}
 	}
 
+	let leftoverTempPath: string | undefined;
 	const tempPath = join(
 		dir,
 		`${basename(target)}${TEMP_INFIX}${process.pid}.${Date.now().toString(36)}`,
@@ -273,9 +284,13 @@ async function writeUnlocked(
 				throw error;
 			}
 			// Published: drop the temp name, which holds the same bytes, credentials
-			// included. A failure here must not report the write as failed, but
-			// Windows can hold the name briefly, so retry as the rename does.
-			await unlinkWithRetry(tempPath, options.platform);
+			// included. A failure here must not report the write as failed (a
+			// caller would retry a committed write), but Windows can hold the name
+			// briefly, so retry as the rename does, then report what is left.
+			await options.afterPublish?.();
+			if (!(await unlinkWithRetry(tempPath, options.platform))) {
+				leftoverTempPath = tempPath;
+			}
 		} else {
 			await renameReplacing(tempPath, target, options.platform);
 		}
@@ -292,6 +307,7 @@ async function writeUnlocked(
 		byteLength: bytes.length,
 		backupPath,
 		prunedBackups,
+		...(leftoverTempPath !== undefined ? { leftoverTempPath } : {}),
 	};
 }
 
@@ -363,15 +379,18 @@ async function renameReplacing(
 	}
 }
 
-/** Best-effort unlink, retried on Windows sharing errors; never throws. */
+/**
+ * Best-effort unlink, retried on Windows sharing errors; never throws. True
+ * when the name is gone.
+ */
 async function unlinkWithRetry(
 	path: string,
 	platform: NodeJS.Platform = process.platform,
-): Promise<void> {
+): Promise<boolean> {
 	for (let attempt = 0; ; attempt += 1) {
 		try {
 			await unlink(path);
-			return;
+			return true;
 		} catch (error) {
 			const delay = WINDOWS_RENAME_RETRY_DELAYS_MS[attempt];
 			const code = errorCode(error);
@@ -381,7 +400,7 @@ async function unlinkWithRetry(
 				code === undefined ||
 				!WINDOWS_RENAME_RETRY_CODES.has(code)
 			) {
-				return;
+				return code === "ENOENT";
 			}
 			await Bun.sleep(delay);
 		}

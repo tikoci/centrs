@@ -426,12 +426,14 @@ is no `update`.
   empty value (`--cdb-password ''` or `CENTRS_CDB_PASSWORD=`) is
   `cdb/password-required`, and a key file that is missing, unreadable or
   empty is `cdb/password-unavailable`. A directory centrs cannot write is
-  `cdb/create-failed`. `devices encrypt` with no default CDB is
+  `cdb/create-failed`. That first write never replaces a CDB that appeared
+  meanwhile (`cdb/conflict`); a temp file it cannot remove afterwards is the
+  `cdb/temp-file-left` warning. `devices encrypt` with no default CDB is
   `cdb/not-found` and names `devices init --encrypt`.
 - **Directories centrs creates are `0700`** (#689): each level of the CDB's
   (and `centrs.env`'s) directory that did not exist is created `0700`
-  whatever the umask, which is 0000 under RouterOS `/container/shell`. An
-  existing directory keeps its mode.
+  whatever the umask: 0000 under RouterOS `/container/shell`, or one that
+  clears owner bits. An existing directory keeps its mode.
 - `list` (alias `print`) shows resolved targets, their record type, group, and
   a one-line provenance summary. Each row carries the `identity=`/`mac=`/`ip=`
   lookup keys it resolves by (when set), so one call maps names to records. No

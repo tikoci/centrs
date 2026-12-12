@@ -43,7 +43,9 @@ publish `0.2.0-next.<run_number>` to `@next`; `@latest` stays on 0.1.10.
   later `devices add` records went into a plaintext file. The first mutation
   (`devices add`, `discover --save`) now creates it, encrypted with the
   configured CDB key (value, env or file) when there is one, and warns
-  `cdb/created` with `context.encrypted`. `devices init` is unchanged.
+  `cdb/created` with `context.encrypted`. That write never replaces a CDB
+  that appeared meanwhile (`cdb/conflict`), and if it cannot remove its temp
+  file it says so (`cdb/temp-file-left`). `devices init` is unchanged.
 
 - **A machine with no verified SSH key can now be fixed in place.**
   quickchr 0.10 adds `quickchr set <name> --secure-login`, which gives a

@@ -1,7 +1,14 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import {
+	chmod,
+	mkdtemp,
+	readdir,
+	readFile,
+	rm,
+	writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import {
 	buildWinBoxCdbEntryRecord,
 	decryptWinBoxCdb,
@@ -278,3 +285,31 @@ describe("a write that creates the CDB never replaces one (#697 review)", () => 
 		}
 	});
 });
+
+describe.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+	"a temp file the first write cannot remove is reported (#697 review)",
+	() => {
+		test("the write succeeds and names the leftover temp file", async () => {
+			const dir = await mkdtemp(join(tmpdir(), "centrs-cdbwrite-"));
+			try {
+				const target = join(dir, "winbox.cdb");
+				const result = await writeWinBoxCdb(target, [], {
+					expectedRevision: "absent",
+					// Removing a name needs write permission on its directory.
+					afterPublish: () => chmod(dir, 0o500),
+				});
+				await chmod(dir, 0o700);
+				expect(
+					parseWinBoxCdb(new Uint8Array(await readFile(target))).mode,
+				).toBe("open");
+				expect(result.leftoverTempPath).toBeDefined();
+				expect(await readdir(dir)).toContain(
+					basename(result.leftoverTempPath ?? ""),
+				);
+			} finally {
+				await chmod(dir, 0o700).catch(() => undefined);
+				await rm(dir, { recursive: true, force: true });
+			}
+		});
+	},
+);

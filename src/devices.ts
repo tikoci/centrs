@@ -1718,7 +1718,7 @@ async function persistRecords(
 			cause,
 		});
 	}
-	const allWarnings: readonly DevicesWarning[] = !creating
+	const createdWarnings: readonly DevicesWarning[] = !creating
 		? warnings
 		: [
 				...warnings,
@@ -1731,6 +1731,20 @@ async function persistRecords(
 					},
 				},
 			];
+	const allWarnings: readonly DevicesWarning[] =
+		written.leftoverTempPath === undefined
+			? createdWarnings
+			: [
+					...createdWarnings,
+					{
+						code: "cdb/temp-file-left",
+						message: `The CDB was written, but its temp file ${written.leftoverTempPath} could not be removed. It holds the same records, credentials included: delete it.`,
+						context: {
+							cdbFile: cdb.settings.cdbFile.value,
+							path: written.leftoverTempPath,
+						},
+					},
+				];
 	const data: DevicesMutationData = {
 		action,
 		target,

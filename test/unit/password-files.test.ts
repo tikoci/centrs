@@ -5,7 +5,7 @@
  */
 
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { btestServer } from "../../src/btest.ts";
@@ -208,7 +208,9 @@ describe("CDB key from a file", () => {
 		const absent = await loadCdb({ env });
 		expect(absent.revision).toBe("absent");
 		expect(absent.warnings).toEqual([]);
-		expect(await Bun.file(join(dir, ".config")).exists()).toBe(false);
+		await expect(stat(join(dir, ".config"))).rejects.toMatchObject({
+			code: "ENOENT",
+		});
 		// Open default CDB: the missing file is named, not read.
 		await initCdb({ env: { HOME: dir } });
 		const created = await loadCdb({ env });

@@ -1,5 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { chmod, mkdir, mkdtemp, rm, stat, symlink } from "node:fs/promises";
+import {
+	chmod,
+	lstat,
+	mkdir,
+	mkdtemp,
+	rm,
+	stat,
+	symlink,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { mkdirPrivate } from "../../src/data/private-dir.ts";
@@ -17,7 +25,7 @@ describe("default CDB on first run (#690)", () => {
 			expect(cdb.entries).toEqual([]);
 			expect(cdb.revision).toBe("absent");
 			expect(cdb.warnings).toEqual([]);
-			expect(await Bun.file(join(home, ".config")).exists()).toBe(false);
+			expect(await isAbsent(join(home, ".config"))).toBe(true);
 			expect(
 				await Bun.file(join(home, ".config/tikoci/winbox.cdb")).exists(),
 			).toBe(false);
@@ -146,6 +154,34 @@ describe("default CDB on first run (#690)", () => {
 	);
 
 	test.skipIf(!posixModes)(
+		"a umask that clears owner write still gives 0700 levels and a CDB",
+		async () => {
+			const home = await mkdtemp(join(tmpdir(), "centrs-home-"));
+			await mkdir(join(home, ".config"));
+			const previous = process.umask(0o200);
+			try {
+				await addDevice({
+					cdb: await loadCdb({ env: { HOME: home } }),
+					target: "192.0.2.1",
+					user: "robot",
+				});
+			} finally {
+				process.umask(previous);
+			}
+			try {
+				expect((await stat(join(home, ".config/tikoci"))).mode & 0o777).toBe(
+					0o700,
+				);
+				expect(
+					await Bun.file(join(home, ".config/tikoci/winbox.cdb")).exists(),
+				).toBe(true);
+			} finally {
+				await rm(home, { recursive: true, force: true });
+			}
+		},
+	);
+
+	test.skipIf(!posixModes)(
 		"an existing directory keeps its mode (#689)",
 		async () => {
 			const home = await mkdtemp(join(tmpdir(), "centrs-home-"));
@@ -184,7 +220,7 @@ describe.skipIf(!posixModes)(
 					process.umask(previous);
 				}
 				expect((await stat(join(base, "real/new/x"))).isDirectory()).toBe(true);
-				expect(await Bun.file(join(base, "new")).exists()).toBe(false);
+				expect(await isAbsent(join(base, "new"))).toBe(true);
 				expect((await stat(join(base, "real/new"))).mode & 0o777).toBe(0o700);
 				// The existing directory `link/..` resolves to keeps its mode.
 				expect((await stat(join(base, "real"))).mode & 0o777).toBe(0o755);
@@ -207,7 +243,7 @@ describe("first-write key and encrypt edge cases", () => {
 					user: "robot",
 				}),
 			).rejects.toMatchObject({ code: "cdb/password-required" });
-			expect(await Bun.file(join(home, ".config")).exists()).toBe(false);
+			expect(await isAbsent(join(home, ".config"))).toBe(true);
 		} finally {
 			await rm(home, { recursive: true, force: true });
 		}
@@ -224,7 +260,7 @@ describe("first-write key and encrypt edge cases", () => {
 			expect((failure as CentrsError).remediation).toContain(
 				"devices init --encrypt",
 			);
-			expect(await Bun.file(join(home, ".config")).exists()).toBe(false);
+			expect(await isAbsent(join(home, ".config"))).toBe(true);
 		} finally {
 			await rm(home, { recursive: true, force: true });
 		}
@@ -253,6 +289,20 @@ describe("a stale absent snapshot never overwrites a CDB created since", () => {
 		}
 	});
 });
+
+/**
+ * True only when nothing is at `path`. `Bun.file(dir).exists()` is false for a
+ * directory, so it cannot check that a directory was not created.
+ */
+async function isAbsent(path: string): Promise<boolean> {
+	try {
+		await lstat(path);
+		return false;
+	} catch (error) {
+		if ((error as { code?: string }).code === "ENOENT") return true;
+		throw error;
+	}
+}
 
 async function bytesOf(path: string): Promise<Uint8Array> {
 	return new Uint8Array(await Bun.file(path).arrayBuffer());
