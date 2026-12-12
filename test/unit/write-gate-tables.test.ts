@@ -277,6 +277,72 @@ describe("api: POST /console/inspect is a read (#458)", () => {
 	});
 });
 
+describe("execute: /console/inspect is a read (#688)", () => {
+	test("the structured command, with every request=, needs no --yes", () => {
+		for (const request of [
+			"child",
+			"syntax",
+			"completion",
+			"highlight",
+			"self",
+			"error",
+		]) {
+			expect(writes(`/console/inspect request=${request} path=app,set`)).toBe(
+				false,
+			);
+		}
+	});
+
+	test("inside [ … ] and in the space-separated spelling", () => {
+		expect(
+			writes(":put [/console/inspect request=child path=app,set as-value]"),
+		).toBe(false);
+		expect(writes("/console inspect request=child path=ip")).toBe(false);
+	});
+
+	test("only the exact path is read-only; other inspect spellings stay writes", () => {
+		expect(writes("inspect request=child")).toBe(true);
+		expect(writes("/ip/inspect")).toBe(true);
+		expect(writes("/console/clear-history")).toBe(true);
+	});
+
+	test("an unquoted `;` inside a value is a statement break, so a smuggled write stays a write", () => {
+		// The structured tokenizer splits on whitespace, so `;` lands inside a
+		// value; an ssh console would run the second statement (#697 review).
+		for (const input of [
+			"/console/inspect request=child;/system/identity/set name=changed",
+			"/ip/address/print where=x;/system/identity/set name=y",
+			"/system/identity/print;/system/reboot",
+		]) {
+			expect(writes(input)).toBe(true);
+		}
+		expect(writes("/ip/address/print;/ip/route/print")).toBe(false);
+		expect(writes('/ip/address/print where=comment="a;b"')).toBe(false);
+	});
+
+	test("the statement split only adds writes: the structured verb still decides", () => {
+		// REST and the native API send the structured path and verb, so a
+		// trailing `;` or newline must not hand the verdict to the script
+		// reading (`print` as the verb after the known menu).
+		for (const input of [
+			"/ip/address/print/remove numbers=0;",
+			"/ip/address/print/remove numbers=0\n",
+			"/system/identity/print/set name=x;",
+			"/console/inspect/set x=y;",
+		]) {
+			expect(writes(input)).toBe(true);
+		}
+		// Empty statements do not count, so navigation and reads keep their
+		// verdict with a trailing newline.
+		expect(writes("/system/identity\n")).toBe(false);
+		expect(writes("/console/inspect request=child\n")).toBe(false);
+	});
+
+	test("an output file still makes it a write", () => {
+		expect(writes("/console/inspect request=child file=out")).toBe(true);
+	});
+});
+
 describe("parentheses are expressions, not commands (PR #483)", () => {
 	// CHR 7.26beta1: `:parse` reads `(:serialize … file-n=x)` as the variable
 	// `$:serialize` with comparisons, and neither `( … )` nor `"$( … )"` creates

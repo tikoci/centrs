@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { link, mkdir, open, unlink } from "node:fs/promises";
+import { link, open, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import type {
@@ -12,6 +12,7 @@ import type {
 	Tip,
 } from "./core/envelope.ts";
 import { buildTip as tip } from "./core/envelope.ts";
+import { mkdirPrivate } from "./data/private-dir.ts";
 import {
 	buildWinBoxCdbEntryRecord,
 	decodeWinBoxCdbEntries,
@@ -30,6 +31,7 @@ import {
 	winBoxCdbRecordType,
 } from "./data/winbox-cdb.ts";
 import {
+	WINBOX_CDB_ABSENT_REVISION,
 	type WinBoxCdbRevision,
 	winBoxCdbRevisionOf,
 } from "./data/winbox-cdb-lock.ts";
@@ -322,7 +324,7 @@ async function createEmptyCdbNoClobber(
 	path: string,
 	password?: string,
 ): Promise<boolean> {
-	await mkdir(dirname(path), { recursive: true });
+	await mkdirPrivate(dirname(path));
 	const tempPath = `${path}.init.${randomUUID()}`;
 	const handle = await open(tempPath, "wx", 0o600);
 	try {
@@ -365,7 +367,7 @@ export interface InitCdbOptions extends LoadCdbOptions {
 /**
  * `devices init`: create an empty CDB (open by default, encrypted with
  * `encrypt: true`) at the resolved path, the
- * explicit counterpart of the default path's first-run auto-create. Never
+ * explicit counterpart of the default path's create-on-first-write (#690). Never
  * clobbers: like `git init`, re-running on an existing, readable CDB succeeds
  * with a `cdb/file-exists` warning and writes nothing, so a workspace bootstrap
  * script can run it unconditionally. An existing file that does not load
@@ -505,6 +507,19 @@ export async function encryptCdb(
 	const settings = requireEncryptionPassword(resolveDevicesSettings(options));
 	const cdbFile = settings.cdbFile.value;
 	// Pin even the default path so conversion never implicitly creates a file.
+	// A missing default CDB has nothing to convert: `init --encrypt` starts one.
+	if (
+		settings.cdbFile.source.kind === "default" &&
+		!(await Bun.file(cdbFile).exists())
+	) {
+		throw new CentrsError({
+			code: "cdb/not-found",
+			summary: `No CDB at the default path to encrypt: ${cdbFile}`,
+			remediation:
+				"Run `centrs devices init --encrypt` with the same CDB key to start an encrypted CDB there. A first `devices add` with the key configured also creates it encrypted.",
+			context: { cdbFile },
+		});
+	}
 	const cdb = await loadCdb({ ...options, cdbFile });
 	let backupPath: string | undefined;
 	if (!cdb.encrypted) {
@@ -589,32 +604,19 @@ export async function loadCdb(options: LoadCdbOptions): Promise<LoadedCdb> {
 	const file = Bun.file(settings.cdbFile.value);
 	if (!(await file.exists())) {
 		// At the default path with no explicit --cdb-file/env override, a missing
-		// CDB is the first-run case, not an error: create an empty open CDB so
-		// `devices`/identity commands work out of the box. An explicit missing
-		// path stays an error (typo protection).
+		// CDB is the first-run case, not an error: it reads as an empty CDB and
+		// nothing is written (#690). A read never leaves a file behind; the
+		// first mutation creates it, encrypted when a CDB key is configured
+		// (see `persistRecords`). An explicit missing path stays an error (typo
+		// protection).
 		if (settings.cdbFile.source.kind === "default") {
-			// `false` means another process won the race and created the CDB
-			// after our existence check; that file is authoritative, so fall
-			// through and read it instead of erroring.
-			let created: boolean;
-			try {
-				created = await createEmptyCdbNoClobber(settings.cdbFile.value);
-			} catch (cause) {
-				throw new CentrsError({
-					code: "cdb/not-found",
-					summary: `CDB file not found and could not be created: ${settings.cdbFile.value}`,
-					remediation:
-						"Check directory permissions for ~/.config/tikoci, or pass --cdb-file PATH to a writable location.",
-					context: { cdbFile: settings.cdbFile.value },
-					cause,
-				});
-			}
-			if (created) {
-				warnings.push({
-					code: "cdb/created",
-					message: `No CDB found at the default path; created an empty CDB at ${settings.cdbFile.value}.`,
-				});
-			}
+			return {
+				entries: [],
+				settings,
+				warnings,
+				encrypted: false,
+				revision: WINBOX_CDB_ABSENT_REVISION,
+			};
 		} else {
 			throw new CentrsError({
 				code: "cdb/not-found",
@@ -1589,8 +1591,19 @@ function preservedTags(
  * for {@link writeWinBoxCdb} from the password we already have in settings, so
  * the round-trip re-encrypts with the same secret. Returns `undefined` for an
  * open CDB so the writer keeps emitting open bytes.
+ *
+ * A CDB that does not exist yet (the default path on first run) is created by
+ * this write. A configured CDB key (value, env or file) then encrypts it, so a
+ * password file set for the CDB is never silently ignored (#690); without one
+ * it is created open, as before.
  */
 function encryptWithFor(cdb: LoadedCdb): { password: string } | undefined {
+	if (cdb.revision === WINBOX_CDB_ABSENT_REVISION) {
+		if (!cdb.settings.cdbPassword.provided) return undefined;
+		return {
+			password: requireEncryptionPassword(cdb.settings).cdbPassword.value,
+		};
+	}
 	if (!cdb.encrypted) {
 		return undefined;
 	}
@@ -1683,11 +1696,55 @@ async function persistRecords(
 		...(encryptWith ? { encryptWith } : {}),
 		expectedRevision: cdb.revision,
 	};
-	const written = await writeWinBoxCdb(
-		cdb.settings.cdbFile.value,
-		records,
-		writeOptions,
-	);
+	const creating = cdb.revision === WINBOX_CDB_ABSENT_REVISION;
+	let written: Awaited<ReturnType<typeof writeWinBoxCdb>>;
+	try {
+		written = await writeWinBoxCdb(
+			cdb.settings.cdbFile.value,
+			records,
+			writeOptions,
+		);
+	} catch (cause) {
+		// A lock or conflict keeps its own code. A filesystem error on the write
+		// that would create the default CDB is a create failure, not a usage
+		// error.
+		if (!creating || cause instanceof CentrsError) throw cause;
+		throw new CentrsError({
+			code: "cdb/create-failed",
+			summary: `Could not create a CDB at ${cdb.settings.cdbFile.value}.`,
+			remediation:
+				"Check that ~/.config/tikoci (or its parent) is writable, or pass --cdb-file PATH to a CDB you created with `centrs devices init --cdb-file PATH`.",
+			context: { cdbFile: cdb.settings.cdbFile.value },
+			cause,
+		});
+	}
+	const createdWarnings: readonly DevicesWarning[] = !creating
+		? warnings
+		: [
+				...warnings,
+				{
+					code: "cdb/created",
+					message: `No CDB was at the default path; this ${action} created ${writeOptions.encryptWith ? "an encrypted" : "an open"} CDB at ${cdb.settings.cdbFile.value}.`,
+					context: {
+						cdbFile: cdb.settings.cdbFile.value,
+						encrypted: writeOptions.encryptWith !== undefined,
+					},
+				},
+			];
+	const allWarnings: readonly DevicesWarning[] =
+		written.leftoverTempPath === undefined
+			? createdWarnings
+			: [
+					...createdWarnings,
+					{
+						code: "cdb/temp-file-left",
+						message: `The CDB was written, but its temp file ${written.leftoverTempPath} could not be removed. It holds the same records, credentials included: delete it.`,
+						context: {
+							cdbFile: cdb.settings.cdbFile.value,
+							path: written.leftoverTempPath,
+						},
+					},
+				];
 	const data: DevicesMutationData = {
 		action,
 		target,
@@ -1708,7 +1765,7 @@ async function persistRecords(
 	return {
 		ok: true,
 		data,
-		warnings,
+		warnings: allWarnings,
 		tips: [],
 		meta: devicesMeta(action, cdb.settings),
 	};

@@ -645,7 +645,8 @@ re-enable the pairing check.
 
 `init` is the explicit way to start a CDB at a path you choose (#376). Reads
 and mutations never create an explicit `--cdb-file`/`CENTRS_CDB_FILE`; only the
-default path is created implicitly on first run.
+default path is created implicitly, by the first mutation. A read of a missing
+default CDB sees it empty and writes nothing (#690).
 
 ### 54. Start a repo-local CDB
 

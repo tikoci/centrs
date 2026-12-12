@@ -63,7 +63,7 @@ export const errorCatalog: readonly ErrorCatalogEntry[] = [
 	{
 		code: "cdb/created",
 		summary:
-			"No CDB was at the default path, so centrs created an empty one there (warning).",
+			"No CDB was at the default path, so the first write created one there (warning).",
 	},
 	{
 		code: "cdb/decrypt-failed",
@@ -116,7 +116,7 @@ export const errorCatalog: readonly ErrorCatalogEntry[] = [
 	},
 	{
 		code: "cdb/not-found",
-		summary: "The CDB file does not exist, or could not be created.",
+		summary: "The CDB file centrs was told to use does not exist.",
 	},
 	{
 		code: "cdb/not-found-target",
@@ -157,6 +157,11 @@ export const errorCatalog: readonly ErrorCatalogEntry[] = [
 		code: "cdb/target-not-registered",
 		summary:
 			"The target is not a registered CDB device, and this surface only acts on registered devices. Register it with centrs_devices (op add) first.",
+	},
+	{
+		code: "cdb/temp-file-left",
+		summary:
+			"A CDB write succeeded but could not remove its temp file, which holds the same records (warning).",
 	},
 	{
 		code: "cdb/unknown-field",

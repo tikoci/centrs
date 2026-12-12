@@ -12,7 +12,7 @@
  * `loadEnvFileDefaults`); inspecting/editing the file is this command's job.
  */
 
-import { copyFile, mkdir, open, rename, unlink } from "node:fs/promises";
+import { copyFile, open, rename, unlink } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import type {
 	CentrsEnvelope,
@@ -25,6 +25,7 @@ import type {
 } from "./core/envelope.ts";
 import { buildTip } from "./core/envelope.ts";
 import { toYaml } from "./core/yaml.ts";
+import { mkdirPrivate } from "./data/private-dir.ts";
 import { loadCdb, resolveDevicesSettings } from "./devices.ts";
 import {
 	CentrsError,
@@ -475,7 +476,7 @@ async function writeSettingsFileLines(
 	lines: readonly string[],
 ): Promise<void> {
 	const dir = dirname(path);
-	await mkdir(dir, { recursive: true });
+	await mkdirPrivate(dir);
 	if (await Bun.file(path).exists()) {
 		await copyFile(path, `${path}.bak`);
 	}
