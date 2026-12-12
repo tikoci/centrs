@@ -30,6 +30,7 @@ import { constants as fsConstants } from "node:fs";
 import {
 	chmod,
 	copyFile,
+	link,
 	open,
 	readdir,
 	rename,
@@ -45,6 +46,7 @@ import {
 } from "./winbox-cdb.ts";
 import {
 	assertWinBoxCdbRevision,
+	WINBOX_CDB_ABSENT_REVISION,
 	type WinBoxCdbLockOptions,
 	type WinBoxCdbRevision,
 	withWinBoxCdbLock,
@@ -247,7 +249,26 @@ async function writeUnlocked(
 		} finally {
 			await handle.close();
 		}
-		await renameReplacing(tempPath, target, options.platform);
+		if (options.expectedRevision === WINBOX_CDB_ABSENT_REVISION) {
+			// The caller loaded no file, so this write creates it. Publish without
+			// replacing: a CDB another writer created after the revision check
+			// (`devices init` takes no lock) must not be overwritten, possibly
+			// with plaintext over an encrypted file. `link` fails EEXIST instead,
+			// which becomes `cdb/conflict`, and a retrying caller reloads the new
+			// file and its encryption (#697 review).
+			try {
+				await link(tempPath, target);
+			} catch (error) {
+				if (errorCode(error) === "EEXIST") {
+					await assertWinBoxCdbRevision(target, WINBOX_CDB_ABSENT_REVISION);
+				}
+				throw error;
+			}
+			// Published: a leftover temp name must not report the write as failed.
+			await unlink(tempPath).catch(() => undefined);
+		} else {
+			await renameReplacing(tempPath, target, options.platform);
+		}
 	} catch (error) {
 		await unlink(tempPath).catch(() => undefined);
 		throw error;

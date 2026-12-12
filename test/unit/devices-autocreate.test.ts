@@ -1,9 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { chmod, mkdir, mkdtemp, rm, stat } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, stat, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { mkdirPrivate } from "../../src/data/private-dir.ts";
 import { isWinBoxCdbOpen, parseWinBoxCdb } from "../../src/data/winbox-cdb.ts";
-import { addDevice, loadCdb } from "../../src/devices.ts";
+import { addDevice, encryptCdb, initCdb, loadCdb } from "../../src/devices.ts";
 import type { CentrsError } from "../../src/errors.ts";
 
 const posixModes = process.platform !== "win32";
@@ -165,6 +166,92 @@ describe("default CDB on first run (#690)", () => {
 			}
 		},
 	);
+});
+
+describe.skipIf(!posixModes)(
+	"mkdirPrivate keeps the kernel's path reading",
+	() => {
+		test("a symlink followed by `..` creates under the symlink's target", async () => {
+			const base = await mkdtemp(join(tmpdir(), "centrs-private-"));
+			try {
+				await mkdir(join(base, "real/child"), { recursive: true });
+				await chmod(join(base, "real"), 0o755);
+				await symlink("real/child", join(base, "link"));
+				const previous = process.umask(0);
+				try {
+					await mkdirPrivate(join(base, "link") + "/../new/x");
+				} finally {
+					process.umask(previous);
+				}
+				expect((await stat(join(base, "real/new/x"))).isDirectory()).toBe(true);
+				expect(await Bun.file(join(base, "new")).exists()).toBe(false);
+				expect((await stat(join(base, "real/new"))).mode & 0o777).toBe(0o700);
+				// The existing directory `link/..` resolves to keeps its mode.
+				expect((await stat(join(base, "real"))).mode & 0o777).toBe(0o755);
+			} finally {
+				await rm(base, { recursive: true, force: true });
+			}
+		});
+	},
+);
+
+describe("first-write key and encrypt edge cases", () => {
+	test("an empty CENTRS_CDB_PASSWORD refuses the first add with cdb/password-required", async () => {
+		const home = await mkdtemp(join(tmpdir(), "centrs-home-"));
+		try {
+			const env = { HOME: home, CENTRS_CDB_PASSWORD: "" };
+			await expect(
+				addDevice({
+					cdb: await loadCdb({ env }),
+					target: "192.0.2.1",
+					user: "robot",
+				}),
+			).rejects.toMatchObject({ code: "cdb/password-required" });
+			expect(await Bun.file(join(home, ".config")).exists()).toBe(false);
+		} finally {
+			await rm(home, { recursive: true, force: true });
+		}
+	});
+
+	test("encrypt with no default CDB is cdb/not-found naming init --encrypt", async () => {
+		const home = await mkdtemp(join(tmpdir(), "centrs-home-"));
+		try {
+			const failure = await encryptCdb({
+				env: { HOME: home },
+				cdbPassword: "first-key",
+			}).catch((error: CentrsError) => error);
+			expect(failure).toMatchObject({ code: "cdb/not-found" });
+			expect((failure as CentrsError).remediation).toContain(
+				"devices init --encrypt",
+			);
+			expect(await Bun.file(join(home, ".config")).exists()).toBe(false);
+		} finally {
+			await rm(home, { recursive: true, force: true });
+		}
+	});
+});
+
+describe("a stale absent snapshot never overwrites a CDB created since", () => {
+	test("add after init --encrypt is cdb/conflict, and the encrypted file is kept", async () => {
+		const home = await mkdtemp(join(tmpdir(), "centrs-home-"));
+		try {
+			const stale = await loadCdb({ env: { HOME: home } });
+			await initCdb({
+				env: { HOME: home },
+				encrypt: true,
+				cdbPassword: "first-key",
+			});
+			const path = join(home, ".config/tikoci/winbox.cdb");
+			const before = await bytesOf(path);
+			await expect(
+				addDevice({ cdb: stale, target: "192.0.2.1", user: "robot" }),
+			).rejects.toMatchObject({ code: "cdb/conflict" });
+			expect(await bytesOf(path)).toEqual(before);
+			expect(parseWinBoxCdb(before).mode).toBe("encrypted");
+		} finally {
+			await rm(home, { recursive: true, force: true });
+		}
+	});
 });
 
 async function bytesOf(path: string): Promise<Uint8Array> {

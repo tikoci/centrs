@@ -101,6 +101,15 @@ export function canonicalizeExecuteCommand(
 
 export function isWriteShaped(command: CanonicalExecuteCommand): boolean {
 	if (command.mode === "structured") {
+		// The structured tokenizer splits on whitespace only, so an unquoted `;`
+		// can sit inside a value (`/ip/address/print where=x;/system/reboot`). A
+		// console transport (ssh) sends the raw input, where `;` ends the
+		// statement and the second one runs. Judge such input statement by
+		// statement, as a script, so no read verb or read-only path can carry a
+		// write past the gate (#697 review).
+		if (splitUnquotedStatements(command.input).length > 1) {
+			return scriptContainsWriteShapedCommand(command.input);
+		}
 		if (Object.keys(command.attributes).some(isFileOutputAttribute)) {
 			return true;
 		}

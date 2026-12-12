@@ -305,6 +305,20 @@ describe("execute: /console/inspect is a read (#688)", () => {
 		expect(writes("/console/clear-history")).toBe(true);
 	});
 
+	test("an unquoted `;` inside a value is a statement break, so a smuggled write stays a write", () => {
+		// The structured tokenizer splits on whitespace, so `;` lands inside a
+		// value; an ssh console would run the second statement (#697 review).
+		for (const input of [
+			"/console/inspect request=child;/system/identity/set name=changed",
+			"/ip/address/print where=x;/system/identity/set name=y",
+			"/system/identity/print;/system/reboot",
+		]) {
+			expect(writes(input)).toBe(true);
+		}
+		expect(writes("/ip/address/print;/ip/route/print")).toBe(false);
+		expect(writes('/ip/address/print where=comment="a;b"')).toBe(false);
+	});
+
 	test("an output file still makes it a write", () => {
 		expect(writes("/console/inspect request=child file=out")).toBe(true);
 	});

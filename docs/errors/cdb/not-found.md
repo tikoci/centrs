@@ -9,8 +9,13 @@ written, and no router was contacted.
   reproduced with a scratch path)*. centrs never creates a CDB at an explicit
   path, so a typo cannot start an empty one.
 
-A missing default CDB (`~/.config/tikoci/winbox.cdb`) is never this error:
-reads see it as empty, and the first write creates it and warns
+- `centrs devices encrypt` with no CDB at the default path *(code)*: there is
+  nothing to convert. Run `centrs devices init --encrypt` with the same key
+  to start an encrypted CDB, or let the first `devices add` create it
+  encrypted.
+
+Otherwise a missing default CDB (`~/.config/tikoci/winbox.cdb`) is not this
+error: reads see it as empty, and the first write creates it and warns
 [`cdb/created`](created.md).
 
 ## Fix

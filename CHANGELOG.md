@@ -144,6 +144,13 @@ publish `0.2.0-next.<run_number>` to `@next`; `@latest` stays on 0.1.10.
   `~/.config/tikoci` used to come out world-writable. A directory that already
   exists keeps its mode.
 
+- **An unquoted `;` inside a value no longer hides a write from the
+  confirmation gate.** A one-line command such as `/ip/address/print
+  where=x;/system/identity/set name=y` read as a structured `print`, so it ran
+  without `--yes`; over ssh the console ran the second statement. Input with
+  more than one statement is now judged statement by statement, as a script.
+  Quoted values (`comment="a;b"`) are unaffected. Found in review of #697.
+
 - **`execute` runs `/console/inspect` without `--yes`** (#688), at the top
   level, in the space-separated spelling and inside `[ … ]`. It was
   classified write-shaped (`usage/confirmation-required`). Only the exact

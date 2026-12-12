@@ -507,6 +507,19 @@ export async function encryptCdb(
 	const settings = requireEncryptionPassword(resolveDevicesSettings(options));
 	const cdbFile = settings.cdbFile.value;
 	// Pin even the default path so conversion never implicitly creates a file.
+	// A missing default CDB has nothing to convert: `init --encrypt` starts one.
+	if (
+		settings.cdbFile.source.kind === "default" &&
+		!(await Bun.file(cdbFile).exists())
+	) {
+		throw new CentrsError({
+			code: "cdb/not-found",
+			summary: `No CDB at the default path to encrypt: ${cdbFile}`,
+			remediation:
+				"Run `centrs devices init --encrypt` with the same CDB key to start an encrypted CDB there. A first `devices add` with the key configured also creates it encrypted.",
+			context: { cdbFile },
+		});
+	}
 	const cdb = await loadCdb({ ...options, cdbFile });
 	let backupPath: string | undefined;
 	if (!cdb.encrypted) {
@@ -1711,10 +1724,10 @@ async function persistRecords(
 				...warnings,
 				{
 					code: "cdb/created",
-					message: `No CDB was at the default path; this ${action} created ${encryptWith ? "an encrypted" : "an open"} CDB at ${cdb.settings.cdbFile.value}.`,
+					message: `No CDB was at the default path; this ${action} created ${writeOptions.encryptWith ? "an encrypted" : "an open"} CDB at ${cdb.settings.cdbFile.value}.`,
 					context: {
 						cdbFile: cdb.settings.cdbFile.value,
-						encrypted: encryptWith !== undefined,
+						encrypted: writeOptions.encryptWith !== undefined,
 					},
 				},
 			];

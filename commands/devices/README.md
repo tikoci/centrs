@@ -418,12 +418,16 @@ is no `update`.
   protection), and that error names `init`.
 - **A read never creates a CDB** (#690). A missing CDB at the default path
   reads as empty (`list` gives `tip/no-devices`), and nothing is written. The
-  first mutation (`add`, or `discover --save`) creates it with mode `0600`,
-  encrypted with the configured CDB key when one is given (value, env or
-  file), and warns `cdb/created` with `context.encrypted`. A configured key
-  that cannot give a password refuses that first write
-  (`cdb/password-unavailable`) and creates nothing; a directory centrs cannot
-  write is `cdb/create-failed`.
+  first mutation (`add`, or a `discover --save` that saves a record) creates
+  it with mode `0600`, encrypted with the configured CDB key when one is given
+  (value, env or file), and warns `cdb/created` with `context.encrypted`. A
+  `discover --save` that hears no neighbors leaves it absent. A configured key
+  that gives no password refuses that first write and creates nothing: an
+  empty value (`--cdb-password ''` or `CENTRS_CDB_PASSWORD=`) is
+  `cdb/password-required`, and a key file that is missing, unreadable or
+  empty is `cdb/password-unavailable`. A directory centrs cannot write is
+  `cdb/create-failed`. `devices encrypt` with no default CDB is
+  `cdb/not-found` and names `devices init --encrypt`.
 - **Directories centrs creates are `0700`** (#689): each level of the CDB's
   (and `centrs.env`'s) directory that did not exist is created `0700`
   whatever the umask, which is 0000 under RouterOS `/container/shell`. An

@@ -13,25 +13,37 @@
  * Windows ignores POSIX modes, so the chmod pass is skipped there.
  */
 
-import { chmod, mkdir } from "node:fs/promises";
-import { dirname, resolve } from "node:path";
+import { chmod, mkdir, stat } from "node:fs/promises";
+import { basename, dirname } from "node:path";
 
 export const PRIVATE_DIR_MODE = 0o700;
 
 export async function mkdirPrivate(dir: string): Promise<void> {
-	const target = resolve(dir);
-	const first = await mkdir(target, {
-		recursive: true,
-		mode: PRIVATE_DIR_MODE,
-	});
-	if (first === undefined || process.platform === "win32") return;
-	// `first` is the topmost level created; chmod it and every level below it.
-	const created: string[] = [];
-	for (let level = target; ; level = dirname(level)) {
-		created.push(level);
-		if (level === first || dirname(level) === level) break;
+	// Walk the path as given, never normalized: `stat` resolves each prefix the
+	// way the kernel will, so `link/../new` follows the symlink as `mkdir` does
+	// (`path.resolve` would drop `link/..` lexically and pick another
+	// directory). The levels missing now are the ones this call creates. A `.`
+	// or `..` level names a directory that exists once its parent does, so it is
+	// never given mode 0700 here.
+	const missing: string[] = [];
+	for (let level = dir; ; level = dirname(level)) {
+		if (await isDirectoryOrFile(level)) break;
+		const name = basename(level);
+		if (name !== "." && name !== "..") missing.push(level);
+		if (dirname(level) === level) break;
 	}
-	for (const level of created.reverse()) {
+	await mkdir(dir, { recursive: true, mode: PRIVATE_DIR_MODE });
+	if (process.platform === "win32") return;
+	for (const level of missing.reverse()) {
 		await chmod(level, PRIVATE_DIR_MODE);
+	}
+}
+
+async function isDirectoryOrFile(path: string): Promise<boolean> {
+	try {
+		await stat(path);
+		return true;
+	} catch {
+		return false;
 	}
 }
