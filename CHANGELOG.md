@@ -152,6 +152,16 @@ publish `0.2.0-next.<run_number>` to `@next`; `@latest` stays on 0.1.10.
   modes come from the mount, so the CDB is world-readable under the usual
   `fmask=0022`: mount with `fmask=0077` or encrypt it.
 
+- **A live CDB lock is no longer broken from another container** (#703).
+  Recovery broke a lock whose holder recorded this hostname and whose pid was
+  not running here. Two containers, or two hosts, can share a hostname and a
+  CDB path without seeing each other's pids, so one could break the other's
+  live lock and lose a change. The lock now records where its pid can be
+  checked: on Linux the boot id and the PID namespace, on macOS and Windows the
+  platform. A lock is broken only when that matches too. A lock left by centrs
+  0.1.10 has no such record: it is never broken automatically, and
+  `cdb/locked` says to delete it once no centrs writer is running.
+
 - **Directories centrs creates for its files are `0700`** (#689), whatever the
   umask. Under RouterOS `/container/shell` (umask 0000), `~/.config` and
   `~/.config/tikoci` used to come out world-writable. A directory that already

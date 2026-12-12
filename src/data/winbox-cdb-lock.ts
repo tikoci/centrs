@@ -23,8 +23,11 @@
  * breaker exits, including on a crash. Never unlink the guard: replacing its
  * inode would let two breakers lock different files.
  *
- * A lock is broken only when its holder recorded this host and that pid is no
- * longer running — never by age, since re-encrypting a large CDB can be slow.
+ * A lock is broken only when its holder recorded this host and this pid scope
+ * ({@link winBoxCdbLockPidScope}) and that pid is no longer running — never by
+ * age, since re-encrypting a large CDB can be slow. A hostname alone does not
+ * prove the pid is visible here: two containers can share a hostname and a
+ * volume but not a PID namespace (#703).
  * Windows recycles pids quickly; a recycled pid reads as alive, which keeps the
  * lock (the safe direction) and leaves `cdb/locked` remediation to name the
  * file. Writers that do not participate (WinBox itself, a script) are outside
@@ -34,6 +37,7 @@
 
 import { Database } from "bun:sqlite";
 import { createHash, randomUUID } from "node:crypto";
+import { readFileSync, readlinkSync } from "node:fs";
 import {
 	chmod,
 	link,
@@ -65,6 +69,12 @@ export interface WinBoxCdbLockHolder {
 	createdAt: string;
 	/** Random per-acquisition token; release only removes a lock it owns. */
 	token: string;
+	/**
+	 * Where `pid` can be checked ({@link winBoxCdbLockPidScope}). Absent when
+	 * the holder could not tell, or was written by centrs 0.1.10; such a lock
+	 * is never broken automatically.
+	 */
+	pidScope?: string;
 }
 
 export interface WinBoxCdbLockOptions {
@@ -73,7 +83,47 @@ export interface WinBoxCdbLockOptions {
 	/** Test seams: identity of this process and the liveness probe. */
 	pid?: number;
 	hostname?: string;
+	/** Test seam for {@link winBoxCdbLockPidScope}; `null` means none. */
+	pidScope?: string | null;
 	isProcessAlive?: (pid: number) => boolean;
+}
+
+let cachedPidScope: string | null | undefined;
+
+/**
+ * Where this process's pids mean the same thing as another holder's, so a pid
+ * that is not running here is really dead (#703). Linux containers can share a
+ * hostname and a volume but not a PID namespace, so on Linux the scope is the
+ * boot id (distinct per host and per boot; `/proc/sys/kernel/random/boot_id`)
+ * plus the PID namespace (`/proc/self/ns/pid`). macOS and Windows have no PID
+ * namespaces; there the platform name is enough, so the hostname rule holds as
+ * before. Elsewhere, or when `/proc` cannot be read, there is no scope and a
+ * lock this process leaves behind must be deleted by hand.
+ */
+export function winBoxCdbLockPidScope(): string | undefined {
+	if (cachedPidScope === undefined) {
+		cachedPidScope = readPidScope();
+	}
+	return cachedPidScope ?? undefined;
+}
+
+function readPidScope(): string | null {
+	if (process.platform === "darwin" || process.platform === "win32") {
+		return process.platform;
+	}
+	if (process.platform !== "linux") {
+		return null;
+	}
+	try {
+		const bootId = readFileSync(
+			"/proc/sys/kernel/random/boot_id",
+			"utf8",
+		).trim();
+		const namespace = readlinkSync("/proc/self/ns/pid");
+		return bootId && namespace ? `linux:${bootId}:${namespace}` : null;
+	} catch {
+		return null;
+	}
 }
 
 /** Path of the lock file guarding `target`. */
@@ -157,11 +207,16 @@ async function acquireLock(
 	const lockPath = winBoxCdbLockPath(target);
 	const timeoutMs = options.timeoutMs ?? WINBOX_CDB_DEFAULT_LOCK_TIMEOUT_MS;
 	const isAlive = options.isProcessAlive ?? processIsAlive;
+	const pidScope =
+		options.pidScope === undefined
+			? winBoxCdbLockPidScope()
+			: (options.pidScope ?? undefined);
 	const self: WinBoxCdbLockHolder = {
 		pid: options.pid ?? process.pid,
 		hostname: options.hostname ?? osHostname(),
 		createdAt: new Date().toISOString(),
 		token: randomUUID(),
+		...(pidScope === undefined ? {} : { pidScope }),
 	};
 	const deadline = performance.now() + timeoutMs;
 	let delayMs = 10;
@@ -175,14 +230,12 @@ async function acquireLock(
 		if (
 			current !== "gone" &&
 			current !== undefined &&
-			current.hostname === self.hostname &&
-			current.pid !== self.pid &&
-			!isAlive(current.pid)
+			holderIsProvablyDead(current, self, isAlive)
 		) {
 			await breakDeadLock(lockPath, current, self, isAlive);
 		}
 		if (performance.now() >= deadline) {
-			throw lockedError(target, lockPath, lastHolder, timeoutMs);
+			throw lockedError(target, lockPath, lastHolder, self, timeoutMs);
 		}
 		const jitter = Math.random() * delayMs;
 		await Bun.sleep(
@@ -190,6 +243,25 @@ async function acquireLock(
 		);
 		delayMs = Math.min(delayMs * 2, 250);
 	}
+}
+
+/**
+ * A holder may be broken only when its pid is checkable here and not running:
+ * the same host and the same pid scope. A holder without a scope (centrs
+ * 0.1.10, or a platform without one) is never provably dead.
+ */
+function holderIsProvablyDead(
+	holder: WinBoxCdbLockHolder,
+	self: WinBoxCdbLockHolder,
+	isAlive: (pid: number) => boolean,
+): boolean {
+	return (
+		holder.hostname === self.hostname &&
+		holder.pidScope !== undefined &&
+		holder.pidScope === self.pidScope &&
+		holder.pid !== self.pid &&
+		!isAlive(holder.pid)
+	);
 }
 
 /**
@@ -334,7 +406,8 @@ async function readLockHolder(
 			typeof value.hostname === "string" &&
 			typeof value.createdAt === "string" &&
 			typeof value.token === "string" &&
-			value.token.length > 0
+			value.token.length > 0 &&
+			(value.pidScope === undefined || typeof value.pidScope === "string")
 		) {
 			return value as WinBoxCdbLockHolder;
 		}
@@ -374,9 +447,7 @@ async function breakDeadLock(
 			current !== "gone" &&
 			current !== undefined &&
 			current.token === dead.token &&
-			current.hostname === self.hostname &&
-			current.pid !== self.pid &&
-			!isAlive(current.pid)
+			holderIsProvablyDead(current, self, isAlive)
 		) {
 			await unlink(lockPath);
 		}
@@ -402,15 +473,23 @@ function lockedError(
 	target: string,
 	lockPath: string,
 	holder: WinBoxCdbLockHolder | undefined,
+	self: WinBoxCdbLockHolder,
 	timeoutMs: number,
 ): CentrsError {
 	const who = holder
 		? `pid ${holder.pid} on ${holder.hostname} since ${holder.createdAt}`
 		: "an unreadable holder";
+	// Same hostname, but the pid could not be checked from here (#703).
+	const unchecked =
+		holder !== undefined &&
+		holder.hostname === self.hostname &&
+		(holder.pidScope === undefined || holder.pidScope !== self.pidScope)
+			? " This lock was written by an older centrs or from another container or host with the same hostname, so whether its holder is still running cannot be checked from here and it is never removed automatically."
+			: "";
 	return new CentrsError({
 		code: "cdb/locked",
 		summary: `Another writer holds the CDB lock for ${target} (${who}); gave up after ${timeoutMs} ms.`,
-		remediation: `Retry once the other centrs command finishes. If no centrs process is running, the lock is left over from a crash: delete ${lockPath} and retry.`,
+		remediation: `Retry once the other centrs command finishes. If no centrs process is running, the lock is left over from a crash: delete ${lockPath} and retry.${unchecked}`,
 		context: {
 			cdbFile: target,
 			lockFile: lockPath,

@@ -24,6 +24,7 @@ import {
 	winBoxCdbFieldTag,
 	winBoxCdbRecordType,
 } from "../../src/data/winbox-cdb.ts";
+import { winBoxCdbLockPidScope } from "../../src/data/winbox-cdb-lock.ts";
 import { runCliProcess } from "./cli-process.ts";
 
 interface CapturedOutput {
@@ -2679,6 +2680,7 @@ describe("centrs devices concurrent writers (#581)", () => {
 			JSON.stringify({
 				pid: exited.pid,
 				hostname: hostname(),
+				pidScope: winBoxCdbLockPidScope(),
 				createdAt: "2026-11-05T00:00:00.000Z",
 				token: "crashed",
 			}),
@@ -2696,6 +2698,41 @@ describe("centrs devices concurrent writers (#581)", () => {
 		expect(result.exitCode).toBe(0);
 		expect(await targetsIn(cdbPath)).toContain("198.51.100.10");
 		expect(await Bun.file(`${cdbPath}.lock`).exists()).toBe(false);
+	}, 30_000);
+
+	test("example 75 a lock from an older centrs on this host is cdb/locked, not broken", async () => {
+		const cdbPath = await copyCdbFixture("example-75-unscoped-lock");
+		const lockFile = `${cdbPath}.lock`;
+		const exited = Bun.spawn(["bun", "--version"], { stdout: "ignore" });
+		await exited.exited;
+		// centrs 0.1.10 wrote no pidScope: its pid cannot be checked from here.
+		const holder = JSON.stringify({
+			pid: exited.pid,
+			hostname: hostname(),
+			createdAt: "2026-11-05T00:00:00.000Z",
+			token: "older-centrs",
+		});
+		await writeFile(lockFile, holder);
+		const before = await readFile(cdbPath);
+		const result = await runCliProcess({
+			args: [
+				"devices",
+				"add",
+				"198.51.100.11",
+				"--cdb-file",
+				cdbPath,
+				"--json",
+			],
+		});
+		expect(result.exitCode).toBe(1);
+		const envelope = JSON.parse(result.stderrText) as {
+			error: { code: string; remediation: string };
+		};
+		expect(envelope.error.code).toBe("cdb/locked");
+		expect(envelope.error.remediation).toContain(lockFile);
+		expect(envelope.error.remediation).toContain("never removed automatically");
+		expect(await readFile(cdbPath)).toEqual(before);
+		expect(await readFile(lockFile, "utf8")).toBe(holder);
 	}, 30_000);
 
 	test("example 73 a crashed recovery process does not block concurrent writers", async () => {
@@ -2729,6 +2766,7 @@ setInterval(() => {}, 1000);`,
 				JSON.stringify({
 					pid: breaker.pid,
 					hostname: hostname(),
+					pidScope: winBoxCdbLockPidScope(),
 					createdAt: new Date().toISOString(),
 					token: "crashed-breaker",
 				}),

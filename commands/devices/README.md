@@ -685,11 +685,17 @@ a lock.
   `LoadedCdb` receive `cdb/conflict` and choose; `retryOnCdbConflict()` is the
   same helper the CLI uses. `devices encrypt` does not replay automatically;
   retry the command after a conflict.
-- **Leftover locks.** A lock whose holder recorded this host and whose pid is no
-  longer running is removed automatically. A lock from another host (a CDB on a
-  shared drive), an unreadable lock, or a pid the OS reused is never removed by
-  age; delete it by hand once no centrs writer is running. Windows recycles pids
-  quickly, so this is the more likely case there.
+- **Leftover locks.** A lock is removed automatically only when its pid can be
+  checked from here and is no longer running: the holder recorded this
+  hostname and the same pid scope (#703). On Linux the scope is the boot id
+  plus the PID namespace, because two containers or hosts can share a
+  hostname, and a CDB path, without seeing each other's pids. On macOS and
+  Windows it is the platform name; elsewhere there is none. Any other lock is
+  never removed by age: one from another host or container (a CDB on a shared
+  drive or volume), one written by centrs 0.1.10 (no scope), an unreadable
+  lock, or a pid the OS reused. Delete it by hand once no centrs writer is
+  running; `cdb/locked` names the file. Windows recycles pids quickly, so a
+  reused pid is the more likely case there.
   Recovery attempts are serialized by a SQLite write transaction on the
   persistent `<cdb>.lock.guard` file. The OS releases that mutex if a breaker
   crashes. The guard stores no CDB data and must stay in place: deleting it

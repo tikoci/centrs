@@ -867,7 +867,8 @@ unchanged, no backup is written, and the foreign lock is left in place.
 
 ### 71. A lock left by a dead process on this host is recovered
 
-`$CDB.lock` holds this host's name and the pid of a process that has exited:
+`$CDB.lock` holds this host's name, this process's pid scope (same boot and
+PID namespace) and the pid of a process that has exited:
 
 ```bash
 centrs devices add 198.51.100.10 --cdb-file $CDB --json
@@ -915,6 +916,23 @@ Both deletions are `ok: true` with no `cdb/unknown-option` warning, whether
 `future` is present or already gone, and `note=keep` stays in the comment.
 The last call errors with `cdb/unknown-option` and writes nothing (#623).
 Mapped to `test/integration/devices.test.ts` → `example 74`.
+
+### 75. A lock from an older centrs on this host is `cdb/locked`
+
+`$CDB.lock` holds this host's name and the pid of a process that has exited,
+but no `pidScope`, as centrs 0.1.10 wrote it:
+
+```bash
+centrs devices add 198.51.100.11 --cdb-file $CDB --json
+```
+
+Exits 1 after the 10 s lock wait with `error.code="cdb/locked"`. The
+remediation names the lock file and says it is never removed automatically.
+The CDB and the lock are unchanged. A lock from another container or host
+with the same hostname (a different `pidScope`) behaves the same; that case is
+covered in `test/unit/cdb-concurrency.test.ts` →
+`a dead pid is broken only in the same pid scope (#703)`. Mapped to
+`test/integration/devices.test.ts` → `example 75`.
 
 ## Per-service port keys (#618)
 
