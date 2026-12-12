@@ -87,6 +87,13 @@ export interface WriteWinBoxCdbOptions {
 	lock?: WinBoxCdbLockOptions;
 	/** Platform override for the Windows rename retry (tests). */
 	platform?: NodeJS.Platform;
+	/**
+	 * Test seam: runs after the temp file is written and synced, just before it
+	 * is published. Lets a test create the target in the window between the
+	 * revision check and the publish, which a non-locking writer (`devices
+	 * init`, WinBox) can hit.
+	 */
+	beforePublish?: () => Promise<void>;
 }
 
 export interface WriteWinBoxCdbResult {
@@ -249,6 +256,7 @@ async function writeUnlocked(
 		} finally {
 			await handle.close();
 		}
+		await options.beforePublish?.();
 		if (options.expectedRevision === WINBOX_CDB_ABSENT_REVISION) {
 			// The caller loaded no file, so this write creates it. Publish without
 			// replacing: a CDB another writer created after the revision check
@@ -264,8 +272,10 @@ async function writeUnlocked(
 				}
 				throw error;
 			}
-			// Published: a leftover temp name must not report the write as failed.
-			await unlink(tempPath).catch(() => undefined);
+			// Published: drop the temp name, which holds the same bytes, credentials
+			// included. A failure here must not report the write as failed, but
+			// Windows can hold the name briefly, so retry as the rename does.
+			await unlinkWithRetry(tempPath, options.platform);
 		} else {
 			await renameReplacing(tempPath, target, options.platform);
 		}
@@ -347,6 +357,31 @@ async function renameReplacing(
 				!WINDOWS_RENAME_RETRY_CODES.has(code)
 			) {
 				throw error;
+			}
+			await Bun.sleep(delay);
+		}
+	}
+}
+
+/** Best-effort unlink, retried on Windows sharing errors; never throws. */
+async function unlinkWithRetry(
+	path: string,
+	platform: NodeJS.Platform = process.platform,
+): Promise<void> {
+	for (let attempt = 0; ; attempt += 1) {
+		try {
+			await unlink(path);
+			return;
+		} catch (error) {
+			const delay = WINDOWS_RENAME_RETRY_DELAYS_MS[attempt];
+			const code = errorCode(error);
+			if (
+				platform !== "win32" ||
+				delay === undefined ||
+				code === undefined ||
+				!WINDOWS_RENAME_RETRY_CODES.has(code)
+			) {
+				return;
 			}
 			await Bun.sleep(delay);
 		}

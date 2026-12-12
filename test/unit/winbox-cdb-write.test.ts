@@ -237,3 +237,44 @@ describe("WinBox CDB atomic write", () => {
 		}
 	});
 });
+
+describe("a write that creates the CDB never replaces one (#697 review)", () => {
+	test("a CDB created after the revision check is cdb/conflict and kept byte-for-byte", async () => {
+		const dir = await mkdtemp(join(tmpdir(), "centrs-cdbwrite-"));
+		try {
+			const target = join(dir, "winbox.cdb");
+			const theirs = encryptWinBoxCdb(encodeOpenWinBoxCdb([]), "their-key");
+			await expect(
+				writeWinBoxCdb(target, [], {
+					expectedRevision: "absent",
+					// A non-locking writer (`devices init`, WinBox) creates the file
+					// between the locked revision check and the publish.
+					beforePublish: () => writeFile(target, theirs),
+				}),
+			).rejects.toMatchObject({ code: "cdb/conflict" });
+			expect([...(await readFile(target))]).toEqual([...theirs]);
+			const left = (await readdir(dir)).filter((name) =>
+				name.includes(".tmp."),
+			);
+			expect(left).toEqual([]);
+		} finally {
+			await rm(dir, { recursive: true, force: true });
+		}
+	});
+
+	test("with no competing writer the absent-revision write publishes and leaves no temp file", async () => {
+		const dir = await mkdtemp(join(tmpdir(), "centrs-cdbwrite-"));
+		try {
+			const target = join(dir, "winbox.cdb");
+			await writeWinBoxCdb(target, [], { expectedRevision: "absent" });
+			expect(parseWinBoxCdb(new Uint8Array(await readFile(target))).mode).toBe(
+				"open",
+			);
+			expect(
+				(await readdir(dir)).filter((name) => name.includes(".tmp.")),
+			).toEqual([]);
+		} finally {
+			await rm(dir, { recursive: true, force: true });
+		}
+	});
+});

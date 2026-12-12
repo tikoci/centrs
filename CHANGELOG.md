@@ -142,7 +142,8 @@ publish `0.2.0-next.<run_number>` to `@next`; `@latest` stays on 0.1.10.
 - **Directories centrs creates for its files are `0700`** (#689), whatever the
   umask. Under RouterOS `/container/shell` (umask 0000), `~/.config` and
   `~/.config/tikoci` used to come out world-writable. A directory that already
-  exists keeps its mode.
+  exists keeps its mode, so a home made by an older centrs keeps 0777: fix it
+  once with `chmod 700 ~/.config ~/.config/tikoci`.
 
 - **An unquoted `;` inside a value no longer hides a write from the
   confirmation gate.** A one-line command such as `/ip/address/print

@@ -194,7 +194,8 @@ export async function expandSelection(
 	});
 	let cdb: LoadedCdb;
 	// Mirror `resolveCdb`: an absent, non-explicit default CDB is an empty registry,
-	// NOT an error and NOT a freshly created file (`loadCdb` would create one).
+	// NOT an error and NOT a freshly created file (`loadCdb` reads an absent
+	// default CDB the same way since #690).
 	if (!explicitCdb && !(await Bun.file(settings.cdbFile.value).exists())) {
 		cdb = emptyCdb();
 	} else {

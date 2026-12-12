@@ -367,7 +367,7 @@ export interface InitCdbOptions extends LoadCdbOptions {
 /**
  * `devices init`: create an empty CDB (open by default, encrypted with
  * `encrypt: true`) at the resolved path, the
- * explicit counterpart of the default path's first-run auto-create. Never
+ * explicit counterpart of the default path's create-on-first-write (#690). Never
  * clobbers: like `git init`, re-running on an existing, readable CDB succeeds
  * with a `cdb/file-exists` warning and writes nothing, so a workspace bootstrap
  * script can run it unconditionally. An existing file that does not load

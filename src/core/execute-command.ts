@@ -104,11 +104,19 @@ export function isWriteShaped(command: CanonicalExecuteCommand): boolean {
 		// The structured tokenizer splits on whitespace only, so an unquoted `;`
 		// can sit inside a value (`/ip/address/print where=x;/system/reboot`). A
 		// console transport (ssh) sends the raw input, where `;` ends the
-		// statement and the second one runs. Judge such input statement by
-		// statement, as a script, so no read verb or read-only path can carry a
-		// write past the gate (#697 review).
-		if (splitUnquotedStatements(command.input).length > 1) {
-			return scriptContainsWriteShapedCommand(command.input);
+		// statement and the second one runs. Such input is also judged statement
+		// by statement, as a script, and a write there is a write (#697 review).
+		// This check only ever adds a write: the structured rules below still
+		// apply, because REST and the native API send the structured path and
+		// verb (`/ip/address/print/remove numbers=0;` is a `remove`). Empty
+		// statements (a trailing `;` or newline) do not count.
+		if (
+			splitUnquotedStatements(command.input).filter(
+				(statement) => statement.trim().length > 0,
+			).length > 1 &&
+			scriptContainsWriteShapedCommand(command.input)
+		) {
+			return true;
 		}
 		if (Object.keys(command.attributes).some(isFileOutputAttribute)) {
 			return true;
@@ -238,9 +246,10 @@ const READ_ONLY_EXECUTE_VERBS: ReadonlySet<string> = new Set([
 /**
  * Read-only commands named by their full path, for a verb that is only safe in
  * one menu. `/console/inspect` reads the command tree for every `request=`
- * (`child`, `syntax`, `completion`, `highlight`, `self`) and changes no
- * configuration (`/export verbose` is identical before and after all five,
- * CHR 7.25.3, #688);
+ * (`child`, `syntax`, `completion`, `highlight`, `self`, `error`) and changes
+ * no configuration (`/export verbose` is identical before and after all six,
+ * CHR 7.25.3, #688); it takes no output-file argument (`as-value`, `input`,
+ * `path`, `proplist`, `request`, `without-paging`);
  * centrs's own preflight runs it on every validation. A bare `inspect` stays
  * gated, so a future `inspect` command elsewhere does not inherit this.
  */

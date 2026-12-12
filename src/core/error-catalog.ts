@@ -116,7 +116,7 @@ export const errorCatalog: readonly ErrorCatalogEntry[] = [
 	},
 	{
 		code: "cdb/not-found",
-		summary: "The CDB file does not exist, or could not be created.",
+		summary: "The CDB file centrs was told to use does not exist.",
 	},
 	{
 		code: "cdb/not-found-target",
