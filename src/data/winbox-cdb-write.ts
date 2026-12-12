@@ -28,11 +28,13 @@
  * exclusively. Every centrs mutation passes it.
  */
 
+import { randomUUID } from "node:crypto";
 import { constants as fsConstants } from "node:fs";
 import {
 	chmod,
 	copyFile,
 	link,
+	lstat,
 	open,
 	readdir,
 	rename,
@@ -220,7 +222,11 @@ async function writeUnlocked(
 
 	let backupPath: string | undefined;
 	const prunedBackups: string[] = [];
-	const targetExists = await pathExists(target);
+	// A write that creates the CDB found no file under the lock, so it has
+	// nothing to back up. A file that appeared since (WinBox) is not this
+	// write's to snapshot or prune around: the publish refuses it instead.
+	const creating = options.expectedRevision === WINBOX_CDB_ABSENT_REVISION;
+	const targetExists = !creating && (await pathExists(target));
 	// The backup and the replacement both carry the CDB's mode (a new CDB gets
 	// 0600): the file holds device credentials, and neither a plain open nor
 	// `copyFile` is guaranteed to keep it narrower than the umask default,
@@ -257,12 +263,13 @@ async function writeUnlocked(
 	let leftoverTempPath: string | undefined;
 	const tempPath = join(
 		dir,
-		`${basename(target)}${TEMP_INFIX}${process.pid}.${Date.now().toString(36)}`,
+		`${basename(target)}${TEMP_INFIX}${process.pid}.${randomUUID()}`,
 	);
-	// Any failure before the rename removes the temp file: it holds the
-	// serialized CDB, credentials included.
+	// A fresh name, created exclusively: an existing file is never truncated
+	// or adopted. From here on, any failure before the publish removes the
+	// temp file: it holds the serialized CDB, credentials included.
+	const handle = await open(tempPath, "wx", mode);
 	try {
-		const handle = await open(tempPath, "w", mode);
 		try {
 			await handle.chmod(mode);
 			await handle.write(bytes);
@@ -271,7 +278,7 @@ async function writeUnlocked(
 			await handle.close();
 		}
 		await options.beforePublish?.();
-		if (options.expectedRevision === WINBOX_CDB_ABSENT_REVISION) {
+		if (creating) {
 			// The caller loaded no file, so this write creates it, and must not
 			// replace a CDB that WinBox (or another writer that skips the lock)
 			// created after the revision check, possibly with plaintext over an
@@ -355,9 +362,11 @@ async function renameReplacing(
 	from: string,
 	to: string,
 	platform: NodeJS.Platform = process.platform,
+	beforeAttempt?: () => Promise<void>,
 ): Promise<void> {
 	for (let attempt = 0; ; attempt += 1) {
 		try {
+			await beforeAttempt?.();
 			await rename(from, to);
 			return;
 		} catch (error) {
@@ -381,8 +390,9 @@ async function renameReplacing(
  * fails EEXIST instead of replacing; true means it linked, and the temp name
  * still exists. A filesystem without hard links (FAT/exFAT, some SMB shares)
  * gets a check under the lock and then a rename, and false: the temp name is
- * gone. The rename still never shows a half-written CDB. Only a writer that
- * skips the lock can land between the check and the rename (#698).
+ * gone. The rename still never shows a half-written CDB. The check runs again
+ * before every Windows rename retry, so the gap stays one check-then-rename
+ * wide, and only a writer that skips the lock (WinBox) can land in it (#698).
  */
 async function publishNew(
 	tempPath: string,
@@ -394,15 +404,48 @@ async function publishNew(
 		return true;
 	} catch (error) {
 		if (errorCode(error) === "EEXIST") {
-			await assertWinBoxCdbRevision(target, WINBOX_CDB_ABSENT_REVISION);
+			await refuseExisting(target, error);
 		}
 		if (!isHardLinkUnsupported(error)) {
 			throw error;
 		}
 	}
-	await assertWinBoxCdbRevision(target, WINBOX_CDB_ABSENT_REVISION);
-	await renameReplacing(tempPath, target, platform);
+	await renameReplacing(tempPath, target, platform, async () => {
+		if (await entryExists(target)) {
+			await refuseExisting(
+				target,
+				Object.assign(
+					new Error(`EEXIST: file already exists, rename -> '${target}'`),
+					{ code: "EEXIST" },
+				),
+			);
+		}
+	});
 	return false;
+}
+
+/**
+ * Refuse to publish over an existing entry at `target`: a CDB that appeared
+ * is `cdb/conflict`; anything else that is not a readable file (a dangling
+ * symlink, say) throws `cause`, the EEXIST that found it.
+ */
+async function refuseExisting(target: string, cause: unknown): Promise<never> {
+	await assertWinBoxCdbRevision(target, WINBOX_CDB_ABSENT_REVISION);
+	throw cause;
+}
+
+/**
+ * True when a directory entry exists at `path`, without following a symlink:
+ * a dangling symlink is an entry the rename would replace.
+ */
+async function entryExists(path: string): Promise<boolean> {
+	try {
+		await lstat(path);
+		return true;
+	} catch (error) {
+		if (errorCode(error) === "ENOENT") return false;
+		throw error;
+	}
 }
 
 /**

@@ -667,9 +667,11 @@ a lock.
   into it afterwards. A waiter that finds it still empty waits. A crash in that
   gap leaves a lock that cannot be proven dead, so it is never broken
   automatically: it times out as `cdb/locked`. A write that creates the CDB
-  (first write, `devices init`) checks once more under the lock that no file
-  appeared, then renames. Only a writer outside the lock can land between that
-  check and the rename. A filesystem with neither hard links nor exclusive
+  (first write, `devices init`) checks once more under the lock that nothing
+  (not even a dangling symlink) appeared, then renames; the check repeats
+  before every Windows rename retry. Only a writer outside the lock can land
+  between that check and the rename. Such a write never backs up or prunes
+  around a file that appeared. A filesystem with neither hard links nor exclusive
   creates fails `cdb/lock-unsupported`. File modes on FAT and exFAT come from
   the mount (`fmask`), not from centrs: the CDB is world-readable under the
   usual `fmask=0022`. Mount with `fmask=0077` or encrypt the CDB.

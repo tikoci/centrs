@@ -34,7 +34,14 @@
 
 import { Database } from "bun:sqlite";
 import { createHash, randomUUID } from "node:crypto";
-import { link, open, readFile, unlink, writeFile } from "node:fs/promises";
+import {
+	chmod,
+	link,
+	open,
+	readFile,
+	unlink,
+	writeFile,
+} from "node:fs/promises";
 import { hostname as osHostname } from "node:os";
 import { CentrsError } from "../errors.ts";
 
@@ -48,6 +55,8 @@ export const WINBOX_CDB_ABSENT_REVISION = "absent" satisfies WinBoxCdbRevision;
 export const WINBOX_CDB_DEFAULT_LOCK_TIMEOUT_MS = 10_000;
 
 const LOCK_SUFFIX = ".lock";
+/** Owner read/write: the holder record names a pid and host, nothing secret. */
+const LOCK_MODE = 0o600;
 
 /** Holder record serialized into the lock file. */
 export interface WinBoxCdbLockHolder {
@@ -222,8 +231,9 @@ async function tryCreateLock(
 ): Promise<boolean> {
 	const contents = `${JSON.stringify(holder)}\n`;
 	const tempPath = `${lockPath}.${holder.token}.tmp`;
-	await writeFile(tempPath, contents, { mode: 0o600 });
+	await writeFile(tempPath, contents, { mode: LOCK_MODE });
 	try {
+		await ensureLockMode(tempPath);
 		await link(tempPath, lockPath);
 		return true;
 	} catch (error) {
@@ -253,7 +263,7 @@ async function createLockExclusive(
 ): Promise<boolean> {
 	let handle: Awaited<ReturnType<typeof open>>;
 	try {
-		handle = await open(lockPath, "wx", 0o600);
+		handle = await open(lockPath, "wx", LOCK_MODE);
 	} catch (error) {
 		if (errorCode(error) === "EEXIST") {
 			return false;
@@ -272,6 +282,7 @@ async function createLockExclusive(
 	}
 	try {
 		try {
+			await ensureLockMode(handle);
 			await handle.writeFile(contents);
 		} finally {
 			await handle.close();
@@ -282,6 +293,26 @@ async function createLockExclusive(
 		throw error;
 	}
 	return true;
+}
+
+/**
+ * Give the lock owner read/write whatever the umask (a umask such as 0477
+ * leaves it write-only), or release cannot read its token back and the lock
+ * outlives the write. Best effort: a filesystem that ignores or refuses modes
+ * (FAT, some SMB mounts) must not block the write over it.
+ */
+async function ensureLockMode(
+	file: string | Awaited<ReturnType<typeof open>>,
+): Promise<void> {
+	try {
+		if (typeof file === "string") {
+			await chmod(file, LOCK_MODE);
+		} else {
+			await file.chmod(LOCK_MODE);
+		}
+	} catch {
+		// See above: the mode is a guard, not a requirement.
+	}
 }
 
 /** Parsed holder, `undefined` when unreadable, `"gone"` when released meanwhile. */

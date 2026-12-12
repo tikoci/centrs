@@ -7,9 +7,19 @@
  */
 import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import * as nodeCrypto from "node:crypto";
 import { writeFileSync } from "node:fs";
 import * as fsPromises from "node:fs/promises";
-import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import {
+	lstat,
+	mkdtemp,
+	readdir,
+	readFile,
+	rm,
+	stat,
+	symlink,
+	writeFile,
+} from "node:fs/promises";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -37,6 +47,7 @@ import {
 	retryOnCdbConflict,
 	setDevice,
 } from "../../src/index.ts";
+import { HERMETIC_ENV } from "./hermetic-env.ts";
 
 const dirs: string[] = [];
 afterEach(async () => {
@@ -60,6 +71,15 @@ function record(target: string) {
 }
 
 const fastLock = { timeoutMs: 150 };
+
+/** Make every `link()` fail with `code`, as on a filesystem without hard links. */
+function failLink(code: string) {
+	const cause = Object.assign(new Error("link failed"), { code });
+	return {
+		cause,
+		spy: spyOn(fsPromises, "link").mockRejectedValue(cause),
+	};
+}
 
 describe("stale-snapshot reproduction (#581)", () => {
 	for (const encrypted of [false, true]) {
@@ -522,14 +542,6 @@ describe("withWinBoxCdbLock", () => {
 describe("filesystems without hard links (#698)", () => {
 	const realOpen = fsPromises.open;
 
-	function failLink(code: string) {
-		const cause = Object.assign(new Error("link failed"), { code });
-		return {
-			cause,
-			spy: spyOn(fsPromises, "link").mockRejectedValue(cause),
-		};
-	}
-
 	for (const code of [
 		"EPERM",
 		"EACCES",
@@ -655,23 +667,28 @@ describe("filesystems without hard links (#698)", () => {
 		expect(await readFile(lockFile, "utf8")).toBe("");
 	});
 
-	test("the first write creates the CDB and leaves no temp file", async () => {
-		const { dir, cdbFile } = await sandbox();
-		const { spy } = failLink("EPERM");
-		let result: Awaited<ReturnType<typeof writeWinBoxCdb>>;
-		try {
-			result = await writeWinBoxCdb(cdbFile, [record("a.example")], {
-				expectedRevision: WINBOX_CDB_ABSENT_REVISION,
-			});
-		} finally {
-			spy.mockRestore();
-		}
-		expect(result.leftoverTempPath).toBeUndefined();
-		expect(await readFile(cdbFile)).toEqual(
-			Buffer.from(encodeOpenWinBoxCdb([record("a.example")])),
-		);
-		expect(await readdir(dir)).toEqual(["winbox.cdb"]);
-	});
+	for (const code of ["EPERM", "ENOTSUP"]) {
+		test(`the first write creates the CDB (link ${code}) with mode 0600 and no temp file`, async () => {
+			const { dir, cdbFile } = await sandbox();
+			const { spy } = failLink(code);
+			let result: Awaited<ReturnType<typeof writeWinBoxCdb>>;
+			try {
+				result = await writeWinBoxCdb(cdbFile, [record("a.example")], {
+					expectedRevision: WINBOX_CDB_ABSENT_REVISION,
+				});
+			} finally {
+				spy.mockRestore();
+			}
+			expect(result.leftoverTempPath).toBeUndefined();
+			expect(await readFile(cdbFile)).toEqual(
+				Buffer.from(encodeOpenWinBoxCdb([record("a.example")])),
+			);
+			expect(await readdir(dir)).toEqual(["winbox.cdb"]);
+			if (process.platform !== "win32") {
+				expect((await stat(cdbFile)).mode & 0o777).toBe(0o600);
+			}
+		});
+	}
 
 	test("the first write still refuses a CDB that appeared before the publish", async () => {
 		const { dir, cdbFile } = await sandbox();
@@ -691,16 +708,108 @@ describe("filesystems without hard links (#698)", () => {
 		expect(await readdir(dir)).toEqual(["winbox.cdb"]);
 	});
 
+	test("a CDB that appears during a Windows rename retry is refused, not replaced", async () => {
+		const { dir, cdbFile } = await sandbox();
+		const theirs = encodeOpenWinBoxCdb([record("theirs.example")]);
+		const realRename = fsPromises.rename;
+		let calls = 0;
+		const { spy } = failLink("EPERM");
+		const renameSpy = spyOn(fsPromises, "rename").mockImplementation((async (
+			from: string,
+			to: string,
+		) => {
+			calls += 1;
+			if (to === cdbFile && calls === 1) {
+				// WinBox creates the CDB while the target is briefly held open.
+				await writeFile(cdbFile, theirs);
+				throw Object.assign(new Error("busy"), { code: "EBUSY" });
+			}
+			return realRename(from, to);
+		}) as typeof realRename);
+		try {
+			await expect(
+				writeWinBoxCdb(cdbFile, [record("ours.example")], {
+					expectedRevision: WINBOX_CDB_ABSENT_REVISION,
+					platform: "win32",
+				}),
+			).rejects.toMatchObject({ code: "cdb/conflict" });
+		} finally {
+			renameSpy.mockRestore();
+			spy.mockRestore();
+		}
+		expect(await readFile(cdbFile)).toEqual(Buffer.from(theirs));
+		expect(await readdir(dir)).toEqual(["winbox.cdb"]);
+	});
+
+	test.skipIf(process.platform === "win32")(
+		"a dangling symlink at the CDB path is never replaced",
+		async () => {
+			const { dir, cdbFile } = await sandbox();
+			await symlink(join(dir, "missing.cdb"), cdbFile);
+			const { spy } = failLink("EPERM");
+			try {
+				await expect(
+					writeWinBoxCdb(cdbFile, [record("ours.example")], {
+						expectedRevision: WINBOX_CDB_ABSENT_REVISION,
+					}),
+				).rejects.toMatchObject({ code: "EEXIST" });
+			} finally {
+				spy.mockRestore();
+			}
+			expect((await lstat(cdbFile)).isSymbolicLink()).toBe(true);
+			expect((await readdir(dir)).sort()).toEqual(["winbox.cdb"]);
+		},
+	);
+
+	test("a permission error from the exclusive create keeps its cause", async () => {
+		const { dir, cdbFile } = await sandbox();
+		const original = encodeOpenWinBoxCdb([record("old.example")]);
+		await writeFile(cdbFile, original);
+		const lockFile = winBoxCdbLockPath(cdbFile);
+		const cause = Object.assign(new Error("open failed"), { code: "EACCES" });
+		const { spy } = failLink("EPERM");
+		const openSpy = spyOn(fsPromises, "open").mockImplementation(((
+			path: Parameters<typeof realOpen>[0],
+			flags?: Parameters<typeof realOpen>[1],
+			mode?: Parameters<typeof realOpen>[2],
+		) =>
+			path === lockFile && flags === "wx"
+				? Promise.reject(cause)
+				: realOpen(path, flags, mode)) as typeof realOpen);
+		try {
+			await expect(
+				writeWinBoxCdb(cdbFile, [record("new.example")], {
+					expectedRevision: await readWinBoxCdbRevision(cdbFile),
+				}),
+			).rejects.toBe(cause);
+		} finally {
+			openSpy.mockRestore();
+			spy.mockRestore();
+		}
+		expect(await readFile(cdbFile)).toEqual(Buffer.from(original));
+		expect(await readdir(dir)).toEqual(["winbox.cdb"]);
+	});
+
 	for (const encrypt of [false, true]) {
 		test(`devices init${encrypt ? " --encrypt" : ""} creates, then finds, the CDB`, async () => {
 			const { dir, cdbFile } = await sandbox();
 			const cdbPassword = encrypt ? "centrs-test" : undefined;
 			const { spy } = failLink("EPERM");
 			try {
-				const first = await initCdb({ cdbFile, cdbPassword, encrypt, env: {} });
+				const first = await initCdb({
+					cdbFile,
+					cdbPassword,
+					encrypt,
+					env: HERMETIC_ENV,
+				});
 				expect(first.data).toMatchObject({ created: true, encrypted: encrypt });
 				expect(first.warnings).toEqual([]);
-				const again = await initCdb({ cdbFile, cdbPassword, encrypt, env: {} });
+				const again = await initCdb({
+					cdbFile,
+					cdbPassword,
+					encrypt,
+					env: HERMETIC_ENV,
+				});
 				expect(again.data).toMatchObject({
 					created: false,
 					encrypted: encrypt,
@@ -708,7 +817,7 @@ describe("filesystems without hard links (#698)", () => {
 			} finally {
 				spy.mockRestore();
 			}
-			const loaded = await loadCdb({ cdbFile, cdbPassword, env: {} });
+			const loaded = await loadCdb({ cdbFile, cdbPassword, env: HERMETIC_ENV });
 			expect(loaded.encrypted).toBe(encrypt);
 			expect(loaded.entries).toEqual([]);
 			expect(await readdir(dir)).toEqual(["winbox.cdb"]);
@@ -721,7 +830,7 @@ describe("devices init takes the CDB lock (#698)", () => {
 		const { cdbFile } = await sandbox();
 		let init: ReturnType<typeof initCdb> | undefined;
 		await withWinBoxCdbLock(cdbFile, async () => {
-			init = initCdb({ cdbFile, env: {} });
+			init = initCdb({ cdbFile, env: HERMETIC_ENV });
 			await Bun.sleep(50);
 			// The lock holder creates the CDB while init is waiting.
 			await writeFile(cdbFile, encodeOpenWinBoxCdb([record("a.example")]));
@@ -732,4 +841,82 @@ describe("devices init takes the CDB lock (#698)", () => {
 			"cdb/file-exists",
 		);
 	});
+});
+
+describe("a write that creates the CDB (#699 review)", () => {
+	test("never truncates an existing file at its temp name", async () => {
+		const { dir, cdbFile } = await sandbox();
+		const fixed = "00000000-0000-4000-8000-000000000000";
+		const squatter = join(dir, `winbox.cdb.tmp.${process.pid}.${fixed}`);
+		await writeFile(squatter, "not ours");
+		const uuid = spyOn(nodeCrypto, "randomUUID").mockReturnValue(fixed);
+		try {
+			await expect(
+				writeWinBoxCdb(cdbFile, [record("a.example")], {
+					expectedRevision: WINBOX_CDB_ABSENT_REVISION,
+				}),
+			).rejects.toMatchObject({ code: "EEXIST" });
+		} finally {
+			uuid.mockRestore();
+		}
+		expect(await readFile(squatter, "utf8")).toBe("not ours");
+		expect(await Bun.file(cdbFile).exists()).toBe(false);
+	});
+
+	test("makes no backup of a CDB that appeared after the absent check", async () => {
+		const { dir, cdbFile } = await sandbox();
+		const theirs = encodeOpenWinBoxCdb([record("theirs.example")]);
+		await writeFile(cdbFile, theirs);
+		const realReadFile = fsPromises.readFile;
+		let hidden = false;
+		// The locked revision check misses the file once, as if WinBox created
+		// it right after the check.
+		const readSpy = spyOn(fsPromises, "readFile").mockImplementation(((
+			path: Parameters<typeof realReadFile>[0],
+			...rest: unknown[]
+		) => {
+			if (path === cdbFile && !hidden) {
+				hidden = true;
+				return Promise.reject(
+					Object.assign(new Error("missing"), { code: "ENOENT" }),
+				);
+			}
+			return (realReadFile as (...args: unknown[]) => unknown)(path, ...rest);
+		}) as typeof realReadFile);
+		try {
+			await expect(
+				writeWinBoxCdb(cdbFile, [record("ours.example")], {
+					expectedRevision: WINBOX_CDB_ABSENT_REVISION,
+				}),
+			).rejects.toMatchObject({ code: "cdb/conflict" });
+		} finally {
+			readSpy.mockRestore();
+		}
+		expect(await readFile(cdbFile)).toEqual(Buffer.from(theirs));
+		expect(await readdir(dir)).toEqual(["winbox.cdb"]);
+	});
+
+	test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+		"a umask that hides owner read still leaves a releasable lock",
+		async () => {
+			const { cdbFile } = await sandbox();
+			const previous = process.umask(0o477);
+			try {
+				for (const code of [undefined, "EPERM"]) {
+					const spy = code === undefined ? undefined : failLink(code).spy;
+					try {
+						await withWinBoxCdbLock(cdbFile, async () => undefined, fastLock);
+						await withWinBoxCdbLock(cdbFile, async () => undefined, fastLock);
+					} finally {
+						spy?.mockRestore();
+					}
+					expect(await Bun.file(winBoxCdbLockPath(cdbFile)).exists()).toBe(
+						false,
+					);
+				}
+			} finally {
+				process.umask(previous);
+			}
+		},
+	);
 });
