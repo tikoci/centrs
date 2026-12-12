@@ -197,7 +197,10 @@ unknown WinBox fields verbatim. High-level library mutations reject stale
 `LoadedCdb` snapshots with `cdb/conflict`. The low-level `writeWinBoxCdb()`
 requires `expectedRevision` to enable locking and revision checks; omitting it
 skips both protections. `devices init` takes the same lock and creates the file
-without replacing one that is there.
+without replacing one that is there. On a filesystem without hard links (FAT,
+exFAT, some SMB shares) that is a check just before the rename, so a writer
+that skips the lock, such as WinBox, can still land in between; see
+[Concurrent writers](commands/devices/README.md#concurrent-writers-581).
 CLI/MCP add, set and remove operations and `discover --save` reload and retry.
 Close WinBox before mutating the same file: external writers do not take the
 centrs lock.

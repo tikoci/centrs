@@ -1142,3 +1142,166 @@ describe("partial writes (#699 CodeRabbit review)", () => {
 		expect(await readdir(dir)).toEqual([]);
 	});
 });
+
+describe("a write and a close that both fail (#699 CodeRabbit review)", () => {
+	type Handle = Awaited<ReturnType<typeof fsPromises.open>>;
+	const fail = (code: string) => async () => {
+		throw Object.assign(new Error(code), { code });
+	};
+
+	for (const [label, matches] of [
+		[
+			"the lock's staging file",
+			(path: string, cdb: string) =>
+				path.startsWith(`${winBoxCdbLockPath(cdb)}.`),
+		],
+		[
+			"the CDB temp file",
+			(path: string, cdb: string) => path.startsWith(`${cdb}.tmp.`),
+		],
+	] as const) {
+		test(`${label} reports the write error and leaves no file`, async () => {
+			const { dir, cdbFile } = await sandbox();
+			const realOpen = fsPromises.open;
+			const spy = spyOn(fsPromises, "open").mockImplementation((async (
+				...args: Parameters<typeof fsPromises.open>
+			) => {
+				const handle = await realOpen(...args);
+				if (matches(String(args[0]), cdbFile)) {
+					const realClose = handle.close.bind(handle);
+					handle.writeFile = fail("ENOSPC") as Handle["writeFile"];
+					handle.close = (async () => {
+						await realClose();
+						throw Object.assign(new Error("EIO"), { code: "EIO" });
+					}) as Handle["close"];
+				}
+				return handle;
+			}) as typeof fsPromises.open);
+			try {
+				await expect(
+					writeWinBoxCdb(cdbFile, [record("both.example")], {
+						expectedRevision: WINBOX_CDB_ABSENT_REVISION,
+					}),
+				).rejects.toMatchObject({ code: "ENOSPC" });
+			} finally {
+				spy.mockRestore();
+			}
+			expect(await readdir(dir)).toEqual([]);
+		});
+	}
+});
+
+describe("#699 final codex review", () => {
+	type Handle = Awaited<ReturnType<typeof fsPromises.open>>;
+	const errno = (code: string) => Object.assign(new Error(code), { code });
+
+	test("a CDB name near the 255-byte limit is created and updated", async () => {
+		const { dir } = await sandbox();
+		const cdbFile = join(dir, `${"a".repeat(205)}.cdb`); // 209 bytes
+		await writeWinBoxCdb(cdbFile, [record("one.example")], {
+			expectedRevision: WINBOX_CDB_ABSENT_REVISION,
+		});
+		await writeWinBoxCdb(
+			cdbFile,
+			[record("one.example"), record("two.example")],
+			{ expectedRevision: await readWinBoxCdbRevision(cdbFile) },
+		);
+		const cdb = await loadCdb({ cdbFile, env: HERMETIC_ENV });
+		expect(cdb.entries.map((entry) => entry.target)).toEqual([
+			"one.example",
+			"two.example",
+		]);
+		const names = await readdir(dir);
+		expect(names.filter((name) => name.includes(".tmp"))).toEqual([]);
+		expect(names.filter((name) => name.endsWith(".lock"))).toEqual([]);
+	});
+
+	test("a mount that refuses chmod (EPERM) still takes the write", async () => {
+		const { cdbFile } = await sandbox();
+		await writeWinBoxCdb(cdbFile, [record("one.example")], {
+			expectedRevision: WINBOX_CDB_ABSENT_REVISION,
+		});
+		const realOpen = fsPromises.open;
+		const openSpy = spyOn(fsPromises, "open").mockImplementation((async (
+			...args: Parameters<typeof fsPromises.open>
+		) => {
+			const handle = await realOpen(...args);
+			handle.chmod = (async () => {
+				throw errno("EPERM");
+			}) as Handle["chmod"];
+			return handle;
+		}) as typeof fsPromises.open);
+		const chmodSpy = spyOn(fsPromises, "chmod").mockImplementation(async () => {
+			throw errno("EPERM");
+		});
+		try {
+			const result = await writeWinBoxCdb(
+				cdbFile,
+				[record("one.example"), record("two.example")],
+				{ expectedRevision: await readWinBoxCdbRevision(cdbFile) },
+			);
+			expect(result.backupPath).toBeDefined();
+		} finally {
+			openSpy.mockRestore();
+			chmodSpy.mockRestore();
+		}
+		const cdb = await loadCdb({ cdbFile, env: HERMETIC_ENV });
+		expect(cdb.entries).toHaveLength(2);
+	});
+
+	test("a chmod failure that is not a refusal still fails the write", async () => {
+		const { cdbFile } = await sandbox();
+		const realOpen = fsPromises.open;
+		const spy = spyOn(fsPromises, "open").mockImplementation((async (
+			...args: Parameters<typeof fsPromises.open>
+		) => {
+			const handle = await realOpen(...args);
+			if (String(args[0]).startsWith(`${cdbFile}.tmp.`)) {
+				handle.chmod = (async () => {
+					throw errno("EIO");
+				}) as Handle["chmod"];
+			}
+			return handle;
+		}) as typeof fsPromises.open);
+		try {
+			await expect(
+				writeWinBoxCdb(cdbFile, [record("one.example")], {
+					expectedRevision: WINBOX_CDB_ABSENT_REVISION,
+				}),
+			).rejects.toMatchObject({ code: "EIO" });
+		} finally {
+			spy.mockRestore();
+		}
+		expect(await Bun.file(cdbFile).exists()).toBe(false);
+	});
+
+	test("a filesystem without exclusive creates is cdb/lock-unsupported at the staging file", async () => {
+		const { dir, cdbFile } = await sandbox();
+		const lockFile = winBoxCdbLockPath(cdbFile);
+		const realOpen = fsPromises.open;
+		const spy = spyOn(fsPromises, "open").mockImplementation((async (
+			...args: Parameters<typeof fsPromises.open>
+		) => {
+			if (args[1] === "wx") {
+				throw errno("ENOTSUP");
+			}
+			return realOpen(...args);
+		}) as typeof fsPromises.open);
+		let error: unknown;
+		try {
+			error = await writeWinBoxCdb(cdbFile, [record("one.example")], {
+				expectedRevision: WINBOX_CDB_ABSENT_REVISION,
+			}).catch((caught: unknown) => caught);
+		} finally {
+			spy.mockRestore();
+		}
+		expect(error).toMatchObject({
+			code: "cdb/lock-unsupported",
+			context: { lockFile },
+			cause: { code: "ENOTSUP" },
+		});
+		const { file } = (error as { context: { file: string } }).context;
+		expect(file.startsWith(`${lockFile}.`)).toBe(true);
+		expect(await readdir(dir)).toEqual([]);
+	});
+});

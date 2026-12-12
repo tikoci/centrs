@@ -31,7 +31,6 @@
 import { randomUUID } from "node:crypto";
 import { constants as fsConstants } from "node:fs";
 import {
-	chmod,
 	copyFile,
 	link,
 	lstat,
@@ -50,7 +49,10 @@ import {
 } from "./winbox-cdb.ts";
 import {
 	assertWinBoxCdbRevision,
+	closeAfter,
 	isHardLinkUnsupported,
+	setModeIfAllowed,
+	siblingName,
 	WINBOX_CDB_ABSENT_REVISION,
 	type WinBoxCdbLockOptions,
 	type WinBoxCdbRevision,
@@ -241,7 +243,9 @@ async function writeUnlocked(
 			),
 		);
 		try {
-			await chmod(backupPath, mode);
+			// Where the mount refuses modes (FAT/exFAT owned by another uid),
+			// the backup has the mount's mode, as the CDB does.
+			await setModeIfAllowed(backupPath, mode);
 		} catch (error) {
 			await unlink(backupPath).catch(() => undefined);
 			throw error;
@@ -261,24 +265,23 @@ async function writeUnlocked(
 	}
 
 	let leftoverTempPath: string | undefined;
-	const tempPath = join(
-		dir,
-		`${basename(target)}${TEMP_INFIX}${process.pid}.${randomUUID()}`,
+	// Bounded: a CDB name near the 255-byte limit must still get a temp file.
+	const tempPath = siblingName(
+		target,
+		`${TEMP_INFIX}${process.pid}.${randomUUID()}`,
 	);
 	// A fresh name, created exclusively: an existing file is never truncated
 	// or adopted. From here on, any failure before the publish removes the
 	// temp file: it holds the serialized CDB, credentials included.
 	const handle = await open(tempPath, "wx", mode);
 	try {
-		try {
-			await handle.chmod(mode);
+		await closeAfter(handle, async () => {
+			await setModeIfAllowed(handle, mode);
 			// writeFile loops until every byte is written; a single write()
 			// may write fewer and would publish a truncated CDB.
 			await handle.writeFile(bytes);
 			await handle.sync();
-		} finally {
-			await handle.close();
-		}
+		});
 		await options.beforePublish?.();
 		if (creating) {
 			// The caller loaded no file, so this write creates it, and must not

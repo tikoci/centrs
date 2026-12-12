@@ -163,8 +163,9 @@ publish `0.2.0-next.<run_number>` to `@next`; `@latest` stays on 0.1.10.
   a lock left there by a crash is never broken automatically. Neither is one
   left by centrs 0.1.10. `cdb/locked` names the file to delete once every
   writer that shares the CDB has stopped. The lock file moves to a new shape
-  (`{"format":2,"holder":{…}}`) that 0.1.10 reads as unreadable and so never
-  breaks either, which keeps mixed versions sharing one CDB safe.
+  (`{"format":2,"holder":{…}}`) that 0.1.10 reads as unreadable, so a 0.1.10
+  writer never breaks a current writer's lock. Two 0.1.10 writers can still
+  break each other's: upgrade every writer that shares a CDB to rely on this.
 
 - **Directories centrs creates for its files are `0700`** (#689), whatever the
   umask. Under RouterOS `/container/shell` (umask 0000), `~/.config` and

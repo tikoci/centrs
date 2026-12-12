@@ -1,17 +1,18 @@
 # `cdb/lock-unsupported`
 
-The CDB filesystem supports neither hard links nor exclusive file creation, so
-centrs cannot take the write lock.
+The CDB filesystem refused an exclusive file creation (`O_EXCL`), so centrs
+cannot take the write lock.
 
 ## Typical trigger
 
 A revision-checked CDB write takes a sibling lock file `<cdb>.lock`. centrs
-creates it by hard-linking a temp file into place. On a filesystem without hard
-links (FAT and exFAT on a USB stick, some SMB shares) it falls back to an
-exclusive create (`O_EXCL`), which those filesystems support (#698). This error
-means the exclusive create failed with `ENOTSUP`, `EOPNOTSUPP` or `ENOSYS` as
-well. The write was refused before the CDB was changed or a backup was made.
-The error context names `lockFile`, and its structured cause preserves the
+creates a staging file exclusively (`O_EXCL`) and hard-links it into place. On
+a filesystem without hard links (FAT and exFAT on a USB stick, some SMB shares)
+it creates the lock itself exclusively instead, which those filesystems
+support (#698). This error means one of those exclusive creates failed with
+`ENOTSUP`, `EOPNOTSUPP` or `ENOSYS`. The write was refused before the CDB was
+changed or a backup was made. The error context names `lockFile` and `file`,
+the create that was refused, and its structured cause preserves the
 filesystem error.
 
 Any other failure keeps its own error and cause, including a permission error.

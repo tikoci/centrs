@@ -40,6 +40,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { readFileSync, readlinkSync } from "node:fs";
 import { chmod, link, open, readFile, unlink } from "node:fs/promises";
 import { hostname as osHostname } from "node:os";
+import { basename, dirname, join } from "node:path";
 import { CentrsError } from "../errors.ts";
 
 /** Revision of a CDB on disk: a content hash, or `absent` when there is no file. */
@@ -310,17 +311,23 @@ async function tryCreateLock(
 	holder: WinBoxCdbLockHolder,
 ): Promise<boolean> {
 	const contents = serializeLockHolder(holder);
-	const tempPath = `${lockPath}.${holder.token}.tmp`;
+	const tempPath = siblingName(lockPath, `.${holder.token}.tmp`);
 	// Exclusive, so a failed open never removes a file this call did not
 	// create. Once it is ours, any failure (a full disk mid-write) removes it.
-	const handle = await open(tempPath, "wx", LOCK_MODE);
+	let handle: Awaited<ReturnType<typeof open>>;
 	try {
-		try {
+		handle = await open(tempPath, "wx", LOCK_MODE);
+	} catch (error) {
+		if (EXCLUSIVE_CREATE_UNSUPPORTED_CODES.has(errorCode(error) ?? "")) {
+			throw lockUnsupportedError(lockPath, tempPath, error);
+		}
+		throw error;
+	}
+	try {
+		await closeAfter(handle, async () => {
 			await ensureLockMode(handle);
 			await handle.writeFile(contents);
-		} finally {
-			await handle.close();
-		}
+		});
 		try {
 			await link(tempPath, lockPath);
 			return true;
@@ -358,30 +365,112 @@ async function createLockExclusive(
 			return false;
 		}
 		if (EXCLUSIVE_CREATE_UNSUPPORTED_CODES.has(errorCode(error) ?? "")) {
-			throw new CentrsError({
-				code: "cdb/lock-unsupported",
-				summary: `The filesystem supports neither hard links nor exclusive creates, so the lock at ${lockPath} could not be taken; the CDB was not changed.`,
-				remediation:
-					"Move the CDB to a local filesystem (or a share that supports exclusive file creation), then select it with --cdb-file or CENTRS_CDB_FILE. Do not bypass the lock.",
-				context: { lockFile: lockPath },
-				cause: error,
-			});
+			throw lockUnsupportedError(lockPath, lockPath, error);
 		}
 		throw error;
 	}
 	try {
-		try {
+		await closeAfter(handle, async () => {
 			await ensureLockMode(handle);
 			await handle.writeFile(contents);
-		} finally {
-			await handle.close();
-		}
+		});
 	} catch (error) {
 		// This lock is ours and no caller will release it: take it back.
 		await unlink(lockPath).catch(() => undefined);
 		throw error;
 	}
 	return true;
+}
+
+/**
+ * The filesystem refused an exclusive create (`O_EXCL`), which every lock
+ * path needs: the staging file before `link`, or the lock itself without
+ * hard links. `file` names the create that was refused.
+ */
+function lockUnsupportedError(
+	lockPath: string,
+	file: string,
+	cause: unknown,
+): CentrsError {
+	return new CentrsError({
+		code: "cdb/lock-unsupported",
+		summary: `The filesystem refused an exclusive create of ${file}, which the CDB lock needs, so the lock at ${lockPath} could not be taken; the CDB was not changed.`,
+		remediation:
+			"Move the CDB to a local filesystem (or a share that supports exclusive file creation), then select it with --cdb-file or CENTRS_CDB_FILE. Do not bypass the lock.",
+		context: { lockFile: lockPath, file },
+		cause,
+	});
+}
+
+/** Longest file name, in bytes, that common filesystems accept. */
+const MAX_NAME_BYTES = 255;
+
+/**
+ * A sibling of `path` named after it plus `suffix`. The copy of the name is
+ * shortened when needed so the result fits {@link MAX_NAME_BYTES}: a CDB
+ * name that works must not fail only because its temp file's name is longer.
+ */
+export function siblingName(path: string, suffix: string): string {
+	const dir = dirname(path);
+	let name = basename(path);
+	const room = MAX_NAME_BYTES - Buffer.byteLength(suffix);
+	while (name.length > 0 && Buffer.byteLength(name) > room) {
+		// Drop a whole code point, never half of a surrogate pair.
+		name = Array.from(name).slice(0, -1).join("");
+	}
+	return join(dir, `${name}${suffix}`);
+}
+
+/** chmod codes meaning "this filesystem or mount does not let you set modes". */
+const MODE_REFUSED_CODES = new Set([
+	"EPERM",
+	"EACCES",
+	"ENOTSUP",
+	"EOPNOTSUPP",
+	"ENOSYS",
+]);
+
+/**
+ * Set `mode` where the filesystem lets this process. FAT and exFAT take modes
+ * from the mount, and refuse `chmod` (`EPERM`) when the mount's `uid` is not
+ * the writer; some SMB mounts refuse it too. A refusal never leaves a file
+ * wider than asked: `open` already applied `mode` minus the umask, which can
+ * only remove bits. Any other error is real and is thrown.
+ */
+export async function setModeIfAllowed(
+	file: string | Awaited<ReturnType<typeof open>>,
+	mode: number,
+): Promise<void> {
+	try {
+		if (typeof file === "string") {
+			await chmod(file, mode);
+		} else {
+			await file.chmod(mode);
+		}
+	} catch (error) {
+		if (!MODE_REFUSED_CODES.has(errorCode(error) ?? "")) {
+			throw error;
+		}
+	}
+}
+
+/**
+ * Run `fn` on an open handle, then close it. A close that fails after `fn`
+ * failed is ignored, so the caller sees why the write failed; a close that
+ * fails after `fn` succeeded is reported, since it can mean the data never
+ * reached the disk (a network share flushes on close).
+ */
+export async function closeAfter(
+	handle: Awaited<ReturnType<typeof open>>,
+	fn: () => Promise<void>,
+): Promise<void> {
+	try {
+		await fn();
+	} catch (error) {
+		await handle.close().catch(() => undefined);
+		throw error;
+	}
+	await handle.close();
 }
 
 /**

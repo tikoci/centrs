@@ -411,8 +411,8 @@ is no `update`.
 - `init` creates an empty CDB (open by default, encrypted with `--encrypt`)
   at the resolved path (`--cdb-file`,
   `CENTRS_CDB_FILE`, or the default), with parent directories and mode `0600`.
-  It never overwrites: on an existing, readable CDB matching the encryption
-  requirement it succeeds with a
+  It never overwrites a CDB that is there when it runs: on an existing,
+  readable CDB matching the encryption requirement it succeeds with a
   `cdb/file-exists` warning and writes nothing. An explicit path is created only
   by `init`; every other subcommand reports `cdb/not-found` for it (typo
   protection), and that error names `init`.
@@ -426,8 +426,10 @@ is no `update`.
   empty value (`--cdb-password ''` or `CENTRS_CDB_PASSWORD=`) is
   `cdb/password-required`, and a key file that is missing, unreadable or
   empty is `cdb/password-unavailable`. A directory centrs cannot write is
-  `cdb/create-failed`. That first write never replaces a CDB that appeared
-  meanwhile (`cdb/conflict`); a temp file it cannot remove afterwards is the
+  `cdb/create-failed`. That first write never replaces a CDB that a centrs
+  writer created meanwhile (`cdb/conflict`); on a filesystem without hard
+  links, a writer that skips the lock can still land just before the rename
+  (see Concurrent writers). A temp file it cannot remove afterwards is the
   `cdb/temp-file-left` warning. `devices encrypt` with no default CDB is
   `cdb/not-found` and names `devices init --encrypt`.
 - **Directories centrs creates are `0700`** (#689): each level of the CDB's
@@ -569,7 +571,9 @@ with an open CDB the file is not read, and a missing one is only the
 `initCdb({ encrypt: true, cdbPassword, cdbFile })` and
 `encryptCdb({ cdbPassword, cdbFile })`; both use the shared settings precedence.
 
-Encrypted initialization keeps atomic no-clobber creation and mode `0600`.
+Encrypted initialization creates the file as an open one does, with the same
+no-clobber guarantee (see Concurrent writers for filesystems without hard
+links) and mode `0600`.
 Initialization returns `data.encrypted` for both newly created and existing
 files. Competing encrypted initializers with different passwords fail closed:
 the loser gets `cdb/decrypt-failed` when it cannot unlock the winner's file.
@@ -671,10 +675,13 @@ a lock.
   (not even a dangling symlink) appeared, then renames; the check repeats
   before every Windows rename retry. Only a writer outside the lock can land
   between that check and the rename. Such a write never backs up or prunes
-  around a file that appeared. A filesystem with neither hard links nor exclusive
-  creates fails `cdb/lock-unsupported`. File modes on FAT and exFAT come from
-  the mount (`fmask`), not from centrs: the CDB is world-readable under the
-  usual `fmask=0022`. Mount with `fmask=0077` or encrypt the CDB.
+  around a file that appeared. A filesystem that refuses exclusive creates
+  fails `cdb/lock-unsupported`, since every lock path needs one. File modes on
+  FAT and exFAT come from the mount (`fmask`), not from centrs: the CDB is
+  world-readable under the usual `fmask=0022`. Mount with `fmask=0077` or
+  encrypt the CDB. Where the mount refuses `chmod` (its owner is not the
+  writer, or an SMB mount), centrs keeps the mount's mode for the CDB and its
+  backups instead of failing the write.
 - **Check under the lock.** Holding the lock, the writer re-reads the file and
   compares revisions; a mismatch is `cdb/conflict` and nothing is written (no
   backup either). Check and replacement are one critical section.
@@ -698,7 +705,9 @@ a lock.
   hand once every centrs writer that uses the CDB has stopped, on this machine
   and on any other host or container that shares the file; `cdb/locked` names
   the file. The lock file is `{"format":2,"holder":{…}}`. centrs 0.1.10 reads
-  that shape as unreadable, so it never breaks a newer lock either.
+  that shape as unreadable, so it never breaks a newer lock either. Two 0.1.10
+  writers still recover each other's locks on a hostname match alone, so
+  upgrade every writer that shares a CDB to rely on this rule.
   Recovery attempts are serialized by a SQLite write transaction on the
   persistent `<cdb>.lock.guard` file. The OS releases that mutex if a breaker
   crashes. The guard stores no CDB data and must stay in place: deleting it
