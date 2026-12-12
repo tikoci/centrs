@@ -272,7 +272,9 @@ async function writeUnlocked(
 	try {
 		try {
 			await handle.chmod(mode);
-			await handle.write(bytes);
+			// writeFile loops until every byte is written; a single write()
+			// may write fewer and would publish a truncated CDB.
+			await handle.writeFile(bytes);
 			await handle.sync();
 		} finally {
 			await handle.close();

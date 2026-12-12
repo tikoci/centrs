@@ -1071,3 +1071,74 @@ describe("a write that creates the CDB (#699 review)", () => {
 		},
 	);
 });
+
+describe("partial writes (#699 CodeRabbit review)", () => {
+	type Handle = Awaited<ReturnType<typeof fsPromises.open>>;
+	/** Wrap `open` so handles for matching paths misbehave as `patch` says. */
+	function patchOpen(
+		matches: (path: string) => boolean,
+		patch: (handle: Handle) => void,
+	) {
+		const realOpen = fsPromises.open;
+		return spyOn(fsPromises, "open").mockImplementation((async (
+			...args: Parameters<typeof fsPromises.open>
+		) => {
+			const handle = await realOpen(...args);
+			if (matches(String(args[0]))) {
+				patch(handle);
+			}
+			return handle;
+		}) as typeof fsPromises.open);
+	}
+
+	test("a short write() never publishes a truncated CDB", async () => {
+		const { cdbFile } = await sandbox();
+		const entry = record("short.example");
+		const spy = patchOpen(
+			(path) => path.includes(".tmp."),
+			(handle) => {
+				const write = handle.write.bind(handle);
+				// A write() that stops halfway, as POSIX allows.
+				handle.write = (async (buffer: Uint8Array) =>
+					write(
+						buffer.subarray(0, Math.ceil(buffer.length / 2)),
+					)) as Handle["write"];
+			},
+		);
+		let result: Awaited<ReturnType<typeof writeWinBoxCdb>>;
+		try {
+			result = await writeWinBoxCdb(cdbFile, [entry], {
+				expectedRevision: WINBOX_CDB_ABSENT_REVISION,
+			});
+		} finally {
+			spy.mockRestore();
+		}
+		const written = new Uint8Array(await readFile(cdbFile));
+		expect(
+			Buffer.from(written).equals(Buffer.from(encodeOpenWinBoxCdb([entry]))),
+		).toBe(true);
+		expect(result.byteLength).toBe(written.length);
+	});
+
+	test("a lock whose temp file cannot be written leaves no temp file", async () => {
+		const { dir, cdbFile } = await sandbox();
+		const spy = patchOpen(
+			(path) => path.startsWith(`${winBoxCdbLockPath(cdbFile)}.`),
+			(handle) => {
+				handle.writeFile = (async () => {
+					throw Object.assign(new Error("no space left on device"), {
+						code: "ENOSPC",
+					});
+				}) as Handle["writeFile"];
+			},
+		);
+		try {
+			await expect(
+				withWinBoxCdbLock(cdbFile, async () => undefined, fastLock),
+			).rejects.toMatchObject({ code: "ENOSPC" });
+		} finally {
+			spy.mockRestore();
+		}
+		expect(await readdir(dir)).toEqual([]);
+	});
+});

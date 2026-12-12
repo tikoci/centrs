@@ -38,14 +38,7 @@
 import { Database } from "bun:sqlite";
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync, readlinkSync } from "node:fs";
-import {
-	chmod,
-	link,
-	open,
-	readFile,
-	unlink,
-	writeFile,
-} from "node:fs/promises";
+import { chmod, link, open, readFile, unlink } from "node:fs/promises";
 import { hostname as osHostname } from "node:os";
 import { CentrsError } from "../errors.ts";
 
@@ -318,17 +311,26 @@ async function tryCreateLock(
 ): Promise<boolean> {
 	const contents = serializeLockHolder(holder);
 	const tempPath = `${lockPath}.${holder.token}.tmp`;
-	await writeFile(tempPath, contents, { mode: LOCK_MODE });
+	// Exclusive, so a failed open never removes a file this call did not
+	// create. Once it is ours, any failure (a full disk mid-write) removes it.
+	const handle = await open(tempPath, "wx", LOCK_MODE);
 	try {
-		await ensureLockMode(tempPath);
-		await link(tempPath, lockPath);
-		return true;
-	} catch (error) {
-		if (errorCode(error) === "EEXIST") {
-			return false;
+		try {
+			await ensureLockMode(handle);
+			await handle.writeFile(contents);
+		} finally {
+			await handle.close();
 		}
-		if (!isHardLinkUnsupported(error)) {
-			throw error;
+		try {
+			await link(tempPath, lockPath);
+			return true;
+		} catch (error) {
+			if (errorCode(error) === "EEXIST") {
+				return false;
+			}
+			if (!isHardLinkUnsupported(error)) {
+				throw error;
+			}
 		}
 	} finally {
 		await unlink(tempPath).catch(() => undefined);
