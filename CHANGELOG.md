@@ -130,6 +130,30 @@ publish `0.2.0-next.<run_number>` to `@next`; `@latest` stays on 0.1.10.
 
 ### Fixed
 
+- `explain` warns on an unknown or ambiguous command inside `[ … ]` (#572),
+  the same `explain/canonicalizer/unresolved-statement` or
+  `ambiguous-statement` warning its top-level form already got, spanned on
+  the substitution (on a non-ASCII or BOM line the span still widens to the
+  whole statement, #693): `:put [/ip/address/nosuchverb]` and
+  `:put [/ip/$menu/x]` were `pass`. It stays a warning, never an error. A
+  bracket with no command in it, such as `[$f]` or `[($a . $b)]`, stays
+  silent, as before, and an escaped `\$[…]` inside a string is now read as
+  text rather than as a substitution. On the pinned 948-script corpus, 13
+  scripts move from `pass` to `warn`: 3 that every recorded RouterOS version
+  rejects, and 10 it accepts, which the offline reader cannot place at the
+  top level either (colon-less builtins like `[typeof $b]`, bare no-argument
+  commands like `[/terminal/inkey]`). In the 875-case conformance set, 3 move:
+  `parameters-and-flags/r20` (rejected), `colon-prefix/p3` and `p12`
+  (accepted, colon-less builtins). A statement that is only a bracket
+  (`[nosuchcmd]`) gets one warning, the bracket's, not a second
+  "substitution-headed" one over the same bytes. A leading `# comment` line
+  in a `$[…]` body, or a `\` line continuation right after `[`, is not read
+  as the command head. Neither is an escaped space, tab or CR before it, or
+  a `# comment` after one. Bare root navigation (`[/]`, with or without an
+  escaped trailing space) and a separator-only body (`[;]`) stay silent. No
+  bracket gets a warning from the first top-level statement whose text holds
+  a `$(` on, because a `$(…)` group can hold comments that the quote scanner
+  does not yet tell from code, so it can misplace a string boundary (#695).
 - `execute --via mac-telnet` returns the command's output without its echo
   (#575). The reader skipped as many screen columns as the command was long,
   but the console's echo differs from the bytes sent: it drops a trailing

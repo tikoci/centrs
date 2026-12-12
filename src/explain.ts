@@ -148,6 +148,8 @@ import { operatorSpans } from "./explain/operator-tokens.ts";
 import { pastedPromptTips } from "./explain/pasted-prompt.ts";
 import { type PathTokenCandidate, pathSpans } from "./explain/path-tokens.ts";
 import {
+	isPastStringGroup,
+	isWholeBracket,
 	type Resolution,
 	rangeForResolution,
 	resolveDocument,
@@ -1611,6 +1613,33 @@ export function explainCommand(
 	// segments and pairing the two by index attaches the wrong span to every statement after
 	// the first block. Each split carries its own document-space span.
 	//
+	// A bracketed command that cannot be placed warns like its statement form
+	// (#572). A bracket with no command in it — a `[$f]` call, a `[(…)]`
+	// expression, a pasted prompt — gets no command warning. Device evidence
+	// covers only `[$f]` in a selector (fixture rows `trailing-selector*`, which
+	// pass). A pasted prompt is still rejected by the device; its syntax
+	// diagnostic comes from elsewhere, not from this bracket.
+	const bracketReadings = brackets.resolutions.map((r) => ({
+		read: !bracketHasNoCommand(r) && !isPastStringGroup(r),
+		subcommand: subcommandOf(r),
+	}));
+	const subcommands = bracketReadings.map(({ subcommand }) => subcommand);
+	const bracketDiagnostics = bracketReadings.flatMap(({ read, subcommand }) =>
+		read ? abstentionDiagnostics(subcommand) : [],
+	);
+	// Statements that are nothing but one warned bracket, by source identity:
+	// display spans widen on a non-ASCII line (#693), so they cannot tell
+	// `( "é" . [bad] )` from `[bad]`.
+	const wholeBracketStatements = statementsThatAreOneBracket(
+		verbs.splits,
+		brackets.resolutions.filter((_, index) => {
+			const reading = bracketReadings[index];
+			return (
+				reading?.read === true &&
+				abstentionDiagnostics(reading.subcommand).length > 0
+			);
+		}),
+	);
 	const readStatements: ExplainStatement[] = verbs.splits.map((split, index) =>
 		statementOf(
 			split,
@@ -1698,7 +1727,12 @@ export function explainCommand(
 		...spaced.flatMap((pairs) =>
 			pairs.filter((pair) => pair.valueShaped).map(spacedArgumentDiagnostic),
 		),
-		...statements.flatMap((s) => diagnosticsForStatement(s)),
+		...statements.flatMap((s, index) =>
+			diagnosticsForStatement(s).filter(
+				(d) => !(wholeBracketStatements.has(index) && restatesBracket(d)),
+			),
+		),
+		...bracketDiagnostics,
 	].sort(compareExplainDiagnostics);
 
 	const valueFacts = valuesOf(
@@ -1800,7 +1834,7 @@ export function explainCommand(
 		statements,
 		blocks,
 		containsWrite: renderWriteVerdict(write.verdict),
-		subcommands: brackets.resolutions.map(subcommandOf),
+		subcommands,
 		// `containsWrite` is the fact `structure` itself asserts; the statements
 		// and subcommands beside it carry their own.
 		ev: EV.write,
@@ -2707,23 +2741,49 @@ function enforceGateParity(
 	return out;
 }
 
+/** Q3 refused the bracket, so the verb reader never sees it. */
+function bracketRefused(r: Resolution): boolean {
+	return r.unresolved !== undefined || r.path === null;
+}
+
+/**
+ * Q3 found no command head: a `[$f]` call, a `[(…)]` expression, a pasted
+ * prompt, bare root navigation `[/]` (its one token is empty), or a body of
+ * separators only (`[;]`). CHR 7.25.3 lowers the last two to `(evl /)`. A
+ * variable path segment or a lost context still has a head.
+ */
+function bracketHasNoCommand(r: Resolution): boolean {
+	if (r.path === null && r.tokens.length === 0) return true;
+	const range = rangeForResolution(r);
+	const body = (range === undefined ? r.inner : rangeMask(range)).trim();
+	if (/^[\t\n\v\f\r ;]*$/.test(body)) return true;
+	return r.tokens.length === 1 && r.tokens[0] === "" && body === "/";
+}
+
+/**
+ * The verb reader over a bracket's body. It reads the comment-masked view, as
+ * Q3 did: a `$[…]` body keeps its raw `inner` for display, and a leading
+ * `# comment` line there is not the command head (#680).
+ */
+function resolveBracketVerb(r: Resolution): VerbSplit {
+	const range = rangeForResolution(r) ?? documentRange(r.inner);
+	return resolveVerb(
+		range.masked.slice(range.start, range.end),
+		r.context,
+		range,
+	);
+}
+
 /** One `[…]` substitution in the envelope's vocabulary. See {@link ExplainSubcommand}. */
 function subcommandOf(r: Resolution): ExplainSubcommand {
 	// Q3 refused: the bracket is unreadable and Q6's reading of the same text
 	// cannot promote it.
-	const reading =
-		r.unresolved !== undefined || r.path === null
-			? {
-					resolution: "unknown" as const,
-					unresolved: r.unresolved ?? "no reading of this substitution",
-				}
-			: readingOf(
-					resolveVerb(
-						r.inner,
-						r.context,
-						rangeForResolution(r) ?? documentRange(r.inner),
-					),
-				);
+	const reading = bracketRefused(r)
+		? {
+				resolution: "unknown" as const,
+				unresolved: r.unresolved ?? "no reading of this substitution",
+			}
+		: readingOf(resolveBracketVerb(r));
 	return {
 		owner: `s${r.owner}`,
 		span: { start: r.span.start, end: r.span.end },
@@ -2766,15 +2826,73 @@ function renderWriteVerdict(verdict: WriteVerdict): boolean | "unknown" {
 }
 
 /**
- * Per-statement diagnostics — the abstentions, said out loud.
+ * A statement that is only a `[…]` substitution (`[nosuchcmd]`) refuses over
+ * the same command the bracket's own, more specific warning covers; that one
+ * says why (#680). The statement's reason varies ("substitution-headed", or
+ * "no leading path token" after a leading `\<newline>`), but its head IS the
+ * bracket, so any unresolved-statement refusal of it restates the bracket. The
+ * caller applies this only to such statements; one with its own head
+ * (`bad [other]`, `( "é" . [bad] )`) keeps both.
+ */
+function restatesBracket(d: ExplainDiagnostic): boolean {
+	return d.code === "explain/canonicalizer/unresolved-statement";
+}
+
+/**
+ * Indices of the statements whose whole text is one bracket in `warned`.
+ *
+ * Decided on the statement's own text, never on display spans: those widen to
+ * the statement on a non-ASCII or BOM line, and a parenthesized expression
+ * would then look like its bracket. A statement whose code is exactly one
+ * `[…]` owns one depth-0 bracket, and that is the one that warned. Each
+ * statement is tested once, so this stays linear in the document.
+ */
+function statementsThatAreOneBracket(
+	splits: readonly DocumentVerbSplit[],
+	warned: readonly Resolution[],
+): Set<number> {
+	const tested = new Map<number, boolean>();
+	for (const r of warned) {
+		if (r.depth !== 0 || tested.has(r.owner)) continue;
+		const text = splits[r.owner]?.text;
+		tested.set(r.owner, text !== undefined && isWholeBracket(text));
+	}
+	return new Set([...tested].filter(([, whole]) => whole).map(([i]) => i));
+}
+
+/** Per-statement diagnostics: the abstentions plus the #192 context signal. */
+function diagnosticsForStatement(s: ExplainStatement): ExplainDiagnostic[] {
+	const out = abstentionDiagnostics(s);
+	// The #192 signal: a reading that is CORRECT while the document context was
+	// already lost. Info severity — the statement resolved without consuming the
+	// context, so nothing about it is wrong; a consumer ranking readings or
+	// offering completions is the one that needs to know.
+	if (s.resolution === "resolved" && !s.contextCertain)
+		out.push({
+			code: "explain/canonicalizer/context-lost",
+			severity: "info",
+			message:
+				"resolved without the document's menu context, which an earlier unreadable statement destroyed",
+			span: s.span,
+			ev: s.ev,
+		});
+	return out;
+}
+
+/**
+ * The abstentions, said out loud — for a statement or a `[…]` subcommand alike.
  *
  * A refusal is a first-class result, not an error: `ambiguous` and `unknown` are
  * the ratified vocabulary for "the input has several valid schema-free readings"
  * and "analysis cannot safely recover one". They are WARNINGS, never errors, so
  * the default `--fail-on error` does not fail a document whose only sin is being
- * unreadable without a schema — which is most of RouterOS scripting.
+ * unreadable without a schema — which is most of RouterOS scripting. The same
+ * refusal inside brackets is the same abstention (#572), so it gets the same
+ * code, spanned on the substitution.
  */
-function diagnosticsForStatement(s: ExplainStatement): ExplainDiagnostic[] {
+function abstentionDiagnostics(
+	s: ExplainStatement | ExplainSubcommand,
+): ExplainDiagnostic[] {
 	const out: ExplainDiagnostic[] = [];
 	if (s.resolution === "ambiguous")
 		out.push({
@@ -2791,19 +2909,6 @@ function diagnosticsForStatement(s: ExplainStatement): ExplainDiagnostic[] {
 			code: "explain/canonicalizer/unresolved-statement",
 			severity: "warning",
 			message: s.unresolved ?? "no safe reading of this statement",
-			span: s.span,
-			ev: s.ev,
-		});
-	// The #192 signal: a reading that is CORRECT while the document context was
-	// already lost. Info severity — the statement resolved without consuming the
-	// context, so nothing about it is wrong; a consumer ranking readings or
-	// offering completions is the one that needs to know.
-	if (s.resolution === "resolved" && !s.contextCertain)
-		out.push({
-			code: "explain/canonicalizer/context-lost",
-			severity: "info",
-			message:
-				"resolved without the document's menu context, which an earlier unreadable statement destroyed",
 			span: s.span,
 			ev: s.ev,
 		});

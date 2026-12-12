@@ -307,3 +307,382 @@ test.skipIf(process.env["CENTRS_CHECK_CORPUS"] !== "1")(
 	},
 	120_000,
 );
+
+// #572: a bracketed subcommand the verb reader cannot place gets the warning
+// its top-level form gets, spanned on the substitution, never an error.
+test.each([
+	[
+		":local varID [nosuchcmd where name=x]",
+		"explain/canonicalizer/unresolved-statement",
+		{ start: 13, end: 37 },
+	],
+	[
+		":put [nosuchcmd]",
+		"explain/canonicalizer/unresolved-statement",
+		{ start: 5, end: 16 },
+	],
+	[
+		":put [/ip/address/nosuchverb]",
+		"explain/canonicalizer/ambiguous-statement",
+		{ start: 5, end: 29 },
+	],
+	[
+		":put [/ip/$menu/nosuchcmd]",
+		"explain/canonicalizer/unresolved-statement",
+		{ start: 5, end: 26 },
+	],
+	[
+		':put "$[nosuchcmd]"',
+		"explain/canonicalizer/unresolved-statement",
+		{ start: 6, end: 18 },
+	],
+])(
+	"a bracketed abstention warns like its statement: %s",
+	(input, code, span) => {
+		const result = explainCommand(input);
+		expect(result.verdict).toBe("warn");
+		expect(
+			result.diagnostics.map((d) => ({
+				code: d.code,
+				severity: d.severity,
+				span: d.span,
+			})),
+		).toEqual([{ code, severity: "warning", span }]);
+	},
+);
+
+test("a bracket under a variable path warns on itself and its child (#572)", () => {
+	// Q3 refuses the outer bracket (variable path segment) and so loses the
+	// inner one's menu context; both are commands, so both abstain out loud.
+	const result = explainCommand(":put [/interface/$type/get [nosuchcmd]]");
+	expect(result.verdict).toBe("warn");
+	expect(result.diagnostics.map((d) => [d.code, d.span])).toEqual([
+		["explain/canonicalizer/unresolved-statement", { start: 5, end: 39 }],
+		["explain/canonicalizer/unresolved-statement", { start: 27, end: 38 }],
+	]);
+});
+
+test("an escaped `\\$[` in a string is text, not a substitution (#572)", () => {
+	const result = explainCommand(':put "\\$[nosuchcmd]"');
+	expect(result.structure.subcommands).toEqual([]);
+	expect(result.verdict).toBe("pass");
+});
+
+test("an escaped backslash before `$[` leaves the substitution active (#572)", () => {
+	// RouterOS reads `\\$[` as an escaped backslash, then an active `$[`. A
+	// scanner that only checks the character before `$` would miss this.
+	const result = explainCommand(':put "\\\\$[nosuchcmd]"');
+	expect(result.structure.subcommands).toHaveLength(1);
+	expect(result.verdict).toBe("warn");
+	expect(result.diagnostics.map((d) => [d.code, d.span])).toEqual([
+		["explain/canonicalizer/unresolved-statement", { start: 8, end: 20 }],
+	]);
+});
+
+test("a bracket with no command head stays silent (#572)", () => {
+	// `[$f]`, `[$f arg=1]` and `[(…)]` have no command head for the reader:
+	// a call and an expression. Device evidence covers `[$f]` only, inside a
+	// selector (corrected-anchors rows `trailing-selector*`).
+	for (const input of [":put [$f]", ":put [$f arg=1]", ":put [($a . $b)]"]) {
+		const result = explainCommand(input);
+		expect(result.structure.subcommands[0]?.resolution).toBe("unknown");
+		expect(result.verdict).toBe("pass");
+	}
+});
+
+test("a leading comment line in a bracket body is not its command head (#680)", () => {
+	// `$[…]` keeps its raw body for display; the verb reader reads the masked
+	// one, as `[…]` always did.
+	for (const input of [
+		':put [\n# note\n:len "a"]',
+		':put "$[\n# note\n:len "a"]"',
+	]) {
+		const result = explainCommand(input);
+		expect(result.verdict).toBe("pass");
+		expect(result.diagnostics).toEqual([]);
+	}
+	const unknown = explainCommand(':put "$[\n# note\nnosuchcmd]"');
+	expect(unknown.diagnostics.map((d) => [d.code, d.span])).toEqual([
+		["explain/canonicalizer/unresolved-statement", { start: 6, end: 26 }],
+	]);
+});
+
+test("a leading comment line does not hide an absolute bracket head (#680)", () => {
+	// After lost context, an absolute head still resolves; the comment masks to
+	// whitespace and must not make `/system/…` read as relative.
+	for (const input of [
+		'/ip/$menu/print; :put "$[\n# note\n/system/resource/get uptime]"',
+		"/ip/$menu/print; :put [\n# note\n/system/resource/get uptime]",
+	]) {
+		const result = explainCommand(input);
+		expect(
+			result.diagnostics.map((d) => [d.code, d.severity, d.span?.start]),
+		).toEqual([
+			["explain/canonicalizer/unresolved-statement", "warning", 0],
+			["explain/canonicalizer/context-lost", "info", 17],
+		]);
+	}
+});
+
+test.each([
+	["LF", "\n"],
+	["CRLF", "\r\n"],
+])(
+	"a line continuation right after `[` is not a command head (%s, #680)",
+	(_, eol) => {
+		const call = explainCommand(
+			`:global f do={ :put $a }; :put [\\${eol}$f a=1]`,
+		);
+		expect(call.verdict).toBe("pass");
+		expect(call.diagnostics).toEqual([]);
+		// A real command after the continuation still reads as one.
+		const command = explainCommand(`:put [\\${eol}/ip/address/nosuchverb]`);
+		expect(command.diagnostics.map((d) => [d.code, d.span])).toEqual([
+			[
+				"explain/canonicalizer/ambiguous-statement",
+				{ start: 5, end: 30 + eol.length },
+			],
+		]);
+	},
+);
+
+test("a statement that is only a bracket warns once, with the bracket's reason (#680)", () => {
+	const whole = explainCommand("[nosuchcmd]");
+	expect(whole.diagnostics.map((d) => [d.span, d.message])).toEqual([
+		[{ start: 0, end: 11 }, "bare-word head is not a known verb"],
+	]);
+	// Distinct heads keep both warnings.
+	const two = explainCommand("bad [other]");
+	expect(two.diagnostics.map((d) => d.span)).toEqual([
+		{ start: 0, end: 11 },
+		{ start: 4, end: 11 },
+	]);
+});
+
+test.each([
+	["LF", "\n"],
+	["CRLF", "\r\n"],
+])(
+	"a continuation after a leading comment in `$[…]` is not a command head (%s, #680)",
+	(_, eol) => {
+		// The bare `[…]` form already passed; trimming must use the masked body
+		// so the interpolated form agrees. 7.25.2 `:parse` lowers `/len` here.
+		const result = explainCommand(
+			`:put "$[${eol}# note${eol}\\${eol}:len "a"]"`,
+		);
+		expect(result.verdict).toBe("pass");
+		expect(result.diagnostics).toEqual([]);
+		expect(result.structure.subcommands[0]?.resolution).toBe("resolved");
+	},
+);
+
+test("a commented variable-path `$[…]` does not hand its child a menu (#680)", () => {
+	// The child `[find]` must abstain as in the bare form, not resolve at root.
+	for (const input of [
+		':put "$[\n# note\n/ip/$menu/get [find]]"',
+		":put [/ip/$menu/get [find]]",
+	]) {
+		const result = explainCommand(input);
+		const child = result.structure.subcommands[1];
+		expect(child?.resolution).toBe("unknown");
+		expect(child?.contextCertain).toBe(false);
+	}
+});
+
+test("write analysis reads the same masked `$[…]` body (#680)", () => {
+	for (const input of [
+		':put "$[\n# note\n/ip/address/remove [find]]"',
+		":put [/ip/address/remove [find]]",
+	])
+		expect(explainCommand(input).structure.containsWrite).toBe(true);
+});
+
+test("a parenthesized expression keeps its own warning on a non-ASCII line (#680)", () => {
+	// Display spans widen to the statement here (#693); the duplicate check is
+	// by source, so the expression is not mistaken for its bracket.
+	for (const input of ['( "é" . [bad] )', '( "e" . [bad] )']) {
+		const messages = explainCommand(input)
+			.diagnostics.filter((d) => d.severity === "warning")
+			.map((d) => d.message);
+		expect(messages).toEqual([
+			"dynamic or substitution-headed statement",
+			"bare-word head is not a known verb",
+		]);
+	}
+	// A whole-bracket statement still warns once, BOM-free or not.
+	expect(
+		explainCommand('"é"\n[nosuchcmd]').diagnostics.map((d) => d.message),
+	).not.toContain("dynamic or substitution-headed statement");
+});
+
+test("a `$[` in a comment inside `$(…)` code is not a substitution (#680)", () => {
+	// CHR 7.25.3 `:parse` lowers only the `put` commands and `len`.
+	for (const input of [
+		':put "$([\n# $[bad]\n:len "a"])"',
+		':put "$([:put "$([\n# $[bad]\n:len "a"])"])"',
+	]) {
+		const result = explainCommand(input);
+		expect(result.verdict).toBe("pass");
+		expect(result.diagnostics).toEqual([]);
+	}
+	// From the top-level statement holding a string `$(` on, no bracket is
+	// warned on: the quote scanner can misplace a string boundary there (#695).
+	// A bracket in an EARLIER statement still warns.
+	for (const input of [
+		':put "$(1) $[nosuchcmd]"',
+		':put "$[nosuchcmd] $(1)"',
+		':put "$(1)"\n:put [nosuchcmd]',
+	])
+		expect(explainCommand(input).diagnostics).toEqual([]);
+	expect(
+		explainCommand(':put [nosuchcmd]\n:put "$(1)"').diagnostics.map(
+			(d) => d.span,
+		),
+	).toEqual([{ start: 5, end: 16 }]);
+});
+
+test("a comment the quote scanner misreads in `$(…)` exposes no bracket warning (#680)", () => {
+	// CHR 7.25.3 `:parse` lowers only `put` and `len`. The scanner ends the
+	// string at the comment's `])"`, so `[bad]` looks like a bare bracket.
+	const result = explainCommand(':put "$([\n# ])" [bad] "\n:len 1])"');
+	expect(result.verdict).toBe("pass");
+	expect(result.diagnostics).toEqual([]);
+	// The same, with the group in a body the bracket scan skips: a literal
+	// with no bracket in view, or a scope in a bracket. CHR 7.25.3 lowers only
+	// `(+ 1 2)`, and only `do`, `put` and `len`.
+	for (const input of [
+		':put { "$(1 + \\\n# )" }; :put [bad]; :put { "\n2)" }',
+		':put [:do { :put "$([\n# ])" }; [bad]; :do { :put "\n:len 1])" }]',
+	]) {
+		const skipped = explainCommand(input);
+		expect(skipped.verdict).toBe("pass");
+		expect(skipped.diagnostics).toEqual([]);
+	}
+});
+
+test("a substitution inside `$(…)` is recorded but never warned on (#680)", () => {
+	// String boundaries in `$(…)` code still come from the quote scanner (#695),
+	// so a reading there is no basis for a warning (the matrix's "brackets
+	// nested in `$(…)`" gap). It still counts for write analysis.
+	const nested = explainCommand(
+		':put "$(:put "$[/ip/$menu/get [nosuchcmd]]")"',
+	);
+	expect(nested.structure.subcommands).toHaveLength(2);
+	expect(nested.diagnostics).toEqual([]);
+	expect(
+		explainCommand(':put "$(:put "$[/ip/address/remove [find]]")"').structure
+			.containsWrite,
+	).toBe(true);
+});
+
+test("sequential `$(…)` groups in one string scan in linear time (#680)", () => {
+	// Each group used to re-mask the rest of the string: 20,000 groups is
+	// seconds of work when that is quadratic and milliseconds when it is not.
+	const started = performance.now();
+	explainCommand(`:put "${"$(1)".repeat(20_000)}"`);
+	expect(performance.now() - started).toBeLessThan(2_000);
+});
+
+test("a `]` in a trailing continuation comment does not make a statement one bracket (#680)", () => {
+	// `arg=1` is outside `[bad]`, so the statement keeps its own warning.
+	for (const input of ["[bad] arg=1 \\\n# ]", "[bad] arg=1 \\\n# note"])
+		expect(explainCommand(input).diagnostics.map((d) => d.message)).toEqual([
+			"dynamic or substitution-headed statement",
+			"bare-word head is not a known verb",
+		]);
+	// A lone bracket with only a dangling continuation after it still warns
+	// once, also at the end of input, where the splitter trims the newline.
+	for (const input of [
+		"[nosuchcmd] \\\n# ]",
+		"[nosuchcmd] \\\n",
+		"[nosuchcmd] \\\r\n",
+	])
+		expect(explainCommand(input).diagnostics.map((d) => d.message)).toEqual([
+			"bare-word head is not a known verb",
+		]);
+});
+
+test("comment text in `$(…)` cannot hide a write or forge a substitution (#680)", () => {
+	// CHR 7.25.3 `:parse` lowers `/ip/address/remove` and `/ip/address/find`
+	// here: the `"` lines are comments, not string boundaries.
+	const hidden = explainCommand(
+		':put "$([\n# "\n:len "$[/ip/address/remove [find]]"\n# "\n])"',
+	);
+	expect(hidden.structure.subcommands).toHaveLength(2);
+	expect(hidden.structure.containsWrite).toBe(true);
+	// CHR parses these as `:len 1`, a netwatch `down=` script and `(+ 1 2)`:
+	// each `)` or `$[bad]` is on a comment line. None warns.
+	for (const input of [
+		':put "$([\n# ]) $[bad]\n:len 1])"',
+		`:put "$([/tool/netwatch/add host=127.0.0.1 down={\n # }]) $[bad]\n${" ".repeat(260)}:beep }])"`,
+		':put "$(1 + \\ \n# ) $[bad]\n2)"',
+	]) {
+		const codes = explainCommand(input).diagnostics.map((d) => d.code);
+		expect(codes).not.toContain("explain/canonicalizer/unresolved-statement");
+	}
+});
+
+test("commented `$(…)` groups in one string still scan in linear time (#680)", () => {
+	const started = performance.now();
+	explainCommand(`:put "${"$([\n# x\n:len 1])".repeat(20_000)}"`);
+	expect(performance.now() - started).toBeLessThan(2_000);
+});
+
+test.each([
+	["space, LF", " \n"],
+	["tab, LF", "\t\n"],
+	["space, CRLF", " \r\n"],
+])(
+	"a padded continuation right after `[` is not a command head (%s, #680)",
+	(_, tail) => {
+		// CHR 7.25.3 `:parse` lowers each to `/len value=x`.
+		const result = explainCommand(`:put [\\${tail}:len "x"]`);
+		expect(result.verdict).toBe("pass");
+		expect(result.diagnostics).toEqual([]);
+	},
+);
+
+test("a leading continuation does not stop a statement being one bracket (#680)", () => {
+	expect(
+		explainCommand("\\\n[bad]").diagnostics.map((d) => [d.message, d.span]),
+	).toEqual([["bare-word head is not a known verb", { start: 2, end: 7 }]]);
+});
+
+test.each([
+	["space", " "],
+	["tab", "\t"],
+	["lone CR", "\r"],
+])(
+	"escaped whitespace before a bracket command is not its head (%s, #680)",
+	(_, ws) => {
+		// CHR 7.25.3 `:parse` lowers each to `len`. A `#` after the escape
+		// still opens a comment, since that is where the command starts.
+		for (const input of [
+			`:put [\\${ws}:len "a"]`,
+			`:put "$[\\${ws}:len "a"]"`,
+			`:put [\\${ws}# note\n:len 1]`,
+			`:put "$[\\${ws}# note\n:len 1]"`,
+		]) {
+			const result = explainCommand(input);
+			expect(result.verdict).toBe("pass");
+			expect(result.diagnostics).toEqual([]);
+		}
+	},
+);
+
+test("bare root navigation `[/]` has no command head (#680)", () => {
+	// CHR 7.25.3 `:parse` lowers each body to `(evl /)`: escaped trailing
+	// whitespace and a separator-only body add no command.
+	for (const input of [
+		":put [/]",
+		":put [/ \\\n]",
+		":put [/ \\ ]",
+		":put [;]",
+		':put "$[;]"',
+	])
+		expect(explainCommand(input).diagnostics).toEqual([]);
+	// A trailing continuation does not make a known menu ambiguous.
+	expect(explainCommand(":put [/ip/address \\\n]").diagnostics).toEqual([]);
+	// Anything after the `/` is still read.
+	expect(explainCommand(":put [/ $x]").verdict).toBe("warn");
+});

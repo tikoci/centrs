@@ -119,8 +119,10 @@ import {
 import {
 	documentRange,
 	type MaskedRange,
+	maskComments,
 	nestedRange,
 	rangeAt,
+	rangeMask,
 	type SegmentResult,
 	scanQuotedString,
 	scanStringInterpolation,
@@ -520,6 +522,29 @@ export interface Resolution {
 
 const resolutionRanges = new WeakMap<Resolution, MaskedRange>();
 
+/**
+ * Resolutions in or after a top-level statement whose text holds a `$(…)`
+ * group (#680).
+ */
+const pastStringGroup = new WeakSet<Resolution>();
+
+/**
+ * Documents (by their `out` list) where a top-level statement's raw text holds
+ * `$(`. Any `$(` counts, in a string or not: over-silencing is the safe side.
+ */
+const stringGroupSeen = new WeakSet<Resolution[]>();
+
+/**
+ * Whether Q3 found this resolution in or after a top-level statement whose
+ * text holds a `$(…)` group. It is recorded, but is no basis for a warning.
+ * A `$(…)` group is code with comments of its own, and the shared quote
+ * scanner does not mask them, so from that statement on it can misplace a
+ * string boundary and expose comment or string text as code (#695).
+ */
+export function isPastStringGroup(resolution: Resolution): boolean {
+	return pastStringGroup.has(resolution);
+}
+
 /** The exact masked view used to read one resolution's inner text. */
 export function rangeForResolution(
 	resolution: Resolution,
@@ -782,7 +807,12 @@ function walk(
 		// Count navigation and unreadable statements too, exactly as the Q4 walk
 		// does. Brackets in one unit (including nested brackets) share its owner.
 		const owner = statements.next++;
+		const unitStart = out.length;
 		const { text, loc, range } = unit;
+		// Read off the raw statement, not the bracket scan: that scan skips
+		// literal and scope bodies with no bracket in view, and a misread string
+		// boundary is exactly what can hide one (#680, #695).
+		if (blockDepth === 0 && text.includes("$(")) stringGroupSeen.add(out);
 		// R4 — a menu-navigation statement moves the document context.
 		const nav = menuNavPath(text, ctx, range);
 		if (nav !== null) {
@@ -844,6 +874,10 @@ function walk(
 				statements,
 			);
 		}
+		// From the top-level statement where a string `$(…)` group appears on,
+		// nothing is a basis for a warning (see `isPastStringGroup`).
+		if (blockDepth === 0 && stringGroupSeen.has(out))
+			for (const r of out.slice(unitStart)) pastStringGroup.add(r);
 	}
 }
 
@@ -1373,17 +1407,57 @@ function collectBrackets(
 	}
 }
 
-/** First non-ASCII-whitespace index in `[start, end)`, or `end`. */
+/**
+ * First index in `[start, end)` past ASCII whitespace, escaped whitespace and
+ * comments, or `end`. A continuation right after `[` joins the next line to
+ * it, so it is not the inner command's first token (#680). A `#` where a
+ * command starts opens a comment to the end of its line. The mask already
+ * blanks most of them, but not one after escaped whitespace (`[\ # note`),
+ * which CHR 7.25.3 still reads as a comment.
+ */
 function trimmedStart(text: string, start: number, end: number): number {
 	let i = start;
-	while (i < end && isAsciiWhitespace(text[i])) i++;
+	while (i < end) {
+		if (isAsciiWhitespace(text[i])) i++;
+		else if (text[i] === "#") {
+			while (i < end && text[i] !== "\n" && text[i] !== "\r") i++;
+		} else {
+			const after = continuationEnd(text, i, end);
+			if (after === i) break;
+			i = after;
+		}
+	}
 	return i;
 }
 
-/** One past the last non-ASCII-whitespace index in `[start, end)`. */
+/**
+ * Past an escaped whitespace character at `i`, or `i` when there is none in
+ * `[i, end)`. In code, a backslash is valid before whitespace and the pair
+ * reads as whitespace: `\<newline>` is a line continuation, and `\ `, `\<tab>`
+ * or a lone `\<CR>` lowers the same way (CHR 7.25.3 `:parse`, #680). A
+ * padded continuation (`\ <newline>`) is the pair and then the newline.
+ */
+function continuationEnd(text: string, i: number, end: number): number {
+	return text[i] === "\\" && i + 1 < end && isAsciiWhitespace(text[i + 1])
+		? i + 2
+		: i;
+}
+
+/**
+ * One past the last index in `[start, end)` that is neither ASCII whitespace
+ * nor a backslash escaping it. `[/ \<newline>]` and `[/ \ ]` lower like
+ * `[/]` (CHR 7.25.3, #680). A backslash is an escape only when an odd run of
+ * them ends there, so `a\\ ` keeps its escaped backslash.
+ */
 function trimmedEnd(text: string, start: number, end: number): number {
 	let i = end;
-	while (i > start && isAsciiWhitespace(text[i - 1])) i--;
+	while (i > start) {
+		if (!isAsciiWhitespace(text[i - 1])) break;
+		i--;
+		let run = 0;
+		while (i - run > start && text[i - 1 - run] === "\\") run++;
+		if (run % 2 === 1) i--;
+	}
 	return i;
 }
 
@@ -1428,22 +1502,34 @@ function scanInterpolations(
 	owner: number,
 ): void {
 	const { text, start: lo, end: hi } = range;
+	// A `$(…)` group is code with comments of its own that nothing here masks.
+	// Its substitutions are recorded as before, and `walk` marks the statement
+	// that holds it so none of it is warned on (`isPastStringGroup`, #680).
 	for (let i = lo; i < hi - 1; i++) {
+		// `\$[` is literal text: the escape spends the `$` (CHR, the execute
+		// canonicalizer contract), so skip the escaped character whatever it is.
+		if (text[i] === "\\") {
+			i++;
+			continue;
+		}
 		if (text[i] !== "$" || text[i + 1] !== "[") continue;
 		const scanned = scanStringInterpolation(text, i + 1, hi);
 		const end = scanned.end;
-		const innerAt = trimmedStart(text, i + 2, end);
-		const innerEnd = trimmedEnd(text, innerAt, end);
+		// Trim on the comment-masked view, as `collectBrackets` does: a leading
+		// `# comment` line is whitespace there, so a continuation after it is
+		// skipped and `inner` starts at the real command head (#680). The mask is
+		// local to the substitution, anchored at `i + 1`.
+		const local = scanned.range.masked;
+		const innerAt = i + 1 + trimmedStart(local, 1, end - (i + 1));
+		const innerEnd =
+			i + 1 + trimmedEnd(local, innerAt - (i + 1), end - (i + 1));
 		const inner = text.slice(innerAt, innerEnd);
 		const innerRange = rangeAt(
 			scanned.range,
 			innerAt - (i + 1),
 			innerEnd - (i + 1),
 		);
-		const maskedInner = innerRange.masked.slice(
-			innerRange.start,
-			innerRange.end,
-		);
+		const maskedInner = rangeMask(innerRange);
 		// Span the `$[…]` from its sigil through the closing bracket; `innerSpan`
 		// is the two-byte-in start that difference makes non-derivable.
 		const resolution: Resolution = {
@@ -1461,7 +1547,12 @@ function scanInterpolations(
 			depth + 1,
 			out,
 			defects,
-			nestedCertainty(resolution, contextCertain),
+			// The masked body, not the raw `inner`: a comment line inside it must
+			// not hide a variable path segment from the R6 test (#680).
+			nestedCertainty(
+				{ path: resolution.path, inner: maskedInner },
+				contextCertain,
+			),
 			nest(loc, innerAt - lo, loc.fallback),
 			owner,
 		);
@@ -1518,7 +1609,9 @@ function resolveInner(
 	depth: number,
 	contextCertain: boolean,
 ): Omit<Resolution, "span" | "innerSpan" | "owner"> {
-	const absolute = inner.startsWith("/");
+	// Trimmed first: a `$[…]` body's leading `# comment` masks to whitespace, and
+	// that must not hide an absolute head (#680).
+	const absolute = trimAsciiStart(inner).startsWith("/");
 	const klass = classify(inner, absolute, depth);
 	if (klass === "cli-prompt-artifact")
 		return {
@@ -1625,6 +1718,28 @@ function classify(inner: string, absolute: boolean, depth: number): string {
 	if (head.startsWith(":")) return "scripting-directive";
 	if (head === "find") return "bare-find";
 	return "bare-inner-command";
+}
+
+/**
+ * Whether a statement's code is exactly one `[…]`: its first `[` closes at its
+ * last code character. Read on the comment mask, so a `]` in a trailing
+ * continuation comment (`[bad] arg=1 \\<newline># ]`) is not that close (#680).
+ */
+export function isWholeBracket(text: string): boolean {
+	const masked = maskComments(text);
+	// Whitespace and `\<newline>` continuations around the code are not code.
+	const start = trimmedStart(masked, 0, masked.length);
+	let end = masked.length;
+	// Everything after a trailing `\` is whitespace here, so it is a dangling
+	// continuation; the splitter may already have trimmed its newline at the
+	// end of input.
+	while (
+		end > start &&
+		(isAsciiWhitespace(masked[end - 1]) || masked[end - 1] === "\\")
+	)
+		end--;
+	if (masked[start] !== "[" || masked[end - 1] !== "]") return false;
+	return matchDelim(masked, start, "[", "]", end) === end - 1;
 }
 
 function matchDelim(

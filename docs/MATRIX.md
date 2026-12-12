@@ -481,6 +481,23 @@ done or declined. A nit that needs more explanation is an issue.
   columns, and a wide table prints `Columns: -- (terminal too narrow)` instead
   of its rows. Logging in as `user+<cols>w` (honored by non-interactive SSH
   since 7.22; measured on CHR 7.23.8 and 7.24.5 for #676) keeps the columns.
+- `explain` offline: colon-less builtins (`typeof $b`, `[pick $s 0 3]`) read
+  as `bare-word head is not a known verb` and warn, at the top level and in
+  brackets since #572, though RouterOS accepts them; 8 of the 10
+  device-accepted scripts that #572 moved to `warn` are this shape or
+  `[/terminal/inkey]`.
+- `explain` offline: `/system/script/run staticUrl` reads as `ambiguous`
+  "bare path, nothing follows", so a positional operand after `run` is taken
+  for a path segment (seen in the #572 corpus census).
+- `explain` offline: a bracket is read as one command, so `[:len "a";
+  nosuchcmd]` passes; RouterOS parses each `;`-separated command in it
+  (`statement-separation/t10`), and each needs its own reading in the
+  bracket's context.
+- `explain` offline: brackets nested in `$(…)` (`"$([nosuchcmd])"`) or in a
+  scope body inside a bracket (`[:do { :put [nosuchcmd] }]`) are never
+  walked, so they pass with no reading. From the first top-level statement
+  whose text holds a `$(` on, brackets are recorded but never warned on: telling the group's code from its comments needs the comment-aware
+  scan that #695 adds.
 - `.github/instructions/`: trim Copilot-era verbosity when the TIKOCI-wide
   files are collected in `tikoci.github.io`.
 - Error fields: `docs/CONSTITUTION.md` → Error model specifies `message` and
