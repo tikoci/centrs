@@ -24,6 +24,7 @@ import {
 	winBoxCdbFieldTag,
 	winBoxCdbRecordType,
 } from "../../src/data/winbox-cdb.ts";
+import { winBoxCdbLockPidScope } from "../../src/data/winbox-cdb-lock.ts";
 import { runCliProcess } from "./cli-process.ts";
 
 interface CapturedOutput {
@@ -2670,98 +2671,151 @@ describe("centrs devices concurrent writers (#581)", () => {
 		expect(await Bun.file(lockFile).exists()).toBe(true);
 	}, 30_000);
 
-	test("example 71 a lock left by a dead process on this host is recovered", async () => {
-		const cdbPath = await copyCdbFixture("example-71-dead-lock");
+	// Recovery needs a pid scope; Windows has none, so its locks are kept (#703).
+	test.skipIf(winBoxCdbLockPidScope() === undefined)(
+		"example 71 a lock left by a dead process on this host is recovered",
+		async () => {
+			const cdbPath = await copyCdbFixture("example-71-dead-lock");
+			const exited = Bun.spawn(["bun", "--version"], { stdout: "ignore" });
+			await exited.exited;
+			await writeFile(
+				`${cdbPath}.lock`,
+				JSON.stringify({
+					format: 2,
+					holder: {
+						pid: exited.pid,
+						hostname: hostname(),
+						pidScope: winBoxCdbLockPidScope(),
+						createdAt: "2026-11-05T00:00:00.000Z",
+						token: "crashed",
+					},
+				}),
+			);
+			const result = await runCliProcess({
+				args: [
+					"devices",
+					"add",
+					"198.51.100.10",
+					"--cdb-file",
+					cdbPath,
+					"--json",
+				],
+			});
+			expect(result.exitCode).toBe(0);
+			expect(await targetsIn(cdbPath)).toContain("198.51.100.10");
+			expect(await Bun.file(`${cdbPath}.lock`).exists()).toBe(false);
+		},
+		30_000,
+	);
+
+	test("example 75 a lock from an older centrs on this host is cdb/locked, not broken", async () => {
+		const cdbPath = await copyCdbFixture("example-75-unscoped-lock");
+		const lockFile = `${cdbPath}.lock`;
 		const exited = Bun.spawn(["bun", "--version"], { stdout: "ignore" });
 		await exited.exited;
-		await writeFile(
-			`${cdbPath}.lock`,
-			JSON.stringify({
-				pid: exited.pid,
-				hostname: hostname(),
-				createdAt: "2026-11-05T00:00:00.000Z",
-				token: "crashed",
-			}),
-		);
+		// centrs 0.1.10 wrote no pidScope: its pid cannot be checked from here.
+		const holder = JSON.stringify({
+			pid: exited.pid,
+			hostname: hostname(),
+			createdAt: "2026-11-05T00:00:00.000Z",
+			token: "older-centrs",
+		});
+		await writeFile(lockFile, holder);
+		const before = await readFile(cdbPath);
 		const result = await runCliProcess({
 			args: [
 				"devices",
 				"add",
-				"198.51.100.10",
+				"198.51.100.11",
 				"--cdb-file",
 				cdbPath,
 				"--json",
 			],
 		});
-		expect(result.exitCode).toBe(0);
-		expect(await targetsIn(cdbPath)).toContain("198.51.100.10");
-		expect(await Bun.file(`${cdbPath}.lock`).exists()).toBe(false);
+		expect(result.exitCode).toBe(1);
+		const envelope = JSON.parse(result.stderrText) as {
+			error: { code: string; remediation: string };
+		};
+		expect(envelope.error.code).toBe("cdb/locked");
+		expect(envelope.error.remediation).toContain(lockFile);
+		expect(envelope.error.remediation).toContain("never removed automatically");
+		expect(await readFile(cdbPath)).toEqual(before);
+		expect(await readFile(lockFile, "utf8")).toBe(holder);
 	}, 30_000);
 
-	test("example 73 a crashed recovery process does not block concurrent writers", async () => {
-		const cdbPath = await copyCdbFixture("example-73-crashed-recovery");
-		const before = await targetsIn(cdbPath);
-		const lockFile = `${cdbPath}.lock`;
-		const guardFile = `${lockFile}.guard`;
-		const breaker = Bun.spawn(
-			[
-				process.execPath,
-				"-e",
-				`import { Database } from "bun:sqlite";
+	// Recovery needs a pid scope; Windows has none, so its locks are kept (#703).
+	test.skipIf(winBoxCdbLockPidScope() === undefined)(
+		"example 73 a crashed recovery process does not block concurrent writers",
+		async () => {
+			const cdbPath = await copyCdbFixture("example-73-crashed-recovery");
+			const before = await targetsIn(cdbPath);
+			const lockFile = `${cdbPath}.lock`;
+			const guardFile = `${lockFile}.guard`;
+			const breaker = Bun.spawn(
+				[
+					process.execPath,
+					"-e",
+					`import { Database } from "bun:sqlite";
 const guard = new Database(process.argv[1]);
 guard.run("BEGIN IMMEDIATE");
 console.log("ready");
 setInterval(() => {}, 1000);`,
-				guardFile,
-			],
-			{ stdout: "pipe", stderr: "pipe" },
-		);
-		try {
-			const reader = breaker.stdout.getReader();
-			try {
-				const ready = await reader.read();
-				expect(new TextDecoder().decode(ready.value)).toContain("ready");
-			} finally {
-				reader.releaseLock();
-			}
-			await writeFile(
-				lockFile,
-				JSON.stringify({
-					pid: breaker.pid,
-					hostname: hostname(),
-					createdAt: new Date().toISOString(),
-					token: "crashed-breaker",
-				}),
+					guardFile,
+				],
+				{ stdout: "pipe", stderr: "pipe" },
 			);
-		} finally {
-			breaker.kill();
-			await breaker.exited;
-		}
-		const targets = ["198.51.100.21", "198.51.100.22", "198.51.100.23"];
-		const results = await Promise.all(
-			targets.map((target) =>
-				runCliProcess({
-					args: [
-						"devices",
-						"add",
-						target,
-						"--user",
-						"racer",
-						"--cdb-file",
-						cdbPath,
-						"--json",
-					],
-				}),
-			),
-		);
-		for (const result of results) {
-			expect(result.stderrText).toBe("");
-			expect(result.exitCode).toBe(0);
-		}
-		expect((await targetsIn(cdbPath)).sort()).toEqual(
-			[...before, ...targets].sort(),
-		);
-		expect(await Bun.file(lockFile).exists()).toBe(false);
-		expect(await Bun.file(guardFile).exists()).toBe(true);
-	}, 30_000);
+			try {
+				const reader = breaker.stdout.getReader();
+				try {
+					const ready = await reader.read();
+					expect(new TextDecoder().decode(ready.value)).toContain("ready");
+				} finally {
+					reader.releaseLock();
+				}
+				await writeFile(
+					lockFile,
+					JSON.stringify({
+						format: 2,
+						holder: {
+							pid: breaker.pid,
+							hostname: hostname(),
+							pidScope: winBoxCdbLockPidScope(),
+							createdAt: new Date().toISOString(),
+							token: "crashed-breaker",
+						},
+					}),
+				);
+			} finally {
+				breaker.kill();
+				await breaker.exited;
+			}
+			const targets = ["198.51.100.21", "198.51.100.22", "198.51.100.23"];
+			const results = await Promise.all(
+				targets.map((target) =>
+					runCliProcess({
+						args: [
+							"devices",
+							"add",
+							target,
+							"--user",
+							"racer",
+							"--cdb-file",
+							cdbPath,
+							"--json",
+						],
+					}),
+				),
+			);
+			for (const result of results) {
+				expect(result.stderrText).toBe("");
+				expect(result.exitCode).toBe(0);
+			}
+			expect((await targetsIn(cdbPath)).sort()).toEqual(
+				[...before, ...targets].sort(),
+			);
+			expect(await Bun.file(lockFile).exists()).toBe(false);
+			expect(await Bun.file(guardFile).exists()).toBe(true);
+		},
+		30_000,
+	);
 });

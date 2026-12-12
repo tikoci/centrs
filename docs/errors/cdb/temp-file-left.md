@@ -8,7 +8,8 @@ does not count it, and `devices encrypt` does not touch it.
 
 This can happen only on the write that creates a new CDB (the first
 `devices add` or `discover --save` at the default path, #690). That write
-publishes the temp file under the CDB's name without replacing anything, then
+publishes the temp file under the CDB's name without replacing anything (a
+hard link, or a checked rename on a filesystem without hard links), then
 removes the temp name. On Windows another process (often antivirus) can hold
 the name for a moment; centrs retries before warning.
 

@@ -54,8 +54,11 @@ Record mutations and encryption conversion use a cross-process lock and check
 the revision loaded by the caller before writing (#581). High-level library
 mutations reject stale `LoadedCdb` snapshots with `cdb/conflict`. The low-level
 `writeWinBoxCdb()` enables locking and revision checks only when supplied with
-`expectedRevision`; omitting it skips both protections. `devices init` instead
-uses atomic no-clobber creation. CLI/MCP add, set and remove operations and
+`expectedRevision`; omitting it skips both protections. `devices init` takes the
+same lock and never replaces a CDB created by another centrs writer. With hard
+links that creation is atomic; on a filesystem without them (FAT, exFAT, some
+SMB shares) it is a check just before the rename, so a writer that skips the
+lock can still land in between. CLI/MCP add, set and remove operations and
 `discover --save` reload and retry conflicting mutations. Lock contention
 beyond 10 seconds fails `cdb/locked`. These protections prevent lost updates
 between cooperating centrs writers; backups retain two prior versions by

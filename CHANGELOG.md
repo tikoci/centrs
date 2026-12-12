@@ -141,6 +141,32 @@ publish `0.2.0-next.<run_number>` to `@next`; `@latest` stays on 0.1.10.
 
 ### Fixed
 
+- **A CDB on a USB stick or SMB share can be written** (#698). FAT and exFAT
+  (and some SMB shares) have no hard links, and every CDB write needed one:
+  `devices init` failed `cdb/create-failed`, and `add`/`set`/`remove` and
+  `discover --save` failed at the lock with a bare `EPERM` reported as
+  `input/invalid-command`. The lock now falls back to an exclusive create, and
+  a write that creates the CDB checks under the lock, then renames.
+  `devices init` now takes the lock too. `cdb/lock-unsupported` is left for a
+  filesystem that cannot do an exclusive create either. On FAT and exFAT, file
+  modes come from the mount, so the CDB is world-readable under the usual
+  `fmask=0022`: mount with `fmask=0077` or encrypt it.
+
+- **A live CDB lock is no longer broken from another container** (#703).
+  Recovery broke a lock whose holder recorded this hostname and whose pid was
+  not running here. Two containers, or two hosts, can share a hostname and a
+  CDB path without seeing each other's pids, so one could break the other's
+  live lock and lose a change. The lock now records where its pid can be
+  checked: on Linux the boot id and the PID namespace, on macOS the boot
+  session UUID. A lock is broken only when that matches too. Windows has no
+  such identity (process-isolated containers share a hostname and a boot), so
+  a lock left there by a crash is never broken automatically. Neither is one
+  left by centrs 0.1.10. `cdb/locked` names the file to delete once every
+  writer that shares the CDB has stopped. The lock file moves to a new shape
+  (`{"format":2,"holder":{…}}`) that 0.1.10 reads as unreadable, so a 0.1.10
+  writer never breaks a current writer's lock. Two 0.1.10 writers can still
+  break each other's: upgrade every writer that shares a CDB to rely on this.
+
 - **Directories centrs creates for its files are `0700`** (#689), whatever the
   umask. Under RouterOS `/container/shell` (umask 0000), `~/.config` and
   `~/.config/tikoci` used to come out world-writable. A directory that already
