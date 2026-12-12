@@ -63,7 +63,7 @@ export const errorCatalog: readonly ErrorCatalogEntry[] = [
 	{
 		code: "cdb/created",
 		summary:
-			"No CDB was at the default path, so centrs created an empty one there (warning).",
+			"No CDB was at the default path, so the first write created one there (warning).",
 	},
 	{
 		code: "cdb/decrypt-failed",

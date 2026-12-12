@@ -199,11 +199,18 @@ describe("CDB key from a file", () => {
 		expect(error.context).toMatchObject({ path: keyFile });
 	});
 
-	test("a missing key file with an open or absent CDB is a warning, not an error", async () => {
+	test("a missing key file is quiet on an absent CDB and a warning on an open one", async () => {
 		const dir = await sandbox();
 		const missing = join(dir, "not-mounted");
 		const env = { HOME: dir, CENTRS_CDB_PASSWORD_FILE: missing };
-		// Absent default CDB: created open, and the run succeeds.
+		// Absent default CDB: an empty read that writes nothing and needs no
+		// key yet (#690). The first write would need it.
+		const absent = await loadCdb({ env });
+		expect(absent.revision).toBe("absent");
+		expect(absent.warnings).toEqual([]);
+		expect(await Bun.file(join(dir, ".config")).exists()).toBe(false);
+		// Open default CDB: the missing file is named, not read.
+		await initCdb({ env: { HOME: dir } });
 		const created = await loadCdb({ env });
 		expect(created.encrypted).toBe(false);
 		const warning = created.warnings.find(

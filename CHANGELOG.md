@@ -36,6 +36,15 @@ publish `0.2.0-next.<run_number>` to `@next`; `@latest` stays on 0.1.10.
 
 ### Changed
 
+- **A read no longer creates the default CDB** (#690). With no file at
+  `~/.config/tikoci/winbox.cdb`, `devices list`, target resolution and every
+  other read see an empty CDB and write nothing; before, they created an empty
+  open CDB there (`cdb/created`), even with `CENTRS_CDB_PASSWORD_FILE` set, so
+  later `devices add` records went into a plaintext file. The first mutation
+  (`devices add`, `discover --save`) now creates it, encrypted with the
+  configured CDB key (value, env or file) when there is one, and warns
+  `cdb/created` with `context.encrypted`. `devices init` is unchanged.
+
 - **A machine with no verified SSH key can now be fixed in place.**
   quickchr 0.10 adds `quickchr set <name> --secure-login`, which gives a
   running machine the managed `quickchr` user and key. When the quickchr
@@ -129,6 +138,17 @@ publish `0.2.0-next.<run_number>` to `@next`; `@latest` stays on 0.1.10.
   `discover` envelope or `MndpNeighbor` must move to the new fields.
 
 ### Fixed
+
+- **Directories centrs creates for its files are `0700`** (#689), whatever the
+  umask. Under RouterOS `/container/shell` (umask 0000), `~/.config` and
+  `~/.config/tikoci` used to come out world-writable. A directory that already
+  exists keeps its mode.
+
+- **`execute` runs `/console/inspect` without `--yes`** (#688), at the top
+  level, in the space-separated spelling and inside `[ … ]`. It was
+  classified write-shaped (`usage/confirmation-required`). Only the exact
+  `/console/inspect` path is read-only; a bare `inspect` stays gated, and
+  `file=` still makes any command a write.
 
 - `explain` warns on an unknown or ambiguous command inside `[ … ]` (#572),
   the same `explain/canonicalizer/unresolved-statement` or

@@ -325,7 +325,9 @@ handling, and the atomic write strategy live in `commands/devices/README.md` —
 `devices` is the registry command and the CDB's only writer. Every CDB mutation
 is checked against the revision it was loaded from, under a cross-process lock:
 a stale snapshot is refused with `cdb/conflict`, never two successes with one
-change lost (#581).
+change lost (#581). **A read never creates a CDB** (#690): a missing default
+CDB reads as empty, and the first mutation creates it, encrypted when a CDB key
+is configured, so a key the user set is never silently skipped.
 
 #### Default-device record (`__default__`)
 

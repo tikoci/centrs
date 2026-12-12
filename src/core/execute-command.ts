@@ -107,6 +107,13 @@ export function isWriteShaped(command: CanonicalExecuteCommand): boolean {
 		if (isBareMenuNavigation(command)) {
 			return false;
 		}
+		if (
+			READ_ONLY_MENU_COMMANDS.has(
+				`${command.path}/${command.verb}`.toLowerCase(),
+			)
+		) {
+			return false;
+		}
 		return !READ_ONLY_EXECUTE_VERBS.has(command.verb.toLowerCase());
 	}
 	return scriptContainsWriteShapedCommand(command.input);
@@ -217,6 +224,19 @@ const READ_ONLY_EXECUTE_VERBS: ReadonlySet<string> = new Set([
 	"sniff",
 	"torch",
 	"traceroute",
+]);
+
+/**
+ * Read-only commands named by their full path, for a verb that is only safe in
+ * one menu. `/console/inspect` reads the command tree for every `request=`
+ * (`child`, `syntax`, `completion`, `highlight`, `self`) and changes no
+ * configuration (`/export verbose` is identical before and after all five,
+ * CHR 7.25.3, #688);
+ * centrs's own preflight runs it on every validation. A bare `inspect` stays
+ * gated, so a future `inspect` command elsewhere does not inherit this.
+ */
+const READ_ONLY_MENU_COMMANDS: ReadonlySet<string> = new Set([
+	"/console/inspect",
 ]);
 
 /** Known mutators disambiguate the space-separated CLI spelling from a menu. */
@@ -499,8 +519,14 @@ function commandWords(head: string, following: readonly string[]): string[] {
 function isReadOnlyCommand(words: readonly string[]): boolean {
 	const head = words[0] ?? "";
 	if (head.startsWith(":")) return READ_ONLY_SCRIPT_DIRECTIVES.has(head);
-	const verb = words[menuDepth(words)];
-	return verb !== undefined && READ_ONLY_EXECUTE_VERBS.has(verb.toLowerCase());
+	const depth = menuDepth(words);
+	const verb = words[depth];
+	if (verb === undefined) return false;
+	const fullPath = `/${words.slice(0, depth + 1).join("/")}`.toLowerCase();
+	return (
+		READ_ONLY_MENU_COMMANDS.has(fullPath) ||
+		READ_ONLY_EXECUTE_VERBS.has(verb.toLowerCase())
+	);
 }
 
 function menuDepth(words: readonly string[]): number {

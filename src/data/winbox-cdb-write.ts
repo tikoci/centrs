@@ -30,7 +30,6 @@ import { constants as fsConstants } from "node:fs";
 import {
 	chmod,
 	copyFile,
-	mkdir,
 	open,
 	readdir,
 	rename,
@@ -38,6 +37,7 @@ import {
 	unlink,
 } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
+import { mkdirPrivate } from "./private-dir.ts";
 import {
 	encodeOpenWinBoxCdb,
 	encryptWinBoxCdb,
@@ -166,7 +166,7 @@ export async function writeWinBoxCdb(
 	if (expected === undefined) {
 		return writeUnlocked(target, records, options);
 	}
-	await mkdir(dirname(target), { recursive: true });
+	await mkdirPrivate(dirname(target));
 	return withWinBoxCdbLock(
 		target,
 		async () => {
@@ -186,7 +186,7 @@ async function writeUnlocked(
 	const retention =
 		options.backupRetention ?? WINBOX_CDB_DEFAULT_BACKUP_RETENTION;
 	const dir = dirname(target);
-	await mkdir(dir, { recursive: true });
+	await mkdirPrivate(dir);
 
 	const bytes = options.encryptWith
 		? encryptWinBoxCdb(

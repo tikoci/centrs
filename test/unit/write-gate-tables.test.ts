@@ -277,6 +277,39 @@ describe("api: POST /console/inspect is a read (#458)", () => {
 	});
 });
 
+describe("execute: /console/inspect is a read (#688)", () => {
+	test("the structured command, with every request=, needs no --yes", () => {
+		for (const request of [
+			"child",
+			"syntax",
+			"completion",
+			"highlight",
+			"self",
+		]) {
+			expect(writes(`/console/inspect request=${request} path=app,set`)).toBe(
+				false,
+			);
+		}
+	});
+
+	test("inside [ … ] and in the space-separated spelling", () => {
+		expect(
+			writes(":put [/console/inspect request=child path=app,set as-value]"),
+		).toBe(false);
+		expect(writes("/console inspect request=child path=ip")).toBe(false);
+	});
+
+	test("only the exact path is read-only; other inspect spellings stay writes", () => {
+		expect(writes("inspect request=child")).toBe(true);
+		expect(writes("/ip/inspect")).toBe(true);
+		expect(writes("/console/clear-history")).toBe(true);
+	});
+
+	test("an output file still makes it a write", () => {
+		expect(writes("/console/inspect request=child file=out")).toBe(true);
+	});
+});
+
 describe("parentheses are expressions, not commands (PR #483)", () => {
 	// CHR 7.26beta1: `:parse` reads `(:serialize … file-n=x)` as the variable
 	// `$:serialize` with comparisons, and neither `( … )` nor `"$( … )"` creates

@@ -416,6 +416,18 @@ is no `update`.
   `cdb/file-exists` warning and writes nothing. An explicit path is created only
   by `init`; every other subcommand reports `cdb/not-found` for it (typo
   protection), and that error names `init`.
+- **A read never creates a CDB** (#690). A missing CDB at the default path
+  reads as empty (`list` gives `tip/no-devices`), and nothing is written. The
+  first mutation (`add`, or `discover --save`) creates it with mode `0600`,
+  encrypted with the configured CDB key when one is given (value, env or
+  file), and warns `cdb/created` with `context.encrypted`. A configured key
+  that cannot give a password refuses that first write
+  (`cdb/password-unavailable`) and creates nothing; a directory centrs cannot
+  write is `cdb/create-failed`.
+- **Directories centrs creates are `0700`** (#689): each level of the CDB's
+  (and `centrs.env`'s) directory that did not exist is created `0700`
+  whatever the umask, which is 0000 under RouterOS `/container/shell`. An
+  existing directory keeps its mode.
 - `list` (alias `print`) shows resolved targets, their record type, group, and
   a one-line provenance summary. Each row carries the `identity=`/`mac=`/`ip=`
   lookup keys it resolves by (when set), so one call maps names to records. No
