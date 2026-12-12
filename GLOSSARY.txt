@@ -861,6 +861,10 @@ pids
 EOPNOTSUPP # operating-system error: the requested operation is not supported
 ENOSYS # operating-system error: the requested function is not implemented
 NTFS # Windows filesystem supporting the hard links used by the CDB lock
+# CDB on a filesystem without hard links (#698)
+vfat # Linux name of the FAT filesystem driver; `link()` fails EPERM there
+exfat # Linux exFAT filesystem driver; no hard links, `link()` fails EPERM
+fmask # FAT/exFAT mount option: the permission mask every file gets
 # Dotenv guard (#666): environment variables the OS always sets, kept on re-launch
 SYSTEMROOT # Windows system directory variable
 WINDIR # Windows directory variable

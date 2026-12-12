@@ -141,6 +141,17 @@ publish `0.2.0-next.<run_number>` to `@next`; `@latest` stays on 0.1.10.
 
 ### Fixed
 
+- **A CDB on a USB stick or SMB share can be written** (#698). FAT and exFAT
+  (and some SMB shares) have no hard links, and every CDB write needed one:
+  `devices init` failed `cdb/create-failed`, and `add`/`set`/`remove` and
+  `discover --save` failed at the lock with a bare `EPERM` reported as
+  `input/invalid-command`. The lock now falls back to an exclusive create, and
+  a write that creates the CDB checks under the lock, then renames.
+  `devices init` now takes the lock too. `cdb/lock-unsupported` is left for a
+  filesystem that cannot do an exclusive create either. On FAT and exFAT, file
+  modes come from the mount, so the CDB is world-readable under the usual
+  `fmask=0022`: mount with `fmask=0077` or encrypt it.
+
 - **Directories centrs creates for its files are `0700`** (#689), whatever the
   umask. Under RouterOS `/container/shell` (umask 0000), `~/.config` and
   `~/.config/tikoci` used to come out world-writable. A directory that already

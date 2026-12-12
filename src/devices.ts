@@ -1,7 +1,5 @@
-import { randomUUID } from "node:crypto";
-import { link, open, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import type {
 	CentrsEnvelope,
 	CentrsSuccessEnvelope,
@@ -12,15 +10,12 @@ import type {
 	Tip,
 } from "./core/envelope.ts";
 import { buildTip as tip } from "./core/envelope.ts";
-import { mkdirPrivate } from "./data/private-dir.ts";
 import {
 	buildWinBoxCdbEntryRecord,
 	decodeWinBoxCdbEntries,
 	decodeWinBoxCdbEntry,
 	decryptWinBoxCdb,
 	type EncryptedWinBoxCdbFile,
-	encodeOpenWinBoxCdb,
-	encryptWinBoxCdb,
 	parseWinBoxCdb,
 	type WinBoxCdbEntry,
 	type WinBoxCdbField,
@@ -37,6 +32,7 @@ import {
 } from "./data/winbox-cdb-lock.ts";
 import {
 	type WriteWinBoxCdbOptions,
+	type WriteWinBoxCdbResult,
 	writeWinBoxCdb,
 } from "./data/winbox-cdb-write.ts";
 import { parseDeviceRecord } from "./devices-schema.ts";
@@ -301,52 +297,30 @@ function cdbPasswordWhere(settings: DevicesSettings): string {
 const CDB_PASSWORD_SOURCES =
 	"--cdb-password, --cdb-password-file, CENTRS_CDB_PASSWORD or CENTRS_CDB_PASSWORD_FILE";
 
-function isAlreadyExistsError(cause: unknown): boolean {
-	return (
-		typeof cause === "object" &&
-		cause !== null &&
-		(cause as { code?: unknown }).code === "EEXIST"
-	);
-}
-
 /**
- * Create an empty CDB at `path` without clobbering an existing file.
- * The bytes are written to a private temp file first and then hard-linked
- * into place: `link` fails with EEXIST instead of replacing, and `path` never
- * exists half-written, so a concurrent creator that loses the race reads a
- * complete CDB (#382 review). Returns false when `link` found a CDB already
- * there (another process created it). Only `link`'s EEXIST means that: a
- * recursive `mkdir` also reports EEXIST when a path component is a regular
- * file. Mode `0o600` keeps the CDB (device credentials) unreadable by other
- * local users instead of falling back to the process umask default.
+ * Create an empty CDB at `path` without clobbering an existing file. It is an
+ * ordinary first write: it takes the CDB lock, so it waits for (and cannot
+ * race) a centrs mutation creating the same file, and publishes the way that
+ * write does, never half-written and never over a file that appeared meanwhile,
+ * with or without hard links (#698). Mode `0o600` keeps the CDB (device
+ * credentials) unreadable by other local users. Resolves `undefined` when a CDB
+ * was already there; otherwise the write result, whose `leftoverTempPath` names
+ * a temp file that could not be removed.
  */
 async function createEmptyCdbNoClobber(
 	path: string,
 	password?: string,
-): Promise<boolean> {
-	await mkdirPrivate(dirname(path));
-	const tempPath = `${path}.init.${randomUUID()}`;
-	const handle = await open(tempPath, "wx", 0o600);
+): Promise<WriteWinBoxCdbResult | undefined> {
 	try {
-		try {
-			await handle.chmod(0o600);
-			const bytes = encodeOpenWinBoxCdb([]);
-			await handle.write(
-				password === undefined ? bytes : encryptWinBoxCdb(bytes, password),
-			);
-			await handle.sync();
-		} finally {
-			await handle.close();
-		}
-		await link(tempPath, path);
-		return true;
+		return await writeWinBoxCdb(path, [], {
+			expectedRevision: WINBOX_CDB_ABSENT_REVISION,
+			...(password !== undefined ? { encryptWith: { password } } : {}),
+		});
 	} catch (error) {
-		if (isAlreadyExistsError(error)) {
-			return false;
+		if (error instanceof CentrsError && error.code === "cdb/conflict") {
+			return undefined;
 		}
 		throw error;
-	} finally {
-		await unlink(tempPath);
 	}
 }
 
@@ -416,13 +390,16 @@ export async function initCdb(
 	if (await Bun.file(cdbFile).exists()) {
 		return existingResult();
 	}
-	let created: boolean;
+	let created: WriteWinBoxCdbResult | undefined;
 	try {
 		created = await createEmptyCdbNoClobber(
 			cdbFile,
 			options.encrypt ? settings.cdbPassword.value : undefined,
 		);
 	} catch (cause) {
+		// A lock timeout keeps its own code; a filesystem error is a create
+		// failure.
+		if (cause instanceof CentrsError) throw cause;
 		throw new CentrsError({
 			code: "cdb/create-failed",
 			summary: `Could not create a CDB at ${cdbFile}.`,
@@ -432,8 +409,16 @@ export async function initCdb(
 			cause,
 		});
 	}
-	if (!created) {
+	if (created === undefined) {
 		return existingResult();
+	}
+	// A key given to a plain `init` is unused, as on an open-CDB load.
+	const warnings: DevicesWarning[] =
+		!options.encrypt && settings.cdbPassword.provided
+			? [cdbPasswordNotNeeded(settings)]
+			: [];
+	if (created.leftoverTempPath !== undefined) {
+		warnings.push(tempFileLeftWarning(cdbFile, created.leftoverTempPath));
 	}
 	return {
 		ok: true,
@@ -443,13 +428,18 @@ export async function initCdb(
 			encrypted: options.encrypt === true,
 			recordCount: 0,
 		},
-		// A key given to a plain `init` is unused, as on an open-CDB load.
-		warnings:
-			!options.encrypt && settings.cdbPassword.provided
-				? [cdbPasswordNotNeeded(settings)]
-				: [],
+		warnings,
 		tips: [],
 		meta: devicesMeta("init", settings),
+	};
+}
+
+/** `cdb/temp-file-left`: a write succeeded, but its temp file is still there. */
+function tempFileLeftWarning(cdbFile: string, path: string): DevicesWarning {
+	return {
+		code: "cdb/temp-file-left",
+		message: `The CDB was written, but its temp file ${path} could not be removed. It holds the same records, credentials included: delete it.`,
+		context: { cdbFile, path },
 	};
 }
 
@@ -1736,14 +1726,10 @@ async function persistRecords(
 			? createdWarnings
 			: [
 					...createdWarnings,
-					{
-						code: "cdb/temp-file-left",
-						message: `The CDB was written, but its temp file ${written.leftoverTempPath} could not be removed. It holds the same records, credentials included: delete it.`,
-						context: {
-							cdbFile: cdb.settings.cdbFile.value,
-							path: written.leftoverTempPath,
-						},
-					},
+					tempFileLeftWarning(
+						cdb.settings.cdbFile.value,
+						written.leftoverTempPath,
+					),
 				];
 	const data: DevicesMutationData = {
 		action,
