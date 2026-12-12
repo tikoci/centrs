@@ -24,7 +24,7 @@
  * inode would let two breakers lock different files.
  *
  * A lock is broken only when its holder recorded this host and this pid scope
- * ({@link winBoxCdbLockPidScope}) and that pid is no longer running — never by
+ * (`winBoxCdbLockPidScope`) and that pid is no longer running — never by
  * age, since re-encrypting a large CDB can be slow. A hostname alone does not
  * prove the pid is visible here: two containers can share a hostname and a
  * volume but not a PID namespace (#703).
@@ -70,9 +70,9 @@ export interface WinBoxCdbLockHolder {
 	/** Random per-acquisition token; release only removes a lock it owns. */
 	token: string;
 	/**
-	 * Where `pid` can be checked ({@link winBoxCdbLockPidScope}). Absent when
-	 * the holder could not tell, or was written by centrs 0.1.10; such a lock
-	 * is never broken automatically.
+	 * Where `pid` can be checked (`winBoxCdbLockPidScope`). Absent when the
+	 * holder could not tell, or was written by centrs 0.1.10; such a lock is
+	 * never broken automatically.
 	 */
 	pidScope?: string;
 }
@@ -83,7 +83,7 @@ export interface WinBoxCdbLockOptions {
 	/** Test seams: identity of this process and the liveness probe. */
 	pid?: number;
 	hostname?: string;
-	/** Test seam for {@link winBoxCdbLockPidScope}; `null` means none. */
+	/** Test seam for this process's pid scope; `null` means none. */
 	pidScope?: string | null;
 	isProcessAlive?: (pid: number) => boolean;
 }
@@ -95,10 +95,12 @@ let cachedPidScope: string | null | undefined;
  * that is not running here is really dead (#703). Linux containers can share a
  * hostname and a volume but not a PID namespace, so on Linux the scope is the
  * boot id (distinct per host and per boot; `/proc/sys/kernel/random/boot_id`)
- * plus the PID namespace (`/proc/self/ns/pid`). macOS and Windows have no PID
- * namespaces; there the platform name is enough, so the hostname rule holds as
- * before. Elsewhere, or when `/proc` cannot be read, there is no scope and a
- * lock this process leaves behind must be deleted by hand.
+ * plus the PID namespace (`/proc/self/ns/pid`). macOS has no PID namespaces,
+ * so its boot session UUID (`sysctl kern.bootsessionuuid`, random per boot)
+ * tells hosts with the same hostname apart. Windows has no identity centrs can
+ * read that tells process-isolated containers apart, so there is no scope
+ * there. Without a scope (Windows, other platforms, or an identity that cannot
+ * be read), a lock this process leaves behind must be deleted by hand.
  */
 export function winBoxCdbLockPidScope(): string | undefined {
 	if (cachedPidScope === undefined) {
@@ -108,8 +110,8 @@ export function winBoxCdbLockPidScope(): string | undefined {
 }
 
 function readPidScope(): string | null {
-	if (process.platform === "darwin" || process.platform === "win32") {
-		return process.platform;
+	if (process.platform === "darwin") {
+		return readDarwinPidScope();
 	}
 	if (process.platform !== "linux") {
 		return null;
@@ -121,6 +123,19 @@ function readPidScope(): string | null {
 		).trim();
 		const namespace = readlinkSync("/proc/self/ns/pid");
 		return bootId && namespace ? `linux:${bootId}:${namespace}` : null;
+	} catch {
+		return null;
+	}
+}
+
+function readDarwinPidScope(): string | null {
+	try {
+		const result = Bun.spawnSync(
+			["/usr/sbin/sysctl", "-n", "kern.bootsessionuuid"],
+			{ stdout: "pipe", stderr: "ignore" },
+		);
+		const uuid = result.success ? result.stdout.toString().trim() : "";
+		return /^[0-9A-Fa-f-]{36}$/.test(uuid) ? `darwin:${uuid}` : null;
 	} catch {
 		return null;
 	}
@@ -301,7 +316,7 @@ async function tryCreateLock(
 	lockPath: string,
 	holder: WinBoxCdbLockHolder,
 ): Promise<boolean> {
-	const contents = `${JSON.stringify(holder)}\n`;
+	const contents = serializeLockHolder(holder);
 	const tempPath = `${lockPath}.${holder.token}.tmp`;
 	await writeFile(tempPath, contents, { mode: LOCK_MODE });
 	try {
@@ -387,6 +402,18 @@ async function ensureLockMode(
 	}
 }
 
+/**
+ * The lock record is `{ "format": 2, "holder": { … } }`. centrs 0.1.10 wrote
+ * the holder fields at the top level and recovered on a hostname match alone,
+ * so it must not be able to read a newer record: it reads this shape as
+ * unreadable and never breaks it, even from another PID namespace (#703).
+ */
+const LOCK_FORMAT = 2;
+
+function serializeLockHolder(holder: WinBoxCdbLockHolder): string {
+	return `${JSON.stringify({ format: LOCK_FORMAT, holder })}\n`;
+}
+
 /** Parsed holder, `undefined` when unreadable, `"gone"` when released meanwhile. */
 async function readLockHolder(
 	lockPath: string,
@@ -397,24 +424,55 @@ async function readLockHolder(
 	} catch (error) {
 		return errorCode(error) === "ENOENT" ? "gone" : undefined;
 	}
+	let value: unknown;
 	try {
-		const value = JSON.parse(text) as Partial<WinBoxCdbLockHolder>;
-		if (
-			typeof value.pid === "number" &&
-			Number.isSafeInteger(value.pid) &&
-			value.pid > 0 &&
-			typeof value.hostname === "string" &&
-			typeof value.createdAt === "string" &&
-			typeof value.token === "string" &&
-			value.token.length > 0 &&
-			(value.pidScope === undefined || typeof value.pidScope === "string")
-		) {
-			return value as WinBoxCdbLockHolder;
-		}
+		value = JSON.parse(text);
 	} catch {
-		// Fall through: an unparseable lock is never broken automatically.
+		// An unparseable lock is never broken automatically.
+		return undefined;
 	}
-	return undefined;
+	if (typeof value !== "object" || value === null) {
+		return undefined;
+	}
+	const record = value as { format?: unknown; holder?: unknown };
+	if (record.format === LOCK_FORMAT) {
+		return parseHolderFields(record.holder, true);
+	}
+	// A centrs 0.1.10 record: its scope is unknown, whatever it says.
+	return record.format === undefined
+		? parseHolderFields(value, false)
+		: undefined;
+}
+
+function parseHolderFields(
+	value: unknown,
+	withScope: boolean,
+): WinBoxCdbLockHolder | undefined {
+	if (typeof value !== "object" || value === null) {
+		return undefined;
+	}
+	const fields = value as Partial<Record<keyof WinBoxCdbLockHolder, unknown>>;
+	if (
+		typeof fields.pid !== "number" ||
+		!Number.isSafeInteger(fields.pid) ||
+		fields.pid <= 0 ||
+		typeof fields.hostname !== "string" ||
+		typeof fields.createdAt !== "string" ||
+		typeof fields.token !== "string" ||
+		fields.token.length === 0 ||
+		(fields.pidScope !== undefined && typeof fields.pidScope !== "string")
+	) {
+		return undefined;
+	}
+	return {
+		pid: fields.pid,
+		hostname: fields.hostname,
+		createdAt: fields.createdAt,
+		token: fields.token,
+		...(withScope && typeof fields.pidScope === "string"
+			? { pidScope: fields.pidScope }
+			: {}),
+	};
 }
 
 /**
@@ -484,12 +542,12 @@ function lockedError(
 		holder !== undefined &&
 		holder.hostname === self.hostname &&
 		(holder.pidScope === undefined || holder.pidScope !== self.pidScope)
-			? " This lock was written by an older centrs or from another container or host with the same hostname, so whether its holder is still running cannot be checked from here and it is never removed automatically."
+			? " Its holder recorded this hostname, but whether it is still running cannot be checked from here: it may be in another container or on another host with the same hostname, or the lock was written by centrs 0.1.10 or on a platform without a pid scope (Windows). Such a lock is never removed automatically."
 			: "";
 	return new CentrsError({
 		code: "cdb/locked",
 		summary: `Another writer holds the CDB lock for ${target} (${who}); gave up after ${timeoutMs} ms.`,
-		remediation: `Retry once the other centrs command finishes. If no centrs process is running, the lock is left over from a crash: delete ${lockPath} and retry.${unchecked}`,
+		remediation: `Retry once the other centrs command finishes. If no centrs writer that uses this CDB is running, on this machine or on any other host or container that shares the file, the lock is left over from a crash: delete ${lockPath} and retry.${unchecked}`,
 		context: {
 			cdbFile: target,
 			lockFile: lockPath,

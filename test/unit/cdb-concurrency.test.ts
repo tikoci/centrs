@@ -72,6 +72,10 @@ function record(target: string) {
 }
 
 const fastLock = { timeoutMs: 150 };
+/** A pid scope for recovery tests that must not depend on the host platform. */
+const TEST_SCOPE = "test:same-scope";
+/** A lock file as this centrs writes it (#703). */
+const lockRecord = (holder: object) => JSON.stringify({ format: 2, holder });
 
 /** Make every `link()` fail with `code`, as on a filesystem without hard links. */
 function failLink(code: string) {
@@ -391,16 +395,17 @@ describe("withWinBoxCdbLock", () => {
 		const lockFile = winBoxCdbLockPath(cdbFile);
 		await writeFile(
 			lockFile,
-			JSON.stringify({
+			lockRecord({
 				pid: 4242,
 				hostname: hostname(),
-				pidScope: winBoxCdbLockPidScope(),
+				pidScope: TEST_SCOPE,
 				createdAt: "2026-11-05T00:00:00.000Z",
 				token: "crashed",
 			}),
 		);
 		const ran = await withWinBoxCdbLock(cdbFile, async () => "ran", {
 			...fastLock,
+			pidScope: TEST_SCOPE,
 			isProcessAlive: (pid) => pid !== 4242,
 		});
 		expect(ran).toBe("ran");
@@ -412,10 +417,10 @@ describe("withWinBoxCdbLock", () => {
 		const lockFile = winBoxCdbLockPath(cdbFile);
 		await writeFile(
 			lockFile,
-			JSON.stringify({
+			lockRecord({
 				pid: 4242,
 				hostname: hostname(),
-				pidScope: winBoxCdbLockPidScope(),
+				pidScope: TEST_SCOPE,
 				createdAt: new Date().toISOString(),
 				token: "crashed",
 			}),
@@ -432,7 +437,11 @@ describe("withWinBoxCdbLock", () => {
 						await Bun.sleep(10);
 						inside -= 1;
 					},
-					{ timeoutMs: 3000, isProcessAlive: (pid) => pid !== 4242 },
+					{
+						timeoutMs: 3000,
+						pidScope: TEST_SCOPE,
+						isProcessAlive: (pid) => pid !== 4242,
+					},
 				),
 			),
 		);
@@ -443,10 +452,10 @@ describe("withWinBoxCdbLock", () => {
 	test("a busy recovery guard respects the timeout and a later attempt can recover", async () => {
 		const { cdbFile } = await sandbox();
 		const lockFile = winBoxCdbLockPath(cdbFile);
-		const dead = JSON.stringify({
+		const dead = lockRecord({
 			pid: 4242,
 			hostname: hostname(),
-			pidScope: winBoxCdbLockPidScope(),
+			pidScope: TEST_SCOPE,
 			createdAt: new Date().toISOString(),
 			token: "crashed",
 		});
@@ -455,6 +464,7 @@ describe("withWinBoxCdbLock", () => {
 		guard.run("BEGIN IMMEDIATE");
 		const options = {
 			...fastLock,
+			pidScope: TEST_SCOPE,
 			isProcessAlive: (pid: number) => pid !== 4242,
 		};
 		try {
@@ -476,28 +486,32 @@ describe("withWinBoxCdbLock", () => {
 		const dead = {
 			pid: 4242,
 			hostname: hostname(),
-			pidScope: winBoxCdbLockPidScope(),
+			pidScope: TEST_SCOPE,
 			createdAt: new Date().toISOString(),
 			token: "dead",
 		};
 		const live = { ...dead, pid: 4243, token: "new-live-holder" };
-		await writeFile(lockFile, JSON.stringify(dead));
+		await writeFile(lockFile, lockRecord(dead));
 		let replaced = false;
 		await expect(
 			withWinBoxCdbLock(cdbFile, async () => undefined, {
 				...fastLock,
+				pidScope: TEST_SCOPE,
 				isProcessAlive: (pid) => {
 					if (pid === dead.pid && !replaced) {
 						// Another breaker recovered D and a new writer acquired L
 						// between our first observation and taking the recovery mutex.
 						replaced = true;
-						writeFileSync(lockFile, JSON.stringify(live));
+						writeFileSync(lockFile, lockRecord(live));
 					}
 					return pid !== dead.pid;
 				},
 			}),
 		).rejects.toMatchObject({ code: "cdb/locked" });
-		expect(JSON.parse(await readFile(lockFile, "utf8"))).toEqual(live);
+		expect(JSON.parse(await readFile(lockFile, "utf8"))).toEqual({
+			format: 2,
+			holder: live,
+		});
 	});
 
 	describe("a dead pid is broken only in the same pid scope (#703)", () => {
@@ -508,27 +522,46 @@ describe("withWinBoxCdbLock", () => {
 			token: "elsewhere",
 			...(pidScope === undefined ? {} : { pidScope }),
 		});
-		const cases: Array<[string, string | undefined, string | null]> = [
-			["written by centrs 0.1.10 (no scope)", undefined, "linux:boot:pid:[1]"],
+		const SELF = "linux:boot:pid:[1]";
+		/** [label, lock file text, this process's scope] */
+		const cases: Array<[string, string, string | null]> = [
+			[
+				"written by centrs 0.1.10 (no scope)",
+				JSON.stringify(deadOnThisHost()),
+				SELF,
+			],
+			[
+				"in the 0.1.10 shape, whatever scope it claims",
+				JSON.stringify(deadOnThisHost(SELF)),
+				SELF,
+			],
 			[
 				"from another PID namespace",
-				"linux:boot:pid:[2]",
-				"linux:boot:pid:[1]",
+				lockRecord(deadOnThisHost("linux:boot:pid:[2]")),
+				SELF,
 			],
 			[
 				"from another host with this hostname",
-				"linux:other:pid:[1]",
-				"linux:boot:pid:[1]",
+				lockRecord(deadOnThisHost("linux:other:pid:[1]")),
+				SELF,
 			],
-			["when this process has no scope", "linux:boot:pid:[1]", null],
-			["when neither side has a scope", undefined, null],
+			[
+				"from a writer with no scope (Windows)",
+				lockRecord(deadOnThisHost()),
+				SELF,
+			],
+			[
+				"when this process has no scope",
+				lockRecord(deadOnThisHost(SELF)),
+				null,
+			],
+			["when neither side has a scope", lockRecord(deadOnThisHost()), null],
 		];
-		for (const [label, holderScope, selfScope] of cases) {
+		for (const [label, text, selfScope] of cases) {
 			test(`a lock ${label} times out and is kept`, async () => {
 				const { cdbFile } = await sandbox();
 				const lockFile = winBoxCdbLockPath(cdbFile);
-				const holder = deadOnThisHost(holderScope);
-				await writeFile(lockFile, JSON.stringify(holder));
+				await writeFile(lockFile, text);
 				const error = await withWinBoxCdbLock(cdbFile, async () => undefined, {
 					...fastLock,
 					pidScope: selfScope,
@@ -538,38 +571,51 @@ describe("withWinBoxCdbLock", () => {
 					code: "cdb/locked",
 					context: { lockFile, holder: { pid: 4242 } },
 				});
-				expect((error as { remediation: string }).remediation).toContain(
-					"never removed automatically",
-				);
-				expect(JSON.parse(await readFile(lockFile, "utf8"))).toEqual(holder);
+				const { remediation } = error as { remediation: string };
+				expect(remediation).toContain("never removed automatically");
+				expect(remediation).toContain("any other host or container");
+				expect(await readFile(lockFile, "utf8")).toBe(text);
 			});
 		}
 
 		test("the same scope and a dead pid is broken", async () => {
 			const { cdbFile } = await sandbox();
 			const lockFile = winBoxCdbLockPath(cdbFile);
-			await writeFile(
-				lockFile,
-				JSON.stringify(deadOnThisHost("linux:boot:pid:[1]")),
-			);
+			await writeFile(lockFile, lockRecord(deadOnThisHost(SELF)));
 			expect(
 				await withWinBoxCdbLock(cdbFile, async () => "ran", {
 					...fastLock,
-					pidScope: "linux:boot:pid:[1]",
+					pidScope: SELF,
 					isProcessAlive: () => false,
 				}),
 			).toBe("ran");
 			expect(await Bun.file(lockFile).exists()).toBe(false);
 		});
 
+		test("an unknown record format is never broken", async () => {
+			const { cdbFile } = await sandbox();
+			const lockFile = winBoxCdbLockPath(cdbFile);
+			const text = JSON.stringify({ format: 3, holder: deadOnThisHost(SELF) });
+			await writeFile(lockFile, text);
+			await expect(
+				withWinBoxCdbLock(cdbFile, async () => undefined, {
+					...fastLock,
+					pidScope: SELF,
+					isProcessAlive: () => false,
+				}),
+			).rejects.toMatchObject({ code: "cdb/locked" });
+			expect(await readFile(lockFile, "utf8")).toBe(text);
+		});
+
 		test("another host's lock does not get the same-hostname hint", async () => {
 			const { cdbFile } = await sandbox();
 			await writeFile(
 				winBoxCdbLockPath(cdbFile),
-				JSON.stringify({ ...deadOnThisHost(), hostname: "other-host" }),
+				lockRecord({ ...deadOnThisHost(SELF), hostname: "other-host" }),
 			);
 			const error = await withWinBoxCdbLock(cdbFile, async () => undefined, {
 				...fastLock,
+				pidScope: SELF,
 				isProcessAlive: () => false,
 			}).catch((caught: unknown) => caught);
 			expect(error).toMatchObject({ code: "cdb/locked" });
@@ -578,19 +624,24 @@ describe("withWinBoxCdbLock", () => {
 			);
 		});
 
-		test("a lock this process writes records its scope", async () => {
+		test("a lock this process writes records its scope where 0.1.10 cannot read it", async () => {
 			const { cdbFile } = await sandbox();
 			const recorded = await withWinBoxCdbLock(cdbFile, async () =>
 				JSON.parse(await readFile(winBoxCdbLockPath(cdbFile), "utf8")),
 			);
-			expect(recorded.pidScope).toBe(winBoxCdbLockPidScope());
+			// centrs 0.1.10 needs a top-level pid, so it reads this as unreadable.
+			expect(recorded.pid).toBeUndefined();
+			expect(recorded.format).toBe(2);
+			expect(recorded.holder.pid).toBe(process.pid);
+			expect(recorded.holder.pidScope).toBe(winBoxCdbLockPidScope());
 			if (process.platform === "linux") {
-				expect(recorded.pidScope).toMatch(/^linux:[0-9a-f-]{36}:pid:\[\d+\]$/);
-			} else if (
-				process.platform === "darwin" ||
-				process.platform === "win32"
-			) {
-				expect(recorded.pidScope).toBe(process.platform);
+				expect(recorded.holder.pidScope).toMatch(
+					/^linux:[0-9a-f-]{36}:pid:\[\d+\]$/,
+				);
+			} else if (process.platform === "darwin") {
+				expect(recorded.holder.pidScope).toMatch(/^darwin:[0-9A-Fa-f-]{36}$/);
+			} else {
+				expect(recorded.holder.pidScope).toBeUndefined();
 			}
 		});
 	});

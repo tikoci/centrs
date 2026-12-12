@@ -867,8 +867,9 @@ unchanged, no backup is written, and the foreign lock is left in place.
 
 ### 71. A lock left by a dead process on this host is recovered
 
-`$CDB.lock` holds this host's name, this process's pid scope (same boot and
-PID namespace) and the pid of a process that has exited:
+`$CDB.lock` holds, in the current `{"format":2,"holder":{…}}` shape, this
+host's name, this process's pid scope (same boot and PID namespace) and the pid
+of a process that has exited:
 
 ```bash
 centrs devices add 198.51.100.10 --cdb-file $CDB --json
@@ -920,7 +921,7 @@ Mapped to `test/integration/devices.test.ts` → `example 74`.
 ### 75. A lock from an older centrs on this host is `cdb/locked`
 
 `$CDB.lock` holds this host's name and the pid of a process that has exited,
-but no `pidScope`, as centrs 0.1.10 wrote it:
+in the flat shape centrs 0.1.10 wrote, with no `pidScope`:
 
 ```bash
 centrs devices add 198.51.100.11 --cdb-file $CDB --json

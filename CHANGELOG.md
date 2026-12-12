@@ -157,10 +157,14 @@ publish `0.2.0-next.<run_number>` to `@next`; `@latest` stays on 0.1.10.
   not running here. Two containers, or two hosts, can share a hostname and a
   CDB path without seeing each other's pids, so one could break the other's
   live lock and lose a change. The lock now records where its pid can be
-  checked: on Linux the boot id and the PID namespace, on macOS and Windows the
-  platform. A lock is broken only when that matches too. A lock left by centrs
-  0.1.10 has no such record: it is never broken automatically, and
-  `cdb/locked` says to delete it once no centrs writer is running.
+  checked: on Linux the boot id and the PID namespace, on macOS the boot
+  session UUID. A lock is broken only when that matches too. Windows has no
+  such identity (process-isolated containers share a hostname and a boot), so
+  a lock left there by a crash is never broken automatically. Neither is one
+  left by centrs 0.1.10. `cdb/locked` names the file to delete once every
+  writer that shares the CDB has stopped. The lock file moves to a new shape
+  (`{"format":2,"holder":{…}}`) that 0.1.10 reads as unreadable and so never
+  breaks either, which keeps mixed versions sharing one CDB safe.
 
 - **Directories centrs creates for its files are `0700`** (#689), whatever the
   umask. Under RouterOS `/container/shell` (umask 0000), `~/.config` and

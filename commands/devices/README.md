@@ -689,13 +689,16 @@ a lock.
   checked from here and is no longer running: the holder recorded this
   hostname and the same pid scope (#703). On Linux the scope is the boot id
   plus the PID namespace, because two containers or hosts can share a
-  hostname, and a CDB path, without seeing each other's pids. On macOS and
-  Windows it is the platform name; elsewhere there is none. Any other lock is
-  never removed by age: one from another host or container (a CDB on a shared
-  drive or volume), one written by centrs 0.1.10 (no scope), an unreadable
-  lock, or a pid the OS reused. Delete it by hand once no centrs writer is
-  running; `cdb/locked` names the file. Windows recycles pids quickly, so a
-  reused pid is the more likely case there.
+  hostname, and a CDB path, without seeing each other's pids. On macOS it is
+  the boot session UUID. Windows has none: process-isolated containers there
+  share a hostname and a boot, so a lock left by a crash on Windows is always
+  deleted by hand. Any other lock is never removed by age: one from another
+  host or container (a CDB on a shared drive or volume), one written by centrs
+  0.1.10 (no scope), an unreadable lock, or a pid the OS reused. Delete it by
+  hand once every centrs writer that uses the CDB has stopped, on this machine
+  and on any other host or container that shares the file; `cdb/locked` names
+  the file. The lock file is `{"format":2,"holder":{…}}`. centrs 0.1.10 reads
+  that shape as unreadable, so it never breaks a newer lock either.
   Recovery attempts are serialized by a SQLite write transaction on the
   persistent `<cdb>.lock.guard` file. The OS releases that mutex if a breaker
   crashes. The guard stores no CDB data and must stay in place: deleting it

@@ -2678,11 +2678,14 @@ describe("centrs devices concurrent writers (#581)", () => {
 		await writeFile(
 			`${cdbPath}.lock`,
 			JSON.stringify({
-				pid: exited.pid,
-				hostname: hostname(),
-				pidScope: winBoxCdbLockPidScope(),
-				createdAt: "2026-11-05T00:00:00.000Z",
-				token: "crashed",
+				format: 2,
+				holder: {
+					pid: exited.pid,
+					hostname: hostname(),
+					pidScope: winBoxCdbLockPidScope(),
+					createdAt: "2026-11-05T00:00:00.000Z",
+					token: "crashed",
+				},
 			}),
 		);
 		const result = await runCliProcess({
@@ -2764,11 +2767,14 @@ setInterval(() => {}, 1000);`,
 			await writeFile(
 				lockFile,
 				JSON.stringify({
-					pid: breaker.pid,
-					hostname: hostname(),
-					pidScope: winBoxCdbLockPidScope(),
-					createdAt: new Date().toISOString(),
-					token: "crashed-breaker",
+					format: 2,
+					holder: {
+						pid: breaker.pid,
+						hostname: hostname(),
+						pidScope: winBoxCdbLockPidScope(),
+						createdAt: new Date().toISOString(),
+						token: "crashed-breaker",
+					},
 				}),
 			);
 		} finally {
