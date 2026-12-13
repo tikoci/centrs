@@ -740,6 +740,9 @@ wps # Wi-Fi Protected Setup — `/interface/wifi/wps-push-button`
 bss # Wi-Fi basic service set — `/interface/wifi/easymesh/bss`
 dpp # Wi-Fi Device Provisioning Protocol — `/interface/wifi/easymesh/dpp-trigger`
 meshpoint # Wi-Fi 802.11s mesh mode (7.26beta5+) — `/interface/wifi/meshpoint-paths`, published ungated since 2026-12-12
+macsec # IEEE 802.1AE MAC security — `/interface/macsec`
+evpn # BGP Ethernet VPN — `/routing/bgp/evpn`
+esi # EVPN Ethernet Segment Identifier — `/routing/bgp/evpn/esi`
 overcurrent # `/system/resource/hardware/reset-overcurrent`, gated by syscap `usb-hub`
 qos # switch-chip quality of service — `/interface/ethernet/switch/qos`, a real menu segment R1 must never drop
 qca # Qualcomm Atheros — the `wireless-qca` package gate
