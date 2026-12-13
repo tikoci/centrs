@@ -50,6 +50,7 @@ import {
 } from "../../src/explain/catalog.ts";
 import { MENU_PATHS } from "../../src/explain/menus.ts";
 import { VERBS } from "../../src/explain/verbs.ts";
+import { explainCommand } from "../../src/explain.ts";
 
 const FIXTURES = join(import.meta.dir, "..", "fixtures", "explain", "cliref");
 
@@ -139,6 +140,25 @@ describe("explain/catalog — the generated table", () => {
 			});
 		expect(commandVerbIndex(["iot", "lora", "send"])).toBe(2);
 		expect(commandVerbIndex(["tr069-client", "reset-tr069-config"])).toBe(1);
+	});
+
+	test("explain reads the retained commands as commands, spaced or bare", () => {
+		for (const [input, path, verb] of [
+			["/iot lora send devaddr=x", "/iot/lora", "send"],
+			[
+				"/tr069-client/reset-tr069-config",
+				"/tr069-client",
+				"reset-tr069-config",
+			],
+		] as const) {
+			const data = explainCommand(input);
+			expect(data.structure.statements[0]).toMatchObject({
+				resolution: "resolved",
+				kind: "command",
+				command: { path, verb },
+			});
+			expect(data.verdict).toBe("pass");
+		}
 	});
 
 	/** A gate is published evidence; a row with no publication cannot have one. */
