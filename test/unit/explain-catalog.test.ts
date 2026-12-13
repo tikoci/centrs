@@ -329,8 +329,13 @@ describe("explain/catalog — effectiveGates", () => {
 	 * sibling under `/interface/wifi` is in the pinned trees. easymesh is in no
 	 * CHR tree through 7.26beta3 (rosetta `routeros_command_version_check`) and
 	 * in no changelog, so nothing yet explains its absence.
+	 *
+	 * It grew again on 2026-12-12 with `/interface/wifi/meshpoint-paths`, also
+	 * published ungated. Unlike easymesh it is explained: 802.11s meshpoint
+	 * arrived in 7.26beta5 (changelog; rosetta first_seen 7.26beta5), after the
+	 * newest pinned tree, 7.26beta1. A newer pinned tree should absorb it.
 	 */
-	test("the unexplained residue is /root/terminal and the easymesh family", () => {
+	test("the ungated residue is /root/terminal, easymesh and meshpoint-paths", () => {
 		const residue = [...PATH_CATALOG]
 			.filter(([path, entry]) => {
 				if (entry.provenance !== "published") return false;
@@ -344,6 +349,7 @@ describe("explain/catalog — effectiveGates", () => {
 			"/interface/wifi/easymesh/sta",
 			"/interface/wifi/easymesh/topology",
 			"/interface/wifi/easymesh/wps-push-button",
+			"/interface/wifi/meshpoint-paths",
 			"/root/terminal",
 		]);
 	});

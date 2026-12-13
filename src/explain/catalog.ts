@@ -9,7 +9,7 @@
  * Union of two first-order sources (#228):
  *
  * 1. MikroTik's published CLI Reference (`https://manual.mikrotik.com/docs/cli-reference/`),
- *    1,109 pages, 1,116 entries — first-order about the definition
+ *    1,113 pages, 1,120 entries — first-order about the definition
  *    structs and their build-time gates. Since #285 every page is a leaf whose
  *    slug is the CLI path, so no spelling has to be rewritten to be looked up.
  * 2. 8 pinned restraml `/console/inspect` trees
@@ -28,8 +28,8 @@
  *
  * | Kind | Total | `both` | `inspect` | `published` |
  * | ---- | ----- | ------ | --------- | ----------- |
- * | `menu` | 571 | 457 | 67 | 47 |
- * | `command` | 483 | 436 | 0 | 47 |
+ * | `menu` | 572 | 457 | 67 | 48 |
+ * | `command` | 486 | 434 | 0 | 52 |
  * | `settings` | 122 | 112 | 0 | 10 |
  *
  * Zero navigation-vs-command contradictions between the two sources. Generation
@@ -49,9 +49,9 @@
  *
  * **Gates conjoin down a path, so read them with {@link effectiveGates}, not
  * row by row.** A row states only what the publication stated at that entry.
- * Read row-wise, 7 published-only paths look ungated; read with
+ * Read row-wise, 8 published-only paths look ungated; read with
  * ancestry, the residue carrying no published explanation for its absence at
- * all is 7.
+ * all is 8.
  *
  * Tree COMMANDS are not enumerated — those are the generic CRUD leaves
  * `verbs.ts` already owns. The command rows here are the published,
@@ -91,11 +91,12 @@ export interface CatalogEntry {
  * `path|kind|provenance|package|conditions|syscap` — with trailing empty
  * columns trimmed. Lower-cased, slash-led and sorted by path.
  *
- * Text rather than ~1,176 object literals so that one path is one line in a
+ * Text rather than ~1,180 object literals so that one path is one line in a
  * review diff, and so the formatter has nothing to re-wrap.
  */
 const ROWS = `
 /app|menu|both|container||app
+/app/check-update|command|published|container||app
 /app/cleanup|command|both|container||app
 /app/network|menu|both|container||app
 /app/remove|command|both|container||app
@@ -193,6 +194,7 @@ const ROWS = `
 /console/inspect|command|both
 /console/settings|settings|both
 /container|menu|both|container
+/container/check-update|command|published|container
 /container/config|settings|both|container
 /container/envs|menu|both|container
 /container/kill|command|both|container
@@ -357,6 +359,7 @@ const ROWS = `
 /interface/ethernet/switch/qos/port/reset-counters|command|published|||rbswitch and crs_prestera
 /interface/ethernet/switch/qos/priority-flow-control|menu|published|||rbswitch and crs_prestera and !prestera-ac3
 /interface/ethernet/switch/qos/profile|menu|published|||rbswitch and crs_prestera
+/interface/ethernet/switch/qos/reset-counters|command|published|||rbswitch and crs_prestera
 /interface/ethernet/switch/qos/settings|settings|published|||rbswitch and crs_prestera
 /interface/ethernet/switch/qos/tx-manager|menu|published|||rbswitch and crs_prestera
 /interface/ethernet/switch/qos/tx-manager/queue|menu|published|||rbswitch and crs_prestera
@@ -406,6 +409,7 @@ const ROWS = `
 /interface/macsec|menu|both||!smips
 /interface/macsec/monitor|command|both||!smips
 /interface/macsec/profile|menu|both||!smips
+/interface/macsec/reset-counters|command|published||!smips
 /interface/macvlan|menu|both
 /interface/mesh|menu|both
 /interface/mesh/fdb|menu|both
@@ -496,6 +500,7 @@ const ROWS = `
 /interface/wifi/frequency-scan|command|both
 /interface/wifi/interworking|menu|both
 /interface/wifi/liberate|command|both
+/interface/wifi/meshpoint-paths|command|published
 /interface/wifi/monitor|command|both
 /interface/wifi/network|menu|both
 /interface/wifi/network/radio|menu|both
@@ -611,7 +616,6 @@ const ROWS = `
 /iot/lora/netid|menu|both|iot
 /iot/lora/radios|menu|both|iot
 /iot/lora/reset-devices|command|both|iot
-/iot/lora/send|command|both|iot
 /iot/lora/servers|menu|both|iot
 /iot/lora/servers/reset-servers|command|both|iot
 /iot/lora/traffic|menu|both|iot
@@ -932,6 +936,7 @@ const ROWS = `
 /routing/bgp/advertisements|menu|both||!smips
 /routing/bgp/connection|menu|both||!smips
 /routing/bgp/evpn|menu|both||!smips
+/routing/bgp/evpn/esi|menu|published||!smips
 /routing/bgp/instance|menu|both||!smips
 /routing/bgp/session|menu|both||!smips
 /routing/bgp/session/clear|command|both||!smips
@@ -1227,7 +1232,6 @@ const ROWS = `
 /tool/traffic-monitor|menu|both
 /tool/wol|command|both
 /tr069-client|settings|both|tr069-client
-/tr069-client/reset-tr069-config|command|both|tr069-client
 /undo|command|both
 /user|menu|both
 /user-manager|settings|both|userman-5
@@ -1383,8 +1387,8 @@ export interface CatalogGate {
  * parent's `syscap` applies even though the child entry states none: the gates
  * up a path CONJOIN, they do not override.
  *
- * Read row-wise, 7 published-only paths look ungated; read with
- * ancestry the residue is 7. The gap between the two is the
+ * Read row-wise, 8 published-only paths look ungated; read with
+ * ancestry the residue is 8. The gap between the two is the
  * conjunction, and it is what a caller has to reproduce: a child's silence about
  * a gate is not the absence of one. #228's finding — that a published-only path
  * almost always explains its own absence — is about the ancestry-aware number.
