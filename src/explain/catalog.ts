@@ -1354,8 +1354,9 @@ const MAX_PATH_DEPTH = Math.max(
  * generation), so the walk direction cannot change the answer.
  *
  * Presence is load-bearing in one direction only, exactly as in `menus.ts`.
- * A hit is decisive — both catalog sources are first-order, and the 439 command
- * rows are `both` or `published`, never inspect-only. A MISS says nothing:
+ * A hit is decisive — both catalog sources are first-order. Command rows are
+ * `both` or `published`, except the few retained `inspect` commands newer
+ * RouterOS removed, which some builds still have. A MISS says nothing:
  * generic CRUD leaves are deliberately not enumerated here, so absence must
  * fall through to the schema-free rule rather than deny that a command exists.
  *

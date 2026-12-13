@@ -279,15 +279,21 @@ today's path/verb/args split and script-vs-structured gate:
   `/container/check-update`, `/interface/ethernet/switch/qos/reset-counters`,
   `/interface/macsec/reset-counters`, `/interface/wifi/meshpoint-paths` and
   `/routing/bgp/evpn/esi`. It drops 2 `both` commands, `/iot/lora/send` and
-  `/tr069-client/reset-tr069-config`, which the pinned trees still carry as
-  commands (rosetta has both through 7.26beta7). Tree commands are not
+  `/tr069-client/reset-tr069-config`, because RouterOS removed them in
+  7.26beta8 (the changelog names the TR-069 one; rosetta's trees carry the LoRa
+  one through 7.26beta7 only). Current stable and long-term builds still have
+  both, and the pinned trees carry both as commands. Tree commands are not
   enumerated, so the generator now keeps a hand-reviewed `RETAINED_COMMANDS`
   list: each entry becomes an ungated `inspect` command row, and generation
   aborts if the publication lists the path again (K0) or no pinned tree carries
   it as a command (K1). Without it, a bare `/tr069-client/reset-tr069-config`
-  read as ambiguous and `/iot lora send` took `lora` for the command. The
-  catalog grows from 1,176 to 1,182 paths: 1,003 `both`, 69 `inspect`, 110
-  `published`, with no kind change and no gate-string change.
+  read as ambiguous and `/iot lora send devaddr=x` took `lora` for the
+  command. `transport.basis` cites the pinned trees for these rows, and a
+  router that rejects one gets "likely removed in this RouterOS version", not
+  package advice. The catalog grows from 1,176 to 1,182 paths: 1,003 `both`,
+  69 `inspect`, 110 `published`, with no kind change. Rows that stay published
+  keep their gate strings; the two retained rows lose their package gates
+  (`iot`, `tr069-client`), which were published evidence.
   `meshpoint-paths` is published with no gate and is absent from the pinned
   trees because 802.11s meshpoint arrived in 7.26beta5, after the newest pin
   (7.26beta1). The ungated residue grows to eight paths, and unlike easymesh

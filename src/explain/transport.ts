@@ -419,8 +419,14 @@ function actionRequest(
 
 	// A catalog hit is decisive about what the segment IS; a miss says nothing
 	// (`catalog.ts`), so it narrows the basis rather than the classification.
-	const named =
-		lookupPath([...path.split("/").filter(Boolean), lower])?.kind === "command";
+	const entry = lookupPath([...path.split("/").filter(Boolean), lower]);
+	const named = entry?.kind === "command";
+	// An `inspect` command row is a retained command the CLI Reference dropped:
+	// the evidence is the pinned `/console/inspect` trees, not the publication.
+	const source =
+		entry?.provenance === "inspect"
+			? "the pinned /console/inspect trees name"
+			: "the CLI Reference catalog names";
 	return apiCandidate(
 		{
 			method: "POST",
@@ -430,7 +436,7 @@ function actionRequest(
 		},
 		`Q8 tested a menu action as POST to its command endpoint on CHR 7.23.2 and 7.24rc2; ${
 			named
-				? `the CLI Reference catalog names ${path}/${verb} a command`
+				? `${source} ${path}/${verb} a command`
 				: `no offline source can confirm ${JSON.stringify(verb)} is a command under ${path}`
 		}`,
 		options,

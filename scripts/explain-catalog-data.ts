@@ -149,25 +149,30 @@ export const ALIASES: ReadonlyMap<string, string> = new Map<string, string>();
 
 /**
  * Commands the CLI Reference once published and has since dropped, kept because
- * the pinned trees still carry them.
+ * a pinned tree carries them. The evidence is historical: a pinned tree shows
+ * that SOME RouterOS 7 build has the command, not that the newest one does.
  *
  * Tree commands are not enumerated (see {@link build}), so a command the
- * publication stops listing would leave the catalog even though routers still
- * have it, and a reading that depended on it would degrade: a bare
- * `/tr069-client/reset-tr069-config` would turn ambiguous, and `/iot lora send`
- * would take `lora` for the command. Each entry is a hand decision, made when a
- * refresh removes a `both` command. The row is `inspect` provenance with no
- * gate, because the gate was published evidence and that evidence is gone.
+ * publication stops listing would leave the catalog, and scripts written for
+ * the builds that still have it would read worse: a bare
+ * `/tr069-client/reset-tr069-config` would turn ambiguous, and
+ * `/iot lora send devaddr=x` would take `lora` for the command. Each entry is a
+ * hand decision, made when a refresh removes a `both` command. The row is
+ * `inspect` provenance with no gate, because the gate was published evidence
+ * and that evidence is gone. `absent-menu` reads a missing retained command as
+ * removed in that version, not as a missing package.
  *
  * Generation ABORTS on either way an entry can go stale:
  *
  *   K0 published again — the CLI Reference lists the path once more, so the
  *      entry is no longer needed. Delete it.
- *   K1 not a tree command — no pinned tree carries the path as `cmd`, so the
- *      claim that routers still have it is unconfirmed. Decide by hand.
+ *   K1 not a tree command — no pinned tree carries the path as `cmd`, so there
+ *      is no device evidence for it. Decide by hand.
  *
- * Both entries were removed by the 2026-12-12 refresh; rosetta's command trees
- * carry them through 7.26beta7.
+ * Both entries left the CLI Reference in the 2026-12-12 refresh because
+ * RouterOS removed them: 7.26beta8 "remove deprecated reset-tr069-config cli
+ * command", and `/iot/lora/send` is in rosetta's trees through 7.26beta7 and
+ * not in 7.26beta8. Current stable and long-term builds still have both.
  */
 export const RETAINED_COMMANDS: ReadonlySet<string> = new Set<string>([
 	"/iot/lora/send",
@@ -1100,8 +1105,9 @@ const MAX_PATH_DEPTH = Math.max(
  * generation), so the walk direction cannot change the answer.
  *
  * Presence is load-bearing in one direction only, exactly as in \`menus.ts\`.
- * A hit is decisive — both catalog sources are first-order, and the 439 command
- * rows are \`both\` or \`published\`, never inspect-only. A MISS says nothing:
+ * A hit is decisive — both catalog sources are first-order. Command rows are
+ * \`both\` or \`published\`, except the few retained \`inspect\` commands newer
+ * RouterOS removed, which some builds still have. A MISS says nothing:
  * generic CRUD leaves are deliberately not enumerated here, so absence must
  * fall through to the schema-free rule rather than deny that a command exists.
  *

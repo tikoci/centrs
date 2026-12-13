@@ -100,6 +100,16 @@ export function absentMenuError(
 			position,
 		});
 	}
+	const own = PATH_CATALOG.get(path);
+	if (own?.provenance === "inspect" && own.kind === "command")
+		return new CentrsError({
+			code: "validation/menu-unavailable",
+			summary: `This device has no \`${path}\` command. Older RouterOS 7 builds have it, and MikroTik no longer publishes it.`,
+			remediation:
+				"The command was likely removed in this RouterOS version. Compare `/system/resource/print` with the changelog, and use the replacement it names, or run this only on older builds.",
+			context: { ...context, gates },
+			position,
+		});
 	return new CentrsError({
 		code: "validation/menu-unavailable",
 		summary: `This device has no \`${path}\` ${noun}, although RouterOS 7 publishes one.`,
@@ -243,14 +253,25 @@ function isPublished(path: string): boolean {
 }
 
 /**
- * The path's own gates, root-first. A container row the publication left ungated
- * (`/iot`) borrows the package every catalog row under it agrees on — all 62
- * `/iot/*` rows say `iot` — and borrows nothing when they disagree.
+ * The path's gates, root-first, ancestors included. An ancestor that RouterOS
+ * resolved does not prove its published package is installed: the built-in
+ * `/cmr/client` makes `/cmr` exist without package `cmr`, and `/cmr/push-button`
+ * (the server's) still needs it.
+ *
+ * A retained command (an `inspect` command row) gets none: it is in the catalog
+ * because newer RouterOS removed it (`/tr069-client/reset-tr069-config` on
+ * 7.26beta8), so the version, not a package, is the likely cause.
+ *
+ * A container row the publication left ungated (`/iot`) borrows the package
+ * every published row under it agrees on, and borrows nothing when they
+ * disagree.
  */
 function gatesOf(segments: readonly string[]): CatalogGate[] {
+	const path = `/${segments.join("/")}`;
+	const own = PATH_CATALOG.get(path);
+	if (own?.provenance === "inspect" && own.kind === "command") return [];
 	const gates = effectiveGates(segments);
 	if (gates.some((gate) => gate.package !== undefined)) return gates;
-	const path = `/${segments.join("/")}`;
 	// Only published rows vote: the package is MikroTik's published name, and an
 	// `inspect` row (a tree menu, or a retained command) never carries one.
 	const below = [...PATH_CATALOG].filter(

@@ -127,10 +127,11 @@ describe("explain/catalog — the generated table", () => {
 	});
 
 	/**
-	 * The 2026-12-12 refresh dropped these two from the CLI Reference while
-	 * routers still have them. Without the retained rows, a bare
-	 * `/tr069-client/reset-tr069-config` reads as ambiguous and `/iot lora send`
-	 * takes `lora` for the command.
+	 * The 2026-12-12 refresh dropped these two from the CLI Reference because
+	 * 7.26beta8 removed them; earlier builds, current stable and long-term
+	 * included, still have them. Without the retained rows, a bare
+	 * `/tr069-client/reset-tr069-config` reads as ambiguous and
+	 * `/iot lora send devaddr=x` takes `lora` for the command.
 	 */
 	test("keeps the commands the publication dropped and the trees still carry", () => {
 		for (const path of RETAINED_COMMANDS)
