@@ -147,6 +147,38 @@ const NON_COMMAND_SLUGS: ReadonlySet<string> = new Set([
  */
 export const ALIASES: ReadonlyMap<string, string> = new Map<string, string>();
 
+/**
+ * Commands the CLI Reference once published and has since dropped, kept because
+ * a pinned tree carries them. The evidence is historical: a pinned tree shows
+ * that SOME RouterOS 7 build has the command, not that the newest one does.
+ *
+ * Tree commands are not enumerated (see {@link build}), so a command the
+ * publication stops listing would leave the catalog, and scripts written for
+ * the builds that still have it would read worse: a bare
+ * `/tr069-client/reset-tr069-config` would turn ambiguous, and
+ * `/iot lora send devaddr=x` would take `lora` for the command. Each entry is a
+ * hand decision, made when a refresh removes a `both` command. The row is
+ * `inspect` provenance with no gate, because the gate was published evidence
+ * and that evidence is gone. `absent-menu` reads a missing retained command as
+ * removed in that version, not as a missing package.
+ *
+ * Generation ABORTS on either way an entry can go stale:
+ *
+ *   K0 published again — the CLI Reference lists the path once more, so the
+ *      entry is no longer needed. Delete it.
+ *   K1 not a tree command — no pinned tree carries the path as `cmd`, so there
+ *      is no device evidence for it. Decide by hand.
+ *
+ * Both entries left the CLI Reference in the 2026-12-12 refresh because
+ * RouterOS removed them: 7.26beta8 "remove deprecated reset-tr069-config cli
+ * command", and `/iot/lora/send` is in rosetta's trees through 7.26beta7 and
+ * not in 7.26beta8. Current stable and long-term builds still have both.
+ */
+export const RETAINED_COMMANDS: ReadonlySet<string> = new Set<string>([
+	"/iot/lora/send",
+	"/tr069-client/reset-tr069-config",
+]);
+
 // ---------------------------------------------------------------------------
 // CLI-Reference ETL (vendored; see the header)
 // ---------------------------------------------------------------------------
@@ -722,6 +754,7 @@ export function build(
 	treeTypes: ReadonlyMap<string, string>,
 	treeContainers: ReadonlySet<string>,
 	aliases: ReadonlyMap<string, string> = ALIASES,
+	retained: ReadonlySet<string> = RETAINED_COMMANDS,
 ): CatalogRow[] {
 	const byPath = foldPublished(published, treeTypes, aliases);
 	assertFieldOverlap(byPath, treeTypes, aliases);
@@ -787,6 +820,31 @@ export function build(
 	for (const path of treeContainers)
 		if (!rows.has(path))
 			rows.set(path, { kind: "menu", path, provenance: "inspect" });
+
+	// Retained commands (K0, K1): device-confirmed commands the publication
+	// dropped. K0 asks the publication alone; a tree container at the path is
+	// K1, not a re-publication.
+	const stale: string[] = [];
+	for (const path of retained) {
+		if (byPath.has(path)) {
+			stale.push(
+				`${path}: K0 published again — delete it from RETAINED_COMMANDS`,
+			);
+			continue;
+		}
+		if (treeTypes.get(path) !== "cmd") {
+			stale.push(
+				`${path}: K1 no pinned tree carries it as a command (tree type ${treeTypes.get(path) ?? "absent"})`,
+			);
+			continue;
+		}
+		rows.set(path, { kind: "command", path, provenance: "inspect" });
+	}
+	if (stale.length > 0)
+		throw new Error(
+			"RETAINED_COMMANDS has stale entries; decide each by hand:\n  " +
+				stale.join("\n  "),
+		);
 
 	const sorted = [...rows.values()].sort((left, right) =>
 		left.path < right.path ? -1 : left.path > right.path ? 1 : 0,
@@ -929,7 +987,9 @@ ${byKind("settings")}
  *
  * Tree COMMANDS are not enumerated — those are the generic CRUD leaves
  * \`verbs.ts\` already owns. The command rows here are the published,
- * overwhelmingly non-generic ones.
+ * overwhelmingly non-generic ones, plus the few \`inspect\` commands the
+ * publication dropped and the trees still carry (\`RETAINED_COMMANDS\` in the
+ * generator).
  */
 
 /** What a path IS. \`settings\` is a menu whose contents are a single record. */
@@ -1045,8 +1105,9 @@ const MAX_PATH_DEPTH = Math.max(
  * generation), so the walk direction cannot change the answer.
  *
  * Presence is load-bearing in one direction only, exactly as in \`menus.ts\`.
- * A hit is decisive — both catalog sources are first-order, and the 439 command
- * rows are \`both\` or \`published\`, never inspect-only. A MISS says nothing:
+ * A hit is decisive — both catalog sources are first-order. Command rows are
+ * \`both\` or \`published\`, except the few retained \`inspect\` commands newer
+ * RouterOS removed, which some builds still have. A MISS says nothing:
  * generic CRUD leaves are deliberately not enumerated here, so absence must
  * fall through to the schema-free rule rather than deny that a command exists.
  *

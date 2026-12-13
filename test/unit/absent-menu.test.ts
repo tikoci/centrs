@@ -197,4 +197,35 @@ describe("absent menus are not syntax errors (GH#361)", () => {
 		expect(error.summary).toContain("`/system/license/output` command");
 		expect(error.summary).not.toContain(" menu");
 	});
+
+	/**
+	 * A retained command is in the catalog because newer RouterOS removed it
+	 * (7.26beta8: "remove deprecated reset-tr069-config cli command"). On such a
+	 * router `/tr069-client` resolves, so advising its package would be wrong.
+	 */
+	test("a retained command reads as removed, with no package advice", () => {
+		const error = rejection(
+			"/tr069-client reset-tr069-config",
+			"(<%% bad command name reset-tr069-config (line 1 column 15) reset-tr069-config)",
+		);
+		expect(error.code).toBe("validation/menu-unavailable");
+		expect(error.context?.["path"]).toBe("/tr069-client/reset-tr069-config");
+		expect(error.context?.["gates"]).toEqual([]);
+		expect(error.summary).toContain("Older RouterOS 7 builds have it");
+		expect(error.remediation).not.toContain("package");
+	});
+
+	/**
+	 * An ancestor that resolved does not prove its package: the built-in
+	 * `/cmr/client` makes `/cmr` exist without package `cmr`, and the server's
+	 * `/cmr/push-button` still needs it.
+	 */
+	test("a resolved ancestor's package still explains a missing child", () => {
+		const error = rejection(
+			"/cmr push-button",
+			"(<%% bad command name push-button (line 1 column 6) push-button)",
+		);
+		expect(error.code).toBe("validation/package-missing");
+		expect(error.context?.["packages"]).toEqual(["cmr"]);
+	});
 });

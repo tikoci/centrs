@@ -275,6 +275,12 @@ describe("the boundary stays closed", () => {
 		const missed = transport("/system/script run .id=*A");
 		expect(missed.classification).toBe("api-candidate");
 		expect(missed.basis).toContain("no offline source can confirm");
+		// A retained command is device evidence the CLI Reference no longer has.
+		const retained = transport("/tr069-client/reset-tr069-config").basis;
+		expect(retained).toContain(
+			"the pinned /console/inspect trees name /tr069-client/reset-tr069-config a command",
+		);
+		expect(retained).not.toContain("CLI Reference");
 	});
 
 	test("an inherited Object.prototype key is not a verb rule", () => {

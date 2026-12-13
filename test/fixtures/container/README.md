@@ -8,9 +8,17 @@ list.
 
 It is a classic `docker save` archive (`manifest.json`, a config, one layer),
 written by hand: RouterOS 7.25.1 rejects the OCI-layout tar a current
-`docker save` produces ("no config found in manifest"). Provenance: generated
-2026-11-11 with this Python (standard library only), and byte-reproducible
-(sha256 `a0f8f5b0328ff5ce2afb2d7f3766f4564c691328bfb287613ca1c33878695f3e`):
+`docker save` produces ("no config found in manifest"), and every version
+tried rejects a `blobs/sha256/<digest>` layer ("unexpected layer").
+
+The layer is stored as `<sha256>.tar`. On 7.26rc2 the older `layer/layer.tar`
+and `<sha256>/layer.tar` names fail with "layer digest mismatch", which fits
+RouterOS taking the expected digest from the layer file's name without `.tar`.
+`<sha256>.tar` imports on 7.24.8, 7.25.3 and 7.26rc2.
+
+Provenance: generated 2026-12-12 with this Python (standard library only), and
+byte-reproducible
+(sha256 `1c4bc671538b12cfe76bd81ce400420d3d8ef5de719b23f3ca685d85714957ce`):
 
 ```python
 import hashlib, io, json, sys, tarfile
@@ -26,7 +34,9 @@ layer_buf = io.BytesIO()
 with tarfile.open(fileobj=layer_buf, mode="w", format=tarfile.USTAR_FORMAT) as layer:
     add(layer, "hello.txt", b"centrs #636 fixture\n")
 layer_bytes = layer_buf.getvalue()
-diff_id = "sha256:" + hashlib.sha256(layer_bytes).hexdigest()
+layer_hex = hashlib.sha256(layer_bytes).hexdigest()
+diff_id = "sha256:" + layer_hex
+layer_name = layer_hex + ".tar"
 config = json.dumps(
     {
         "architecture": "amd64",
@@ -40,13 +50,13 @@ config = json.dumps(
 ).encode()
 config_name = hashlib.sha256(config).hexdigest() + ".json"
 manifest = json.dumps(
-    [{"Config": config_name, "RepoTags": ["centrs-636-fixture:1"], "Layers": ["layer/layer.tar"]}],
+    [{"Config": config_name, "RepoTags": ["centrs-636-fixture:1"], "Layers": [layer_name]}],
     separators=(",", ":"),
 ).encode()
 with tarfile.open(sys.argv[1], mode="w", format=tarfile.USTAR_FORMAT) as out:
     add(out, "manifest.json", manifest)
     add(out, config_name, config)
-    add(out, "layer/layer.tar", layer_bytes)
+    add(out, layer_name, layer_bytes)
 ```
 
 No secrets and no third-party content.
