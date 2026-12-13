@@ -743,6 +743,7 @@ meshpoint # Wi-Fi 802.11s mesh mode (7.26beta5+) — `/interface/wifi/meshpoint-
 macsec # IEEE 802.1AE MAC security — `/interface/macsec`
 evpn # BGP Ethernet VPN — `/routing/bgp/evpn`
 esi # EVPN Ethernet Segment Identifier — `/routing/bgp/evpn/esi`
+devaddr # LoRaWAN device address — an argument of `/iot/lora/send`
 overcurrent # `/system/resource/hardware/reset-overcurrent`, gated by syscap `usb-hub`
 qos # switch-chip quality of service — `/interface/ethernet/switch/qos`, a real menu segment R1 must never drop
 qca # Qualcomm Atheros — the `wireless-qca` package gate
