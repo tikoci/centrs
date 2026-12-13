@@ -147,6 +147,33 @@ const NON_COMMAND_SLUGS: ReadonlySet<string> = new Set([
  */
 export const ALIASES: ReadonlyMap<string, string> = new Map<string, string>();
 
+/**
+ * Commands the CLI Reference once published and has since dropped, kept because
+ * the pinned trees still carry them.
+ *
+ * Tree commands are not enumerated (see {@link build}), so a command the
+ * publication stops listing would leave the catalog even though routers still
+ * have it, and a reading that depended on it would degrade: a bare
+ * `/tr069-client/reset-tr069-config` would turn ambiguous, and `/iot lora send`
+ * would take `lora` for the command. Each entry is a hand decision, made when a
+ * refresh removes a `both` command. The row is `inspect` provenance with no
+ * gate, because the gate was published evidence and that evidence is gone.
+ *
+ * Generation ABORTS on either way an entry can go stale:
+ *
+ *   K0 published again — the CLI Reference lists the path once more, so the
+ *      entry is no longer needed. Delete it.
+ *   K1 not a tree command — no pinned tree carries the path as `cmd`, so the
+ *      claim that routers still have it is unconfirmed. Decide by hand.
+ *
+ * Both entries were removed by the 2026-12-12 refresh; rosetta's command trees
+ * carry them through 7.26beta7.
+ */
+export const RETAINED_COMMANDS: ReadonlySet<string> = new Set<string>([
+	"/iot/lora/send",
+	"/tr069-client/reset-tr069-config",
+]);
+
 // ---------------------------------------------------------------------------
 // CLI-Reference ETL (vendored; see the header)
 // ---------------------------------------------------------------------------
@@ -722,6 +749,7 @@ export function build(
 	treeTypes: ReadonlyMap<string, string>,
 	treeContainers: ReadonlySet<string>,
 	aliases: ReadonlyMap<string, string> = ALIASES,
+	retained: ReadonlySet<string> = RETAINED_COMMANDS,
 ): CatalogRow[] {
 	const byPath = foldPublished(published, treeTypes, aliases);
 	assertFieldOverlap(byPath, treeTypes, aliases);
@@ -787,6 +815,31 @@ export function build(
 	for (const path of treeContainers)
 		if (!rows.has(path))
 			rows.set(path, { kind: "menu", path, provenance: "inspect" });
+
+	// Retained commands (K0, K1): device-confirmed commands the publication
+	// dropped. K0 asks the publication alone; a tree container at the path is
+	// K1, not a re-publication.
+	const stale: string[] = [];
+	for (const path of retained) {
+		if (byPath.has(path)) {
+			stale.push(
+				`${path}: K0 published again — delete it from RETAINED_COMMANDS`,
+			);
+			continue;
+		}
+		if (treeTypes.get(path) !== "cmd") {
+			stale.push(
+				`${path}: K1 no pinned tree carries it as a command (tree type ${treeTypes.get(path) ?? "absent"})`,
+			);
+			continue;
+		}
+		rows.set(path, { kind: "command", path, provenance: "inspect" });
+	}
+	if (stale.length > 0)
+		throw new Error(
+			"RETAINED_COMMANDS has stale entries; decide each by hand:\n  " +
+				stale.join("\n  "),
+		);
 
 	const sorted = [...rows.values()].sort((left, right) =>
 		left.path < right.path ? -1 : left.path > right.path ? 1 : 0,
@@ -929,7 +982,9 @@ ${byKind("settings")}
  *
  * Tree COMMANDS are not enumerated — those are the generic CRUD leaves
  * \`verbs.ts\` already owns. The command rows here are the published,
- * overwhelmingly non-generic ones.
+ * overwhelmingly non-generic ones, plus the few \`inspect\` commands the
+ * publication dropped and the trees still carry (\`RETAINED_COMMANDS\` in the
+ * generator).
  */
 
 /** What a path IS. \`settings\` is a menu whose contents are a single record. */

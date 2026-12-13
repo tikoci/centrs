@@ -38,6 +38,7 @@ import {
 	llmsSlugs,
 	type PublishedEntry,
 	parsePage,
+	RETAINED_COMMANDS,
 	sitemapSlugs,
 } from "../../scripts/explain-catalog-data.ts";
 import {
@@ -109,15 +110,35 @@ describe("explain/catalog — the generated table", () => {
 	});
 
 	/**
-	 * `inspect` provenance can only come from the container walk, so an
-	 * `inspect`-only row is always a menu. A command row claiming device
-	 * provenance without the publication would mean the union leaked.
+	 * `inspect` provenance comes from the container walk, so an `inspect`-only
+	 * row is a menu, except the hand-listed `RETAINED_COMMANDS`. Any other
+	 * command row claiming device provenance without the publication would mean
+	 * the union leaked.
 	 */
-	test("inspect-only rows are menus", () => {
+	test("inspect-only rows are menus, or retained commands", () => {
 		const wrong = [...PATH_CATALOG].filter(
-			([, entry]) => entry.provenance === "inspect" && entry.kind !== "menu",
+			([path, entry]) =>
+				entry.provenance === "inspect" &&
+				entry.kind !== "menu" &&
+				!RETAINED_COMMANDS.has(path),
 		);
 		expect(wrong).toEqual([]);
+	});
+
+	/**
+	 * The 2026-12-12 refresh dropped these two from the CLI Reference while
+	 * routers still have them. Without the retained rows, a bare
+	 * `/tr069-client/reset-tr069-config` reads as ambiguous and `/iot lora send`
+	 * takes `lora` for the command.
+	 */
+	test("keeps the commands the publication dropped and the trees still carry", () => {
+		for (const path of RETAINED_COMMANDS)
+			expect({ path, entry: PATH_CATALOG.get(path) }).toEqual({
+				path,
+				entry: { kind: "command", provenance: "inspect" },
+			});
+		expect(commandVerbIndex(["iot", "lora", "send"])).toBe(2);
+		expect(commandVerbIndex(["tr069-client", "reset-tr069-config"])).toBe(1);
 	});
 
 	/** A gate is published evidence; a row with no publication cannot have one. */
@@ -920,6 +941,7 @@ const buildWith = (
 	published: PublishedEntry[],
 	tree: Record<string, string>,
 	aliases: Record<string, string> = {},
+	retained: string[] = [],
 ): CatalogRow[] =>
 	build(
 		published,
@@ -930,6 +952,7 @@ const buildWith = (
 				.map(([path]) => path),
 		),
 		new Map(Object.entries(aliases)),
+		new Set(retained),
 	);
 
 describe("explain/catalog — what the generator refuses", () => {
@@ -943,6 +966,28 @@ describe("explain/catalog — what the generator refuses", () => {
 		expect(() =>
 			buildWith([entry("/ip/address", "Command")], { "/ip/address": "dir" }),
 		).toThrow(/disagree about what these paths ARE/);
+	});
+
+	test("K0: refuses a retained command the publication lists again", () => {
+		expect(() =>
+			buildWith([entry("/x/go", "Command")], { "/x/go": "cmd" }, {}, ["/x/go"]),
+		).toThrow(/K0 published again/);
+	});
+
+	test("K1: refuses a retained command no pinned tree carries as a command", () => {
+		expect(() => buildWith([], { "/x": "dir" }, {}, ["/x/go"])).toThrow(
+			/K1 no pinned tree carries it as a command/,
+		);
+		expect(() => buildWith([], { "/x/go": "dir" }, {}, ["/x/go"])).toThrow(
+			/K1 .*tree type dir/,
+		);
+	});
+
+	test("emits a confirmed retained command as an ungated inspect command row", () => {
+		const rows = buildWith([], { "/x/go": "cmd" }, {}, ["/x/go"]);
+		expect(rows).toEqual([
+			{ kind: "command", path: "/x/go", provenance: "inspect" },
+		]);
 	});
 
 	test("aborts when one page publishes a path as two different kinds", () => {

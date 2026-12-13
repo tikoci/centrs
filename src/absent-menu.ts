@@ -251,8 +251,11 @@ function gatesOf(segments: readonly string[]): CatalogGate[] {
 	const gates = effectiveGates(segments);
 	if (gates.some((gate) => gate.package !== undefined)) return gates;
 	const path = `/${segments.join("/")}`;
-	const below = [...PATH_CATALOG].filter(([known]) =>
-		known.startsWith(`${path}/`),
+	// Only published rows vote: the package is MikroTik's published name, and an
+	// `inspect` row (a tree menu, or a retained command) never carries one.
+	const below = [...PATH_CATALOG].filter(
+		([known, entry]) =>
+			known.startsWith(`${path}/`) && entry.provenance !== "inspect",
 	);
 	const packages = unique(below.map(([, entry]) => entry.package ?? ""));
 	if (below.length > 0 && packages.length === 1 && packages[0] !== "")

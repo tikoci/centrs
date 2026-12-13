@@ -498,11 +498,6 @@ done or declined. A nit that needs more explanation is an issue.
   walked, so they pass with no reading. From the first top-level statement
   whose text holds a `$(` on, brackets are recorded but never warned on: telling the group's code from its comments needs the comment-aware
   scan that #695 adds.
-- `explain` catalog: a command the CLI Reference stops listing leaves the
-  catalog even when the pinned trees still carry it (`/iot/lora/send`,
-  `/tr069-client/reset-tr069-config` in the 2026-12-12 refresh), because
-  tree commands are not enumerated. Keeping a non-generic tree command once a
-  published row for it is gone would stop such a removal from costing a reading.
 - `.github/instructions/`: trim Copilot-era verbosity when the TIKOCI-wide
   files are collected in `tikoci.github.io`.
 - Error fields: `docs/CONSTITUTION.md` → Error model specifies `message` and

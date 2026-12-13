@@ -275,20 +275,23 @@ today's path/verb/args split and script-vs-structured gate:
 
   **Source refresh (accepted 2026-12-12).** The CLI Reference moves from 1,109
   pages / 1,116 entries to 1,113 / 1,120; the inspect pins and the 636-menu
-  union are unchanged. The catalog grows from 1,176 to 1,180 paths: 1,003
-  `both`, 67 `inspect`, 110 `published`, with no kind change, provenance flip
-  or gate-string change. It adds 6 published paths: `/app/check-update`,
+  union are unchanged. It adds 6 published paths: `/app/check-update`,
   `/container/check-update`, `/interface/ethernet/switch/qos/reset-counters`,
   `/interface/macsec/reset-counters`, `/interface/wifi/meshpoint-paths` and
-  `/routing/bgp/evpn/esi`. It removes 2 `both` paths, `/iot/lora/send` and
-  `/tr069-client/reset-tr069-config`: the rewritten pages no longer list them,
-  but rosetta's command trees still carry both through 7.26beta7. The
-  generator keeps tree menus and not tree commands, so a bare
-  `/tr069-client/reset-tr069-config` now reads as `ambiguous-statement`
-  instead of a command. `meshpoint-paths` is published with no gate and is
-  absent from the pinned trees because 802.11s meshpoint arrived in 7.26beta5,
-  after the newest pin (7.26beta1). The ungated residue grows to eight paths,
-  and unlike easymesh this one has an explanation.
+  `/routing/bgp/evpn/esi`. It drops 2 `both` commands, `/iot/lora/send` and
+  `/tr069-client/reset-tr069-config`, which the pinned trees still carry as
+  commands (rosetta has both through 7.26beta7). Tree commands are not
+  enumerated, so the generator now keeps a hand-reviewed `RETAINED_COMMANDS`
+  list: each entry becomes an ungated `inspect` command row, and generation
+  aborts if the publication lists the path again (K0) or no pinned tree carries
+  it as a command (K1). Without it, a bare `/tr069-client/reset-tr069-config`
+  read as ambiguous and `/iot lora send` took `lora` for the command. The
+  catalog grows from 1,176 to 1,182 paths: 1,003 `both`, 69 `inspect`, 110
+  `published`, with no kind change and no gate-string change.
+  `meshpoint-paths` is published with no gate and is absent from the pinned
+  trees because 802.11s meshpoint arrived in 7.26beta5, after the newest pin
+  (7.26beta1). The ungated residue grows to eight paths, and unlike easymesh
+  this one has an explanation.
 
 There are real unknowns in how far offline parsing can go (expression
 grammar, scope fidelity vs `:parse`, `[]`-nesting corner cases). Grounding
@@ -2112,8 +2115,8 @@ And the grounded complement — asked, and refused:
   `corpus` by `bun run explain:token-census:readme` and gated against it by
   `bun run explain:token-census:readme:check`; the fixture itself is gated
   against a fresh corpus run by `bun run explain:token-census:check`. Of
-  1,426,731 analyzed bytes, 1,022,782 are classified (71.69%), the remaining
-  403,949 are `unclassified`. The census emits 241,280 tokens (avg 254.5 per
+  1,426,731 analyzed bytes, 1,022,786 are classified (71.69%), the remaining
+  403,945 are `unclassified`. The census emits 241,282 tokens (avg 254.5 per
   script). Every byte belongs to exactly one token — sorted by `start`, no
   gaps, no overlaps, `join(slice) === input` — and the `class` field is the
   vocabulary #264 B5 settled. Each B2 fill should move the classified

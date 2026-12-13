@@ -11,10 +11,10 @@ written by hand: RouterOS 7.25.1 rejects the OCI-layout tar a current
 `docker save` produces ("no config found in manifest"), and every version
 tried rejects a `blobs/sha256/<digest>` layer ("unexpected layer").
 
-The layer is stored as `<sha256>.tar`. From 7.26 (seen on 7.26rc2) RouterOS
-takes the expected digest from the layer file's name without `.tar`, so the
-older `layer/layer.tar` and `<sha256>/layer.tar` names fail with "layer digest
-mismatch". `<sha256>.tar` imports on 7.24.8, 7.25.3 and 7.26rc2.
+The layer is stored as `<sha256>.tar`. On 7.26rc2 the older `layer/layer.tar`
+and `<sha256>/layer.tar` names fail with "layer digest mismatch", which fits
+RouterOS taking the expected digest from the layer file's name without `.tar`.
+`<sha256>.tar` imports on 7.24.8, 7.25.3 and 7.26rc2.
 
 Provenance: generated 2026-12-12 with this Python (standard library only), and
 byte-reproducible

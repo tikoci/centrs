@@ -29,7 +29,7 @@
  * | Kind | Total | `both` | `inspect` | `published` |
  * | ---- | ----- | ------ | --------- | ----------- |
  * | `menu` | 572 | 457 | 67 | 48 |
- * | `command` | 486 | 434 | 0 | 52 |
+ * | `command` | 488 | 434 | 2 | 52 |
  * | `settings` | 122 | 112 | 0 | 10 |
  *
  * Zero navigation-vs-command contradictions between the two sources. Generation
@@ -55,7 +55,9 @@
  *
  * Tree COMMANDS are not enumerated — those are the generic CRUD leaves
  * `verbs.ts` already owns. The command rows here are the published,
- * overwhelmingly non-generic ones.
+ * overwhelmingly non-generic ones, plus the few `inspect` commands the
+ * publication dropped and the trees still carry (`RETAINED_COMMANDS` in the
+ * generator).
  */
 
 /** What a path IS. `settings` is a menu whose contents are a single record. */
@@ -91,7 +93,7 @@ export interface CatalogEntry {
  * `path|kind|provenance|package|conditions|syscap` — with trailing empty
  * columns trimmed. Lower-cased, slash-led and sorted by path.
  *
- * Text rather than ~1,180 object literals so that one path is one line in a
+ * Text rather than ~1,182 object literals so that one path is one line in a
  * review diff, and so the formatter has nothing to re-wrap.
  */
 const ROWS = `
@@ -616,6 +618,7 @@ const ROWS = `
 /iot/lora/netid|menu|both|iot
 /iot/lora/radios|menu|both|iot
 /iot/lora/reset-devices|command|both|iot
+/iot/lora/send|command|inspect
 /iot/lora/servers|menu|both|iot
 /iot/lora/servers/reset-servers|command|both|iot
 /iot/lora/traffic|menu|both|iot
@@ -1232,6 +1235,7 @@ const ROWS = `
 /tool/traffic-monitor|menu|both
 /tool/wol|command|both
 /tr069-client|settings|both|tr069-client
+/tr069-client/reset-tr069-config|command|inspect
 /undo|command|both
 /user|menu|both
 /user-manager|settings|both|userman-5
