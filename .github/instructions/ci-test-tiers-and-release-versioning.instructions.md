@@ -138,7 +138,9 @@ scheme as the reference):
   moved forward, tag + GitHub Release. Lint/unit/build on the commit, then a
   nightly sweep on that commit is reused; `qa.yaml` is called through
   `workflow_call` when no nightly swept it (none yet, a skipped night, or only
-  cancelled runs). `--provenance`; needs `NPM_TOKEN`.
+  cancelled runs). `--provenance`, published through npm trusted publishing
+  (OIDC, no npm token): the npm-side entry names `release.yaml`, so renaming
+  the file breaks publishing.
 - **Extended platforms** → `verify-extended.yaml` (dispatch): macOS-x86 (HVF) +
   Windows-x86 (TCG, informational). A `packages` input installs extra RouterOS
   packages into the CHR (e.g. `container`) for a fuller-RouterOS run.
