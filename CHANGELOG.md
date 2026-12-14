@@ -347,6 +347,9 @@ publish `0.2.0-next.<run_number>` to `@next`; `@latest` stays on 0.1.10.
   signatures already used but that `@tikoci/centrs` did not export, such as
   `CentrsErrorInit`, `ListDevicesArgs`, `ProtocolSendOptions` and
   `FileBackend`.
+- Release: `release.yaml` publishes to npm through trusted publishing (OIDC)
+  instead of the `NPM_TOKEN` secret, which had expired (`0.2.0-next.32`
+  failed with E404). `0.2.0-next.33` is the first build published this way.
 
 ### Known issues
 

@@ -27,9 +27,10 @@ run-name: Release • ${{ inputs.channel }}${{ inputs.dry-run && ' (dry run)' ||
 # stands — it neither waits nor sweeps — so a green dry run is not a QA result.
 # A pushed v* tag no longer triggers anything.
 #
-# Requires NPM_TOKEN (npm automation token with publish access to @tikoci/centrs)
-# resolvable as `secrets.NPM_TOKEN` — a repo secret, or a tikoci org secret with
-# centrs in its repository access.
+# Publishes with npm trusted publishing (OIDC): no npm token. The npm website's
+# Trusted Publisher entry for @tikoci/centrs names tikoci/centrs and this file
+# (`release.yaml` — renaming it breaks publishing), with `npm publish` and
+# `npm dist-tag` allowed. The publish job's `id-token: write` is what npm trusts.
 # Policy: .github/instructions/ci-test-tiers-and-release-versioning.instructions.md.
 #
 # Injection safety: every workflow value used in a `run:` block arrives via `env:`
@@ -150,7 +151,7 @@ jobs:
         with:
           bun-version-file: package.json
           no-cache: true
-      - name: Setup Node (npm registry auth + provenance)
+      - name: Setup Node (npm registry + provenance)
         uses: actions/setup-node@v7
         with:
           registry-url: https://registry.npmjs.org
@@ -161,22 +162,10 @@ jobs:
       # `centrs --version` names the exact build. Never committed.
       - name: Set the package version
         run: bunx npm pkg set "version=$VERSION"
-      # `secrets.NPM_TOKEN` must resolve on this runner. Prove that BEFORE
-      # attempting publish (and on a dry-run, so a dispatch validates it without
-      # publishing). The value is masked by Actions; only its presence is logged.
-      - name: Verify NPM_TOKEN reaches this runner
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: |
-          set -eo pipefail
-          if [ -z "$NODE_AUTH_TOKEN" ]; then
-            echo "::error::NPM_TOKEN did not reach this runner. Set it as a repo secret (Settings → Secrets and variables → Actions), or — if it is a tikoci org secret — add centrs to its repository access."
-            exit 1
-          fi
-          echo "NPM_TOKEN is present and non-empty (value masked by Actions)."
+      # Trusted publishing: `bunx npm` fetches a current npm CLI (publish needs
+      # 11.5.1+, dist-tag 11.21.0+), which exchanges the job's OIDC token with
+      # npm. No NODE_AUTH_TOKEN: a stale one would only add a failure mode.
       - name: Publish to npm
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           set -eo pipefail
           PKG_NAME=$(node -pe "require('./package.json').name")
@@ -187,7 +176,9 @@ jobs:
           fi
           bunx npm publish --access public --provenance --tag "$NPM_TAG"
           # A stable release carries 'next' forward with it so `@next` never
-          # resolves older than `@latest` between cuts.
+          # resolves older than `@latest` between cuts. If this fails, the
+          # version is already published and a re-dispatch is refused; repair
+          # from a shell with publish rights: npm dist-tag add <package>@<version> next
           if [ "$NPM_TAG" = "latest" ]; then
             bunx npm dist-tag add "$PKG_NAME@$VERSION" next
           fi
