@@ -400,11 +400,13 @@ that keeps growing is being used as an issue.
   is designed for the nightly. Docs-only CI, cross-platform unit, the nightly
   sweep and the main-health gate landed (#631) and are described in
   `.github/instructions/ci-test-tiers-and-release-versioning.instructions.md`.
-  npm publishing uses trusted publishing (OIDC) with no npm token, as in
-  quickchr. The house `tikoci-release` draft (tikoci.github.io#37) also puts it
-  in a GitHub Environment limited to `main`; that part is not done. Today a
-  release dispatched from a branch can still publish, and the main-only check
-  lives in `scripts/release-plan.ts`, which a branch can edit.
+  npm publishing uses trusted publishing (OIDC) with no npm token; quickchr
+  publishes through OIDC too but its workflow still passes `NPM_TOKEN`. The
+  house [`tikoci-release`](https://tikoci.dev/house/skills/tikoci-release/SKILL.md)
+  skill also puts publishing in a GitHub Environment limited to `main`; that
+  part is not done. Today a release dispatched from a branch can still
+  publish, and the main-only check lives in `scripts/release-plan.ts`, which a
+  branch can edit.
 - **Ready when:** now; the current track schedules it as step 1.
 - **Absorbed:** #97, #142.
 

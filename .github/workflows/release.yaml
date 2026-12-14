@@ -162,25 +162,31 @@ jobs:
       # `centrs --version` names the exact build. Never committed.
       - name: Set the package version
         run: bunx npm pkg set "version=$VERSION"
-      # Trusted publishing: `bunx npm` fetches a current npm CLI (publish needs
-      # 11.5.1+, dist-tag 11.21.0+), which exchanges the job's OIDC token with
-      # npm. No NODE_AUTH_TOKEN: a stale one would only add a failure mode.
+      # Trusted publishing: the npm CLI exchanges the job's OIDC token with npm.
+      # No NODE_AUTH_TOKEN: a stale one would only add a failure mode. The CLI
+      # is pinned because a bare `bunx npm` runs the runner's own npm (11.19.1
+      # on 2026-12-13), and OIDC needs 11.5.1+ to publish and 11.21.0+ for
+      # `npm dist-tag`. Without the pin, a stable release could publish and
+      # then fail to move `next`.
       - name: Publish to npm
+        env:
+          NPM_CLI: npm@11.21.3
         run: |
           set -eo pipefail
+          echo "npm CLI: $(bunx "$NPM_CLI" --version)"
           PKG_NAME=$(node -pe "require('./package.json').name")
           if [ "$DRY_RUN" = "true" ]; then
             echo "Dry run — not publishing $PKG_NAME@$VERSION (would use npm tag '$NPM_TAG')"
-            bunx npm pack --dry-run
+            bunx "$NPM_CLI" pack --dry-run
             exit 0
           fi
-          bunx npm publish --access public --provenance --tag "$NPM_TAG"
+          bunx "$NPM_CLI" publish --access public --provenance --tag "$NPM_TAG"
           # A stable release carries 'next' forward with it so `@next` never
           # resolves older than `@latest` between cuts. If this fails, the
           # version is already published and a re-dispatch is refused; repair
           # from a shell with publish rights: npm dist-tag add <package>@<version> next
           if [ "$NPM_TAG" = "latest" ]; then
-            bunx npm dist-tag add "$PKG_NAME@$VERSION" next
+            bunx "$NPM_CLI" dist-tag add "$PKG_NAME@$VERSION" next
           fi
           echo "- Published \`$PKG_NAME@$VERSION\` → npm tag \`$NPM_TAG\`" >> "$GITHUB_STEP_SUMMARY"
       # After publish: if this step fails, the version is already on npm and a
