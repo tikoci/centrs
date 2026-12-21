@@ -760,7 +760,7 @@ describe("`--raw` is a precedence layer for --validate, not an override (#154)",
 
 		// The junk value is still reported where it is actually consulted: no
 		// `--raw`, no explicit flag, so the ambient layer is the deciding one.
-		expect(
+		await expect(
 			resolveApiRequest(
 				{ ...base },
 				{ ...HERMETIC_ENV, CENTRS_VALIDATE: "maybe" },
