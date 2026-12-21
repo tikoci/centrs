@@ -9,11 +9,11 @@
 	},
 	"homepage": "https://github.com/tikoci/centrs#readme",
 	"bugs": "https://github.com/tikoci/centrs/issues",
-	"packageManager": "bun@1.4.4",
+	"packageManager": "bun@1.5.0",
 	"license": "MIT",
 	"devDependencies": {
 		"@biomejs/biome": "2.6.10",
-		"@types/bun": "1.4.4",
+		"@types/bun": "1.5.0",
 		"cloc": "^2.6.0-cloc",
 		"cspell": "^10.3.6",
 		"has-flag": "4.0.0",
