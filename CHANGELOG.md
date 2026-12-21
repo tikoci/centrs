@@ -350,6 +350,13 @@ publish `0.2.0-next.<run_number>` to `@next`; `@latest` stays on 0.1.10.
 - Release: `release.yaml` publishes to npm through trusted publishing (OIDC)
   instead of the `NPM_TOKEN` secret, which had expired (`0.2.0-next.32`
   failed with E404). `0.2.0-next.33` is the first build published this way.
+- CI, release, Pages and the Docker image run Bun 1.5.0 (was 1.4.4);
+  `@types/bun` moves with it. `engines.bun` stays `>=1.4.4 <2`: lint, unit
+  tests and the build pass on both. Bun 1.5 auto-loads the same `.env` files
+  as 1.4.4, so the `.env` guard (#666) is unchanged. Bun 1.5 reports the real
+  connect error, such as `ENETUNREACH`, where 1.4 said `ECONNREFUSED`, so a
+  native-API or btest connect to an unreachable network is `transport/network`
+  instead of `transport/connection-refused`; `wait` retries either.
 
 ### Known issues
 

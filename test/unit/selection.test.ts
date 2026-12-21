@@ -369,14 +369,14 @@ describe("expandSelection — quickchr members (#134)", () => {
 			{ quickchr: ["lab"], default: true },
 			{ quickchr: ["lab"], where: [{ key: "board", value: "RB5009" }] },
 		] satisfies Partial<TargetSelection>[]) {
-			expect(
+			await expect(
 				expandSelection(selection(overrides), { allowAdhoc: true }, {}),
 			).rejects.toMatchObject({ code: "usage/conflicting-flags" });
 		}
 	});
 
 	test("allowAdhoc: false (the MCP surface) rejects quickchr targets entirely", async () => {
-		expect(
+		await expect(
 			expandSelection(
 				selection({ quickchr: ["lab"] }),
 				{ cdbFile: cdbPath, allowAdhoc: false },
