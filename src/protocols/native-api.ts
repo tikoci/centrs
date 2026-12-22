@@ -153,7 +153,7 @@ export function decodeLength(
  * above 0xff has no byte, and `Buffer`'s latin1 encoder would silently keep
  * only its low byte, so it is refused instead.
  */
-export function byteStringBytes(value: string): Buffer {
+export function byteStringBytes(value: string): Buffer<ArrayBuffer> {
 	for (let index = 0; index < value.length; index += 1) {
 		if (value.charCodeAt(index) > 0xff) {
 			throw new CentrsError({
