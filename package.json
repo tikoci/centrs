@@ -12,13 +12,13 @@
 	"packageManager": "bun@1.5.0",
 	"license": "MIT",
 	"devDependencies": {
-		"@biomejs/biome": "2.6.10",
+		"@biomejs/biome": "2.6.11",
 		"@types/bun": "1.5.0",
 		"cloc": "^2.6.0-cloc",
 		"cspell": "^10.3.6",
 		"has-flag": "4.0.0",
-		"markdownlint-cli2": "^0.24.0",
-		"secretlint": "^14.0.1",
+		"markdownlint-cli2": "^0.25.0",
+		"secretlint": "^15.1.0",
 		"typedoc": "^0.28.20"
 	},
 	"optionalDependencies": {
