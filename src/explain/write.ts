@@ -563,10 +563,15 @@ function classifyStatement(
  * not a bare word, so `/ip/$menu/remove 0` and `/ip/$m/add address=…` yield an
  * empty run while plainly naming a write. Clearing those is a false negative on
  * a curated write verb, so a path-shaped statement whose path could not be read
- * abstains.
+ * abstains. So does one whose first word is glued to a continuation
+ * (`:import\ ⏎x`) or starts with a digit (`/interface⏎6to4 add`): the run cannot
+ * read either word, and RouterOS runs both.
  */
 function isPathShapedButUnread(text: string, described: Described): boolean {
-	return described.run.length > 0 || text.startsWith("/");
+	return (
+		described.run.length > 0 ||
+		/^(?:\/|:?[A-Za-z][A-Za-z0-9-]*\\|[0-9]+[A-Za-z])/.test(text)
+	);
 }
 
 /**
@@ -818,6 +823,8 @@ const BLOCKING: ReadonlySet<OccurrenceClass> = new Set([
 ]);
 
 const WORD = /[A-Za-z][A-Za-z0-9._-]*/y;
+/** What makes the word before it a name. ` !x` is left out: it can be an argument. */
+const OPERATOR = /[=~<>!]|[ \t]+(?:[=~<>]|![=~])/y;
 
 /**
  * The first curated write verb in command position anywhere in `masked`, or
@@ -868,7 +875,8 @@ export function writeVerbInCode(masked: string): string | null {
 		const verb = word.toLowerCase();
 		// `comment=` names an argument. The root write commands (`import`, …) are
 		// ordinary words, so only a `/` makes one a command here.
-		if (/[=~<>!]/.test(masked[i + 1] ?? "")) run = false;
+		OPERATOR.lastIndex = i + 1;
+		if (OPERATOR.test(masked)) run = false;
 		else if (WRITE_VERBS.has(verb) || (slash && ROOT_WRITE.has(verb)))
 			return word;
 		else if (READ_VERBS.has(verb)) run = false;

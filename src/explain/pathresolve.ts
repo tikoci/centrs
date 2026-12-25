@@ -1397,9 +1397,14 @@ function collectBrackets(
 			const inBracket = depth > 0 && !inLiteral && !inGroup;
 			if ((isScope && (depth > 0 || inGroup)) || (inBracket && atHead))
 				noteUnread(out, masked.slice(i + 1, end));
-			// A value that starts like a command may be a scope whose slot name was
-			// not recognized (`:do \ ⏎{ … }`, `d={ … }`, #714).
-			else if (!isScope && /^[\s;\\]*[/:]/.test(masked.slice(i + 1, end)))
+			// A `{` behind a `\`, or a value that starts like a command, may be a
+			// scope whose slot name was not recognized (`:do \ ⏎{ … }`, `d={ … }`,
+			// #714).
+			else if (
+				!isScope &&
+				(followsBackslash(masked, i, lo) ||
+					/^[\s;\\]*[/:]/.test(masked.slice(i + 1, end)))
+			)
 				noteUnread(out, masked.slice(i + 1, end));
 			if (!isScope && hasBracketOrBrace(masked, i + 1, end))
 				collectBrackets(
@@ -1571,6 +1576,13 @@ function laterCommands(range: MaskedRange, command: Span): number {
 		}
 	}
 	return command.end;
+}
+
+/** Whether the last non-blank character of `[start, at)` is a backslash. */
+function followsBackslash(text: string, at: number, start: number): boolean {
+	let i = at;
+	while (i > start && isAsciiWhitespace(text[i - 1])) i--;
+	return i > start && text[i - 1] === "\\";
 }
 
 /** Whether `[start, end)` holds a `[` or a `{` — the literal-descent test. */

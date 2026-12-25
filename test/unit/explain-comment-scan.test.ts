@@ -71,6 +71,18 @@ describe("explain comments in substitutions (#695, #700, #701)", () => {
 			[':put [:len "a"; \\\n ;]', false],
 			[":put 1\r", false],
 			[":put 1 \r \r\n\r\n:put 2", false],
+			['/ip/address/print where disabled=no \\\n  comment ~ "x"', false],
+			["/ip/address/print where disabled=no \\\n  comment != x", false],
+			// Nothing here is a write the verb check knows, so only the unread scope
+			// or word can make it abstain.
+			[":do \\ \n{put 1; /system/reboot}", "unknown"],
+			[":if (true) do=\\ \n{\n  $f\n  /system/reboot\n}", "unknown"],
+			[":do {:put 1} on-error=\\\n{ system reboot }", "unknown"],
+			["/system\n:do \\ \n{reboot}", "unknown"],
+			[":import\\ \nx", "unknown"],
+			["system\\ \nreboot", "unknown"],
+			[":do {ip\\ \naddress a address=1.1.1.1/8}", "unknown"],
+			["/interface\n6to4 add name=x", "unknown"],
 		] as const)
 			expect([input, explainCommand(input).structure.containsWrite]).toEqual([
 				input,

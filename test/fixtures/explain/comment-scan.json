@@ -1,5 +1,5 @@
 {
-	"$comment": "Device answers for comments and escaped whitespace inside `[…]`, `$[…]` and `$(…)` (#695, #701) and for the empty statements around a bracket's command (#700): src/explain/code-scan.ts, src/explain/pathresolve.ts. `:parse` on the escaped input over REST, so `$` is not substituted and nothing is evaluated. Every row is identical on CHR 7.25.3 (stable) and 7.24.8 (long-term); `parse` is a rejection's diagnostic and `il` an acceptance's IL, whitespace-collapsed. `verdict` and `containsWrite` are the offline reading; the one rejected row that is not `fail` is a known gap. The `unread` rows hold code offline never reads (a later command or a scope in a bracket, code behind a lone CR): a write there is `unknown`, never `false`. test/unit/explain-comment-scan.test.ts holds offline to it and test/integration/explain-comment-scan.test.ts holds the device to it.",
+	"$comment": "Device answers for comments and escaped whitespace inside `[\u2026]`, `$[\u2026]` and `$(\u2026)` (#695, #701) and for the empty statements around a bracket's command (#700): src/explain/code-scan.ts, src/explain/pathresolve.ts. `:parse` on the escaped input over REST, so `$` is not substituted and nothing is evaluated. Every row is identical on CHR 7.25.3 (stable) and 7.24.8 (long-term); `parse` is a rejection's diagnostic and `il` an acceptance's IL, whitespace-collapsed. `verdict` and `containsWrite` are the offline reading; the one rejected row that is not `fail` is a known gap. The `unread` rows hold code offline never reads (a later command or a scope in a bracket, code behind a lone CR): a write there is `unknown`, never `false`. test/unit/explain-comment-scan.test.ts holds offline to it and test/integration/explain-comment-scan.test.ts holds the device to it.",
 	"versions": ["7.25.3", "7.24.8"],
 	"rows": [
 		{
@@ -784,6 +784,78 @@
 			"device": "accept",
 			"il": "(evl /putmessage=1)",
 			"verdict": "warn",
+			"containsWrite": false
+		},
+		{
+			"issue": "unread",
+			"input": ":do \\ \n{put 1; /system/reboot}",
+			"device": "accept",
+			"il": "(evl /docommand=;(evl (evl /putmessage=1) (evl /system/reboot)))",
+			"verdict": "pass",
+			"containsWrite": "unknown"
+		},
+		{
+			"issue": "unread",
+			"input": ":if (true) do=\\ \n{\n  $f\n  /system/reboot\n}",
+			"device": "accept",
+			"il": "(evl /ifcondition=true;do=;(evl / (<%% $f (> $f)) (evl /system/reboot)))",
+			"verdict": "pass",
+			"containsWrite": "unknown"
+		},
+		{
+			"issue": "unread",
+			"input": ":do {:put 1} on-error=\\\n{ system reboot }",
+			"device": "accept",
+			"il": "(evl /docommand=;(evl (evl /putmessage=1));on-error=;(evl (evl /system/reboot)))",
+			"verdict": "pass",
+			"containsWrite": "unknown"
+		},
+		{
+			"issue": "unread",
+			"input": "/system\n:do \\ \n{reboot}",
+			"device": "accept",
+			"il": "/system/;(evl /docommand=;(evl (evl /system/reboot)))",
+			"verdict": "pass",
+			"containsWrite": "unknown"
+		},
+		{
+			"issue": "unread",
+			"input": ":import\\ \nx",
+			"device": "accept",
+			"il": "(evl /importfile-name=x)",
+			"verdict": "warn",
+			"containsWrite": "unknown"
+		},
+		{
+			"issue": "unread",
+			"input": "system\\ \nreboot",
+			"device": "accept",
+			"il": "(evl /system/reboot)",
+			"verdict": "warn",
+			"containsWrite": "unknown"
+		},
+		{
+			"issue": "unread",
+			"input": ":do {ip\\ \naddress a address=1.1.1.1/8}",
+			"device": "accept",
+			"il": "(evl /docommand=;(evl (evl /ip/address/addaddress=1.1.1.1;8)))",
+			"verdict": "warn",
+			"containsWrite": "unknown"
+		},
+		{
+			"issue": "unread",
+			"input": "/interface\n6to4 add name=x",
+			"device": "accept",
+			"il": "/interface/;(evl /interface/6to4/addname=x)",
+			"verdict": "warn",
+			"containsWrite": "unknown"
+		},
+		{
+			"issue": "unread",
+			"input": "/ip/address/print where disabled=no \\\n  comment ~ \"x\"",
+			"device": "accept",
+			"il": "(evl /ip/address/printwhere=$address;$network;$netmask;$broadcast;$interface;$actual-interface;$vrf;$invalid;$dynamic;$slave;$disabled;$comment;$.id;$.nextid;$.dead;$.about;( (= $disabled false) (~ $comment x));5)",
+			"verdict": "pass",
 			"containsWrite": false
 		}
 	]
