@@ -182,6 +182,11 @@ describe("native-api binary words (#404)", () => {
 	const bytes = Uint8Array.of(0xff, 0x80, 0x00, 0x41);
 	const byteString = Buffer.from(bytes).toString("latin1");
 
+	test("binary REST bodies preserve bytes in an ArrayBuffer-backed view", () => {
+		const body: Uint8Array<ArrayBuffer> = byteStringBytes(byteString);
+		expect(hex(body)).toBe("ff 80 00 41");
+	});
+
 	test("a binary word is sent as its bytes", () => {
 		expect(hex(encodeWord(byteString, true))).toBe("04 ff 80 00 41");
 		// Control: the text path sends the UTF-8 encoding of each code unit.
