@@ -74,11 +74,7 @@ import type { ExplainTokenClass } from "../explain.ts";
  * point of view. See the module header for why the distinction is load-bearing.
  */
 export type DeviceClassKind =
-	| "syntax"
-	| "non-syntax"
-	| "silence"
-	| "parser-stop"
-	| "unknown";
+	"syntax" | "non-syntax" | "silence" | "parser-stop" | "unknown";
 
 /**
  * The 19 classes the Q13 capture observed, by kind.

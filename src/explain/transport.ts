@@ -36,9 +36,7 @@ import type { ExplainArguments } from "../explain.ts";
 import { lookupPath } from "./catalog.ts";
 
 export type ExplainTransportClassification =
-	| "api-candidate"
-	| "execute"
-	| "unknown";
+	"api-candidate" | "execute" | "unknown";
 
 export type ExplainRestMethod = "GET" | "PUT" | "PATCH" | "DELETE" | "POST";
 

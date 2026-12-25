@@ -426,10 +426,7 @@ export interface BtestIntervalSample {
 }
 
 export type BtestStopReason =
-	| "duration-elapsed"
-	| "interrupted"
-	| "peer-closed"
-	| "transport-error";
+	"duration-elapsed" | "interrupted" | "peer-closed" | "transport-error";
 
 /**
  * Mutable throughput counters shared between a session's TX/RX/status loops —

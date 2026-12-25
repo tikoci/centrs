@@ -54,10 +54,7 @@ export function parseRouterOsPosition(
 
 /** Transport that produced the raw RouterOS string. */
 export type RouterOsErrorTransport =
-	| "rest-api"
-	| "native-api"
-	| "mac-telnet"
-	| "ssh";
+	"rest-api" | "native-api" | "mac-telnet" | "ssh";
 
 /** Options that refine how a raw RouterOS string is mapped. */
 export interface MapRouterOsErrorOptions {

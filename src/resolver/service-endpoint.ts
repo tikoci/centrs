@@ -110,8 +110,7 @@ export type ServiceEndpoint =
 
 /** The SSH endpoint — same union, with SSH-specific auth substituted. */
 export type SshServiceEndpoint =
-	| (AvailableEndpointBase & { auth: SshEndpointAuth })
-	| UnavailableEndpoint;
+	(AvailableEndpointBase & { auth: SshEndpointAuth }) | UnavailableEndpoint;
 
 /** Any resolved endpoint, whatever the service. */
 export type AnyServiceEndpoint = ServiceEndpoint | SshServiceEndpoint;
