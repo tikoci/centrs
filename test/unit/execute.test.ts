@@ -130,6 +130,7 @@ describe("execute preflight keeps a device non-answer's own code (#638)", () => 
 	/** A backend whose `:put [:parse …]` call throws one mapped device error. */
 	function parseThrowing(raw: string, transport: "rest-api" | "native-api") {
 		return {
+			protocol: transport,
 			execute: async () => {
 				throw mapRouterOsError(raw, { transport });
 			},
@@ -141,7 +142,6 @@ describe("execute preflight keeps a device non-answer's own code (#638)", () => 
 			validateRouterOsScript(
 				"/ip/address/print",
 				parseThrowing("Session closed", "rest-api"),
-				"rest-api",
 			),
 		).rejects.toMatchObject({ code: "routeros/session-closed" });
 	});
@@ -151,7 +151,6 @@ describe("execute preflight keeps a device non-answer's own code (#638)", () => 
 			validateRouterOsScript(
 				"/ip/address/print",
 				parseThrowing("action timed out (13)", "native-api"),
-				"native-api",
 			),
 		).rejects.toMatchObject({ code: "routeros/action-timed-out" });
 	});
@@ -164,7 +163,6 @@ describe("execute preflight keeps a device non-answer's own code (#638)", () => 
 			const error = (await validateRouterOsScript(
 				"/ip/address/print",
 				parseThrowing(raw, transport),
-				transport,
 			).catch((e) => e)) as CentrsError;
 			expect(error.summary, raw).toContain("the command was not sent");
 			expect(error.remediation, raw).toContain("Nothing ran");
@@ -221,7 +219,6 @@ describe("execute preflight keeps a device non-answer's own code (#638)", () => 
 			validateRouterOsScript(
 				"/ip/address/print",
 				parseThrowing("expected end of command (line 1 column 5)", "rest-api"),
-				"rest-api",
 			),
 		).rejects.toMatchObject({ code: "validation/syntax" });
 	});
@@ -797,6 +794,7 @@ describe("device `:parse` stage rejects recorded `missing …` responses (GH#375
 	/** A backend whose `:put [:parse …]` returns one recorded device reply. */
 	function parseReplying(ret: string): ProtocolAdapter {
 		return {
+			protocol: "native-api",
 			execute: async () => ({ records: [], ret }),
 		} as unknown as ProtocolAdapter;
 	}
@@ -807,7 +805,6 @@ describe("device `:parse` stage rejects recorded `missing …` responses (GH#375
 		const rejection = validateRouterOsScript(
 			"/certificate builtin find where=",
 			parseReplying("missing value for where (line 1 column 33)"),
-			"rest-api",
 		);
 		await expect(rejection).rejects.toMatchObject({
 			code: "validation/syntax",
@@ -821,7 +818,6 @@ describe("device `:parse` stage rejects recorded `missing …` responses (GH#375
 			validateRouterOsScript(
 				"{\n:put 1\n",
 				parseReplying("missing closing brace (line 3 column 1)"),
-				"native-api",
 			),
 		).rejects.toMatchObject({
 			code: "validation/syntax",
@@ -836,7 +832,6 @@ describe("device `:parse` stage rejects recorded `missing …` responses (GH#375
 				parseReplying(
 					"(evl /putmessage=missing closing brace (line 1 column 1))",
 				),
-				"rest-api",
 			),
 		).resolves.toBeUndefined();
 	});

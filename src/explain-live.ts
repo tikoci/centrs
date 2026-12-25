@@ -35,12 +35,10 @@ import {
 	resolveExplainCursor,
 } from "./explain-live-facets.ts";
 import { collectValueTypes } from "./explain-live-types.ts";
-import {
-	createProtocolAdapter,
-	type ProtocolAdapter,
-} from "./protocols/index.ts";
+import type { ProtocolAdapter } from "./protocols/index.ts";
 import { classifyParseResult } from "./protocols/mac-telnet-console.ts";
 import { redactTargetInput, toCoreSource } from "./resolver/index.ts";
+import { openTransport } from "./transport-selection.ts";
 
 export interface ExplainLiveRequest
 	extends Pick<
@@ -118,15 +116,7 @@ export async function explainLiveEnvelope(
 			},
 			env,
 		);
-		const backend = createProtocolAdapter({
-			protocol: resolved.via.value,
-			...resolved.target,
-			username: resolved.auth.username,
-			password: resolved.auth.password,
-			timeoutMs: resolved.timeoutMs.value,
-			insecure: resolved.insecure.value,
-			signal: request.signal,
-		});
+		const backend = openTransport(resolved, { signal: request.signal });
 		try {
 			const envelope = explainEnvelope(request.input, options);
 			envelope.tips = envelope.tips.filter(

@@ -14,13 +14,13 @@ spec showed that one example was carrying two contradictory readings. It gets it
 own assertion (`1b` ↔ assertion `1b`); the numbering never renumbers, because
 these numbers are cited from issues and commit messages.
 
-`$R` is `<host>:<rest-port>` resolved by quickchr; `$A` is `<host>` and
+`$R` is `http://<host>:<rest-port>` resolved by quickchr; `$A` is `<host>` and
 `$API_PORT` is the native API port (`chr.ports.api`); `$U` / `$P` are CHR
 credentials from the harness. Live examples are **target-first**
 (`explain <router> '<input>'`); RouterOS input is single-quoted so the shell
 never expands `$vars` or splits on `>`. Envelope-asserting examples pass
-`--json`; live examples ride **rest-api** unless they explicitly pin
-`--via native-api`.
+`--json`; live examples ride **rest-api**, which the `http://` in `$R` selects,
+unless they explicitly pin `--via native-api`.
 
 ## Offline (no router, no CDB — canonicalizer only)
 

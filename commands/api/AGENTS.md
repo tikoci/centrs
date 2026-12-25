@@ -175,6 +175,12 @@ green on CHR 7.23.1.
   get-one is `print ?.id=<id>` → exactly one record → returned as a single object
   (not a 1-element array). All grounded in `restStyleMutationData` /
   `restStyleRunData` (`src/protocols/adapter.ts`).
+  Since #588 those thin replies are only the fallback: centrs reads the row back
+  with `print ?.id=<id>` in the same session, which equals the REST PUT and PATCH
+  body on `/ip/address`, `/ip/firewall/address-list`, `/ip/firewall/filter`,
+  `/interface/bridge`, `/user/group`, `/system/script` and `/ip/dns/static`
+  (CHR 7.25.3). A `print` reply of one row without `.id` is a singleton: on 419
+  menus of that build the 81 singletons were the only such replies.
 - **CONFIRMED — REST `monitor-traffic` over the `api` path returns a `.section`
   array.** `POST /rest/interface/monitor-traffic {interface,duration}` →
   `[{".section":"0",…}, {".section":"1",…}]` (re-confirms the spike-2 finding via

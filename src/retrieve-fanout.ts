@@ -46,6 +46,7 @@ import {
 	resolveFanoutConcurrency,
 	runFanout,
 	summarizeFanout,
+	targetTransportLines,
 } from "./core/fanout.ts";
 import { toYaml } from "./core/yaml.ts";
 import {
@@ -82,6 +83,7 @@ import {
 	runResolvedRetrieve,
 	validateRetrieveRequestShape,
 } from "./retrieve.ts";
+import { fanoutTransport } from "./transport-selection.ts";
 
 /** Compact description of the selector that produced the fan-out. */
 export interface RetrieveSelectionSummary {
@@ -246,12 +248,12 @@ export async function retrieveFanout(
 		config,
 	);
 
-	const concurrencyVia = resolveFanoutConcurrencyProtocol(
+	const concurrencyVia = fanoutTransport({
 		request,
 		env,
-		global.via,
-		expansion,
-	);
+		config,
+		members: expansion.targets,
+	});
 	const concurrency = resolveFanoutConcurrency(
 		options.concurrency ?? request.concurrency,
 		concurrencyVia,
@@ -428,31 +430,6 @@ export function buildRetrieveFanoutErrorEnvelope(
 	};
 }
 
-function resolveFanoutConcurrencyProtocol(
-	request: RetrieveRequest,
-	env: Record<string, string | undefined>,
-	globalVia: RouterOsProtocol,
-	expansion: SelectionExpansion,
-): RouterOsProtocol {
-	// Deliberately CLI/env only, not `config` — a `centrs.env` default is the
-	// weakest precedence tier and must not be treated as a hard pin the way an
-	// explicit `--via`/`CENTRS_VIA` is; doing so would defeat per-target CDB
-	// `via=` overrides for members that disagree with the global default.
-	if (request.via !== undefined || env["CENTRS_VIA"] !== undefined) {
-		return globalVia;
-	}
-	if (
-		expansion.targets.some(
-			(member) =>
-				member.kind === "cdb" &&
-				member.resolution.overrides.via?.value === "native-api",
-		)
-	) {
-		return "native-api";
-	}
-	return globalVia;
-}
-
 interface FanoutEnvelopeInput {
 	selection: RetrieveSelectionSummary;
 	concurrency: number;
@@ -546,6 +523,7 @@ function renderFanoutText(
 		if (options.verbose && !target.ok && target.error.remediation) {
 			lines.push(terminalSafeLine(`        Fix: ${target.error.remediation}`));
 		}
+		lines.push(...targetTransportLines(target));
 	}
 
 	for (const warning of envelope.warnings) {

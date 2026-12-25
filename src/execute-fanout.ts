@@ -37,6 +37,7 @@ import {
 	resolveFanoutConcurrency,
 	runFanout,
 	summarizeFanout,
+	targetTransportLines,
 } from "./core/fanout.ts";
 import { toYaml } from "./core/yaml.ts";
 import {
@@ -71,6 +72,7 @@ import {
 	type SelectionResolveInput,
 	type TargetSelection,
 } from "./resolver/index.ts";
+import { fanoutTransport } from "./transport-selection.ts";
 
 /** Compact description of the selector that produced the fan-out. */
 export interface ExecuteSelectionSummary {
@@ -133,26 +135,6 @@ function summarizeSelection(
 		positionals: selection.positionals.map((value) => redactTargetInput(value)),
 		quickchr: selection.quickchr,
 	};
-}
-
-/** Representative transport for the concurrency default (pinned > native member > global). */
-function fanoutVia(
-	request: ExecuteRequest,
-	env: Record<string, string | undefined>,
-	globalVia: RouterOsProtocol,
-	expansion: SelectionExpansion,
-): RouterOsProtocol {
-	// Deliberately CLI/env only, not `config` — see the identical note in
-	// `retrieve-fanout.ts`'s `resolveFanoutConcurrencyProtocol`.
-	if (request.via !== undefined || env["CENTRS_VIA"] !== undefined) {
-		return globalVia;
-	}
-	const anyNative = expansion.targets.some(
-		(member) =>
-			member.kind === "cdb" &&
-			member.resolution.overrides.via?.value === "native-api",
-	);
-	return anyNative ? "native-api" : globalVia;
 }
 
 function memberTargetMeta(member: SelectionMember): {
@@ -228,7 +210,13 @@ export async function executeFanout(
 		config,
 	);
 
-	const via = fanoutVia(request, env, global.via, expansion);
+	const via = fanoutTransport({
+		request,
+		env,
+		config,
+		members: expansion.targets,
+		macTelnet: true,
+	});
 	const concurrency = resolveFanoutConcurrency(options.concurrency, via);
 
 	if (expansion.empty) {
@@ -481,6 +469,7 @@ export function renderExecuteFanoutEnvelope(
 				);
 			}
 		}
+		lines.push(...targetTransportLines(target));
 	}
 	for (const warning of envelope.warnings) {
 		lines.push(`warning [${warning.code}]: ${warning.message}`);

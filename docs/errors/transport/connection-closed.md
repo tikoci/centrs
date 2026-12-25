@@ -7,7 +7,11 @@ dropped it, or the session had already been closed.
 
 - Native API: the router closed the connection mid-session or before login
   finished (an `api` service `address=` restriction, a reboot, or a dropped
-  link).
+  link). `api-ssl` with no certificate ends the TLS handshake the same way: set
+  one with `/ip/service/set api-ssl certificate=<name>`.
+- Native API on a port that belongs to another service, such as REST: with no
+  `via`, a given port other than 80 or 443 means native-api. Pass
+  `--via rest-api`.
 - REST: RouterOS answered with an HTTP 5xx and dropped the request. Under
   fan-out load RouterOS can drop a share of parallel requests; fan-out retries
   this code.

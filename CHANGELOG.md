@@ -14,9 +14,9 @@ no section of its own.
 
 ## 0.2.0 — next
 
-The minor bump marks the coming transport-default change (native-api first,
-with availability-aware fallback; not in these previews yet). Preview builds
-publish `0.2.0-next.<run_number>` to `@next`; `@latest` stays on 0.1.10.
+The minor bump marks the transport-default change: `retrieve` and `api` now use
+native-api first, as `execute` did, and all three fall back to rest-api when the
+API service cannot be reached. Preview builds publish `0.2.0-next.<run_number>` to `@next`; `@latest` stays on 0.1.10.
 
 ### Added
 
@@ -35,6 +35,35 @@ publish `0.2.0-next.<run_number>` to `@next`; `@latest` stays on 0.1.10.
   refuses the keys and the `centrs.env` loader drops them.
 
 ### Changed
+
+- **native-api is the default transport of `retrieve` and `api`**, as it was of
+  `execute`, and all three fall back to rest-api (#588). The fallback happens
+  only when the API service never answered: refused, unreachable, no connection
+  in 3 seconds, or closed before the first reply. It is decided before any
+  command is sent, so a write goes out once, and it is reported as a
+  `transport/fallback` warning with `meta.via: "rest-api"`. A wrong password, a
+  missing `api` policy, a bad certificate or a DNS failure does not fall back,
+  and TLS never falls back to plaintext. An `http(s)://` target still means REST.
+  - **Breaking: a REST port given without `via`.** A port with no `via` now means
+    REST only for 80 and 443; any other number means the native API, with no
+    fallback. If `retrieve` or `api` reached REST on another port through
+    `--port`, `CENTRS_PORT`, `host:port` or a CDB `port=`, set `via=rest-api`
+    (or `--via rest-api`), or name the port in the CDB with `www-port=` /
+    `www-ssl-port=`. The error's remediation says so.
+  - A user whose group has `rest-api` but not `api` gets
+    `transport/auth-failed` by default; pin `via=rest-api` for that login.
+  - `via` from any tier (flag, `CENTRS_VIA`, `centrs.env`, CDB `via=`) is a pin
+    and never falls back.
+  - Fan-out runs 4 targets at a time by default, not 8, unless every target uses
+    rest-api. `--concurrency` still sets it.
+- **`api` over native-api answers like REST** (#588), pinned or not: a singleton
+  GET is an object, PUT and PATCH return the whole row (read back by `.id` in
+  the same session), a value-only reply such as `count-only` is an object, and a
+  GET of a missing `*id` is `routeros/no-such-item`.
+- `retrieve` honors `CENTRS_HOST` and `CENTRS_PORT` from `centrs.env`; it used to
+  ignore them.
+- `api-ssl` with no certificate is `transport/connection-closed`, naming the
+  missing certificate, not `transport/tls-certificate`.
 
 - **A read no longer creates the default CDB** (#690). With no file at
   `~/.config/tikoci/winbox.cdb`, `devices list`, target resolution and every

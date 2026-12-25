@@ -11,12 +11,13 @@ exercised by a test, the test file is wrong; if a line passes only with
 `--validate=false`, the implementation is wrong (see
 [`docs/CONSTITUTION.md`](../../docs/CONSTITUTION.md)).
 
-`$R` is `<host>:<rest-port>` resolved by quickchr. `$A` is `<host>` and
+`$R` is `http://<host>:<rest-port>` resolved by quickchr; the `http://` selects
+rest-api. `$A` is `<host>` and
 `$API_PORT` is the native API port (`chr.ports.api`). `$U` / `$P` are CHR
 credentials provided by the harness. `$ID` is the `.id` returned by the preceding
 add in the same transport section. All write-shaped examples pass `--yes`.
 
-## rest-api (`--via rest-api`, the default)
+## rest-api (an `http://` target, or `--via rest-api`)
 
 ### 1. GET a list
 
@@ -298,10 +299,11 @@ centrs api --host $R system/identity --username $U --password $P --json
 `ok: true`, with `data.name` the router's identity. The lone positional is the
 endpoint, and there is no CDB lookup.
 
-## native-api (`--via native-api`)
+## native-api (the default)
 
 The same contract over the binary API. Validation still runs through
-`/console/inspect`, issued as native commands. Values are strings.
+`/console/inspect`, issued as native commands. Values are strings. The examples
+pin `--via native-api`; `--port $API_PORT` alone selects it too.
 
 ### N1. GET a list
 
@@ -312,13 +314,13 @@ centrs api $A interface -X GET --via native-api --port $API_PORT --username $U -
 Envelope: `ok: true`, `data` is an array of rest-style records (string values),
 `meta.via=native-api`.
 
-### N2. PUT add (returns `.id`)
+### N2. PUT add (returns the new row)
 
 ```bash
 centrs api $A ip/address -X PUT -f address=198.51.100.20/32 -f interface=ether1 --via native-api --port $API_PORT --username $U --password $P --yes
 ```
 
-Envelope: `ok: true`, `data[".id"]` present.
+Envelope: `ok: true`, `data` is the created row with its `.id`, as REST returns it.
 
 ### N3. PATCH set by id (id → `=.id=` word)
 
@@ -326,7 +328,7 @@ Envelope: `ok: true`, `data[".id"]` present.
 centrs api $A ip/address/$ID -X PATCH -f comment=centrs-api-native-set --via native-api --port $API_PORT --username $U --password $P --yes
 ```
 
-Envelope: `ok: true`; re-reading shows the new comment.
+Envelope: `ok: true`, `data` is the changed row; re-reading shows the new comment.
 
 ### N4. DELETE remove by id (id → `=.id=` word)
 

@@ -120,10 +120,10 @@ resolver settings.
 | `identity`      | lookup   | Device `/system/identity`; a resolvable handle. May repeat across records. |
 | `mac`           | lookup   | A MAC, when `target` is not the MAC.                                    |
 | `ip`            | lookup   | An IP, when `target` is not the IP.                                     |
-| `via`           | override | Default transport for this device (`rest-api`, `native-api`, `ssh`, …). |
+| `via`           | override | Transport for this device (`rest-api`, `native-api`, `ssh`, …). A pin: it never falls back. |
 | `validate`      | override | `true` / `false`. `false` is the escape hatch; CLI overrides.           |
 | `timeout`       | override | Default request timeout in ms. Per-transport caps still apply.          |
-| `port`          | override | Legacy all-transport port (REST, native API, SSH, MAC-Telnet delivery). Prefer the per-service keys below. Omitted when equal to the protocol default. |
+| `port`          | override | Legacy all-transport port (REST, native API, SSH, MAC-Telnet delivery). Prefer the per-service keys below. With no `via`, 80/443 mean rest-api and any other number native-api, with no fallback. Omitted when equal to the protocol default. |
 | `www-port`, `www-ssl-port` | override | REST port, plain/TLS. Beats `port`. See "Per-service ports". |
 | `api-port`, `api-ssl-port` | override | Native API port, plain/TLS. Beats `port`. |
 | `ssh-port`      | override | SSH port (execute, terminal, SFTP transfer). Beats `port`. |
@@ -163,7 +163,10 @@ Rules:
   both are given, `--port` wins, because it travels with `--via` (#622). One
   exception: native API ignores the port of a target that matched a CDB
   record, because a record's `host:port` is often its WinBox port. An invalid
-  value warns `cdb/invalid-option` and counts as absent. `meta.settings.port` names
+  value warns `cdb/invalid-option` and counts as absent. With no `via`, a record
+  that has any of the four REST and native keys supplies each transport's own
+  endpoint, so its `port=` is ignored and native-api can still fall back to
+  rest-api. `meta.settings.port` names
   the key that won (e.g. `record:3:www-ssl-port`).
 - Unknown keys → `cdb/unknown-option` warning. The call still succeeds.
 - Tokens are shell-word tokenized. Values with spaces require double quotes

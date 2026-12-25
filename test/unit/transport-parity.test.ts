@@ -28,6 +28,8 @@ interface WireParityCase {
 	nativeReplies: readonly ScriptedReply[];
 	/** Expected op count on each transport (default 1). */
 	wireOps?: number;
+	/** Native-only reads after them: the row a write returns, which REST includes. */
+	nativeReadBacks?: number;
 	/**
 	 * Attributes the (single-op) normalized wire op MUST carry, asserted on both
 	 * transports independently. Guards against a vacuous pass where both adapters
@@ -112,7 +114,8 @@ const wireCases: readonly WireParityCase[] = [
 				attributes: { address: "192.0.2.5/24", interface: "ether1" },
 			}),
 		restResponses: [{ ".id": "*A" }],
-		nativeReplies: [[["!done", "=ret=*A"]]],
+		nativeReplies: [[["!done", "=ret=*A"]], [["!done"]]],
+		nativeReadBacks: 1,
 	},
 	{
 		name: "apiRequest set",
@@ -124,7 +127,8 @@ const wireCases: readonly WireParityCase[] = [
 				attributes: { comment: "lab" },
 			}),
 		restResponses: [null],
-		nativeReplies: [[["!done"]]],
+		nativeReplies: [[["!done"]], [["!done"]]],
+		nativeReadBacks: 1,
 	},
 	{
 		name: "apiRequest remove",
@@ -168,7 +172,9 @@ describe("wire parity: rest-api and native-api emit the same logical op", () => 
 			);
 			const expected = parityCase.wireOps ?? 1;
 			expect(rest.calls).toHaveLength(expected);
-			expect(native.sentences).toHaveLength(expected);
+			expect(native.sentences).toHaveLength(
+				expected + (parityCase.nativeReadBacks ?? 0),
+			);
 			for (let index = 0; index < expected; index += 1) {
 				const restOp = logicalFromRest(rest.calls[index] as never);
 				const nativeOp = logicalFromNative(native.sentences[index] as never);
@@ -272,28 +278,108 @@ describe("result parity: equivalent replies surface identical data", () => {
 		expect(rest.result).toEqual({ data: null });
 	});
 
-	test("apiRequest add carries the new id on both (documented shape delta)", async () => {
-		// Intentional cross-transport delta (src/protocols/adapter.ts,
-		// restStyleMutationData): REST returns the created object, native only
-		// `{".id"}`. Parity here is the id itself, not the full body.
+	test("apiRequest add and set return the whole row on both", async () => {
+		const row = { ".id": "*A", address: "192.0.2.5/24" };
+		const readBack = [["!re", "=.id=*A", "=address=192.0.2.5/24"], ["!done"]];
+		for (const [op, reply] of [
+			[
+				(adapter: ProtocolAdapter) =>
+					adapter.apiRequest({
+						verb: "add",
+						path: "/ip/address",
+						attributes: { address: "192.0.2.5/24" },
+					}),
+				[["!done", "=ret=*A"]],
+			],
+			[
+				(adapter: ProtocolAdapter) =>
+					adapter.apiRequest({
+						verb: "set",
+						path: "/ip/address",
+						id: "*A",
+						attributes: { comment: "" },
+					}),
+				[["!done"]],
+			],
+		] as const) {
+			const rest = await captureRest([row], op);
+			const native = await captureNative(
+				[reply.map((words) => [...words]), readBack],
+				op,
+			);
+			expect(native.result).toEqual(rest.result);
+			expect(rest.result).toEqual({ data: row });
+			expect(native.sentences[1]).toEqual(["/ip/address/print", "?.id=*A"]);
+		}
+	});
+
+	test("a write whose row cannot be read back still succeeds", async () => {
+		const denied = [
+			["!trap", "=message=not enough permissions (9)"],
+			["!done"],
+		];
+		const native = await captureNative(
+			[[["!done", "=ret=*A"]], denied],
+			(adapter) =>
+				adapter.apiRequest({
+					verb: "add",
+					path: "/ip/address",
+					attributes: {},
+				}),
+		);
+		expect(native.result).toEqual({ data: { ".id": "*A" } });
+	});
+
+	test("apiRequest print of a singleton is one object on both", async () => {
 		const op = (adapter: ProtocolAdapter) =>
-			adapter.apiRequest({
-				verb: "add",
-				path: "/ip/address",
-				attributes: { address: "192.0.2.5/24" },
-			});
-		const rest = await captureRest(
-			[{ ".id": "*A", address: "192.0.2.5/24" }],
+			adapter.apiRequest({ verb: "print", path: "/system/identity" });
+		const rest = await captureRest([{ name: "MikroTik" }], op);
+		const native = await captureNative(
+			[[["!re", "=name=MikroTik"], ["!done"]]],
 			op,
 		);
-		const native = await captureNative([[["!done", "=ret=*A"]]], op);
-		const restId = (rest.result as { data: Record<string, string> }).data[
-			".id"
-		];
-		const nativeId = (native.result as { data: Record<string, string> }).data[
-			".id"
-		];
-		expect(nativeId).toBe("*A");
-		expect(restId).toBe(nativeId);
+		expect(native.result).toEqual(rest.result);
+		expect(rest.result).toEqual({ data: { name: "MikroTik" } });
+	});
+
+	test("one row of a list menu stays an array on both", async () => {
+		const op = (adapter: ProtocolAdapter) =>
+			adapter.apiRequest({ verb: "print", path: "/interface" });
+		const row = { ".id": "*1", name: "ether1" };
+		const rest = await captureRest([[row]], op);
+		const native = await captureNative(
+			[[["!re", "=.id=*1", "=name=ether1"], ["!done"]]],
+			op,
+		);
+		expect(native.result).toEqual(rest.result);
+		expect(rest.result).toEqual({ data: [row] });
+	});
+
+	test("a scalar command is one object on both, a row an array", async () => {
+		const count = (adapter: ProtocolAdapter) =>
+			adapter.apiRequest({
+				verb: "run",
+				path: "/ip/address/print",
+				attributes: { "count-only": "" },
+			});
+		const rest = await captureRest([{ ret: "2" }], count);
+		const native = await captureNative([[["!done", "=ret=2"]]], count);
+		expect(native.result).toEqual(rest.result);
+		expect(rest.result).toEqual({ data: { ret: "2" } });
+
+		const rows = await captureNative(
+			[[["!re", "=.section=0"], ["!done"]]],
+			(adapter) =>
+				adapter.apiRequest({ verb: "run", path: "/interface/monitor-traffic" }),
+		);
+		expect(rows.result).toEqual({ data: [{ ".section": "0" }] });
+	});
+
+	test("a plain read of an absent id is routeros/no-such-item", async () => {
+		await expect(
+			captureNative([[["!done"]]], (adapter) =>
+				adapter.apiRequest({ verb: "print", path: "/ip/address", id: "*999" }),
+			),
+		).rejects.toMatchObject({ code: "routeros/no-such-item" });
 	});
 });

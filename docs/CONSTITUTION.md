@@ -487,9 +487,9 @@ Per-operation preferences, downgrade order in parens:
 
 | Operation | Preferred | Downgrade order |
 | --------- | --------- | --------------- |
-| retrieve  | rest-api, native-api (`--sample` too); `--follow` native-api only | rest-api, native-api (`--follow`: no downgrade) |
-| api       | rest-api, native-api; `--stream` and `/listen` native-api only | rest-api, native-api (no silent downgrade) |
-| execute   | native-api → rest-api → mac-telnet | native-api, rest-api, mac-telnet, ssh, romon, winbox-terminal |
+| retrieve  | native-api (`--sample` and `--wait` too); `--follow` native-api only | native-api → rest-api (`--follow`: no downgrade) |
+| api       | native-api; `--stream` and `/listen` native-api only | native-api → rest-api (`--stream`, `/listen`: no downgrade) |
+| execute   | native-api; mac-telnet for an unresolved bare MAC | native-api → rest-api; every other transport is explicit-only |
 | terminal  | ssh | mac-telnet (L2 only when ssh fails or MAC given) |
 | transfer  | size/direction-aware: rest-api/native-api for ≤60 KB writes & all reads (chunked), sftp for large uploads | sftp ⇄ rest/native by size; scp · fetch · ftp explicit-only |
 | discover  | mndp | (not a transport for command operations) |
@@ -501,14 +501,49 @@ Rules:
   the read **and** write surface — writes (add/set/remove) ride `execute`.
 - **Never silently downgrade across `--via`.** If the caller pinned a transport
   that cannot do the operation, error out with a `transport/*` code.
-  Auto-selection (no `--via`) may downgrade *within* the table, but every hop is
-  reported in `meta.warnings` with its reason. For `api`'s fan-out path, this
+  Auto-selection (no `via` in any tier) may downgrade *within* the table, but
+  every hop is reported in the envelope's `warnings` with its reason. For `api`'s fan-out path, this
   and "Validation is the product" above are also checked structurally by
   CodeQL (`.github/codeql-house-rules/missing-required-gate.ql` —
   `apiFanout` must call `assertApiProtocolSupported`/`validateApiRequestShape`;
   scoped to `apiFanout` only today).
+- **Choosing the transport** (`retrieve`, `api`, `execute`; one implementation,
+  `src/transport-selection.ts`). The first that applies wins:
+  1. A `via` from any tier (flag or library argument, `CENTRS_VIA`, config, CDB
+     `via=`) is a pin. It never falls back.
+  2. A native-only operation (`--follow`, `--stream`, `/listen`) is native-api.
+  3. `execute` to an unresolved bare MAC is mac-telnet.
+  4. An `http(s)://` target is rest-api.
+  5. A given port belongs to the implied transport: 80 and 443 mean rest-api,
+     every other number native-api. A port is "given" when it comes from
+     `--port`, `CENTRS_PORT`, config, a CDB `port=`, or is typed in the target.
+     It names one service, so there is no fallback. The CDB's per-service keys
+     (`api-port=`, `www-port=`, …) are not a given port.
+  6. Otherwise native-api, with rest-api as its fallback.
+- **When native-api falls back to rest-api.** Only when RouterOS never answered:
+  the connection was refused, the host or network was unreachable, the
+  TCP/TLS connect timed out, or the connection closed before the first reply
+  byte. An answer is final: a failed login, a missing `api` policy, too many
+  logins, or a bad certificate does not fall back, and neither does a DNS
+  failure, a caller's abort, or a login that gets no reply.
+  - The transport is fixed once native login succeeds. No command is ever sent
+    on a second transport, and the session that logged in is the one used.
+  - TLS never becomes plaintext: `api-ssl` falls back only to REST over https.
+    The host, credentials and `--insecure` stay the same.
+  - While a fallback remains, the TCP/TLS connect is limited to 3 s (or
+    `--timeout` if shorter). The login keeps the full timeout, because RADIUS can
+    be slow.
+  - The hop is a `transport/fallback` warning with `from`, `to` and `reason`, in
+    success and error envelopes alike. `meta.via` is the transport used and
+    `meta.settings.via` is `{kind: "default", key: "via:fallback"}`. A fallback
+    that policy rules out (REST's 60 s limit, or plaintext) is a
+    `transport/fallback-skipped` warning.
+  - If rest-api cannot connect either, the native-api error leads and
+    `error.context.attempts` lists both. An answer from rest-api is reported as
+    it is.
 - **Execute vs retrieve surfaces:** native-api, rest-api, ssh, mac-telnet (and
-  later RoMON / WinBox Terminal) are execute surfaces. mac-telnet is the
+  later RoMON / WinBox Terminal) are execute surfaces. ssh is always explicit.
+  mac-telnet is the
   default execute path for an unresolved-MAC target — IP-level access needs
   explicit ARP opt-in.
 - **`measure` (btest) is explicit-only** — never in the auto-select/downgrade

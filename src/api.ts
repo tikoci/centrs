@@ -90,20 +90,25 @@ import {
 	loadEnvFileDefaults,
 	parseDuration,
 	parseResolvePolicy,
-	quickchrConnection,
 	type ResolvedAuth,
 	type ResolvedSetting,
 	type ResolvedTarget,
 	redactTargetInput,
-	resolveAuth,
 	resolveBooleanSetting,
 	resolveCdb,
 	resolveMacTarget,
 	resolveQuickchrTarget,
 	resolveStringSetting,
-	resolveTarget,
 	toCoreSource,
 } from "./resolver/index.ts";
+import {
+	openTransport,
+	REST_TIMEOUT_CEILING_MS,
+	resolveTransport,
+	selectTransport,
+	type TransportResolved,
+	type TransportSelection,
+} from "./transport-selection.ts";
 
 export const apiOutputFormats = ["json", "ndjson", "yaml", "text"] as const;
 export type ApiOutputFormat = (typeof apiOutputFormats)[number];
@@ -309,7 +314,7 @@ export type ApiSuccessEnvelope = CentrsSuccessEnvelope<
 >;
 export type ApiErrorEnvelope = CentrsErrorEnvelope<ApiOperationMeta>;
 
-export interface ResolvedApiRequest {
+export interface ResolvedApiRequest extends TransportResolved {
 	endpoint: string;
 	path: string;
 	id?: string;
@@ -403,18 +408,7 @@ export async function runResolvedApi(
 	// extra body fields deterministically instead of letting live `:parse`
 	// surface an unrelated transport or authentication failure first.
 	const protocolRequest = buildProtocolApiRequest(resolved);
-	const backend = createProtocolAdapter({
-		protocol: resolved.via.value,
-		host: resolved.target.host,
-		port: resolved.target.port,
-		tls: resolved.target.tls,
-		baseUrl: resolved.target.baseUrl,
-		username: resolved.auth.username,
-		password: resolved.auth.password,
-		timeoutMs: resolved.timeoutMs.value,
-		mac: resolved.target.mac,
-		insecure: resolved.insecure.value,
-	});
+	const backend = openTransport(resolved);
 
 	let validation: EnvelopeValidationMeta;
 	let tips: Tip[] = [];
@@ -508,9 +502,8 @@ export async function* apiStream(
 	onListening?: () => void,
 ): AsyncGenerator<ApiStreamLine, void, void> {
 	// `apiStream` is inherently the streaming surface, so force `stream` on the
-	// request: otherwise a caller that omits it would resolve `via` to the
-	// rest-api default and be rejected. An explicit `--via rest-api` still
-	// surfaces capability-unsupported below.
+	// request: selection then stays native-only, with no rest-api fallback. An
+	// explicit `--via rest-api` still surfaces capability-unsupported below.
 	const streamRequest: ApiRequest = { ...request, stream: true };
 	let resolved: ResolvedApiRequest | undefined;
 	try {
@@ -957,7 +950,14 @@ export async function resolveApiRequest(
 				env,
 				config,
 			)));
-	const via = resolveApiProtocol(request, env, stream, cdbResolution, config);
+	const selection = selectApiTransport(
+		request,
+		env,
+		stream,
+		cdbResolution,
+		config,
+	);
+	const { via } = selection;
 	const format = resolveApiFormat(request, env, config);
 	// `--raw` is a PRECEDENCE LAYER, not an override (#154). It ranks below an
 	// explicit `--validate` and above every ambient source, so:
@@ -1031,56 +1031,25 @@ export async function resolveApiRequest(
 					operation: "retrieve",
 				})
 			: undefined;
-	const connection = quickchrResolution
-		? quickchrConnection(quickchrResolution, via.value)
-		: null;
-	const target = connection
-		? connection.target
-		: resolveTarget(
-				{
-					targetInput: request.targetInput,
-					host: request.host,
-					port: request.port,
-					macResolution,
-				},
-				env,
-				via.value,
-				cdbResolution,
-				config,
-			);
-	const auth = connection
-		? connection.auth
-		: resolveAuth(
-				{
-					username: request.username,
-					password: request.password,
-					passwordFile: request.passwordFile,
-				},
-				env,
-				cdbResolution,
-				config,
-			);
-	// A quickchr TLS endpoint is trusted by provenance (self-signed VM cert) —
-	// `insecure` is forced with provider provenance and the provider-trust
-	// warning rides the envelope (see QuickchrConnection.insecure).
-	const insecure =
-		connection?.insecure === true
-			? {
-					value: true,
-					source: {
-						kind: "provider" as const,
-						key: `quickchr:${request.quickchr}`,
-					},
-				}
-			: resolveBooleanSetting(
-					request.insecure,
-					env,
-					"CENTRS_INSECURE",
-					false,
-					"insecure",
-					cdbResolution?.overrides.insecure,
-					config,
-				);
+	const transport = resolveTransport({
+		selection,
+		request,
+		env,
+		config,
+		cdb: cdbResolution,
+		macResolution,
+		quickchr: quickchrResolution ?? undefined,
+		timeoutMs: timeoutMs.value,
+		insecure: resolveBooleanSetting(
+			request.insecure,
+			env,
+			"CENTRS_INSECURE",
+			false,
+			"insecure",
+			cdbResolution?.overrides.insecure,
+			config,
+		),
+	});
 
 	return {
 		endpoint: request.endpoint,
@@ -1102,17 +1071,19 @@ export async function resolveApiRequest(
 			request.duration !== undefined
 				? parseDuration(request.duration)
 				: undefined,
-		via,
-		target,
-		auth,
+		...transport,
+		insecure: transport.insecure ?? {
+			value: false,
+			source: { kind: "default", key: "insecure" },
+		},
 		timeoutMs,
 		format,
 		validate,
-		insecure,
 		yes: request.yes ?? false,
 		verbose: request.verbose ?? false,
 		warnings: [
-			...(connection ? connection.warnings : (cdbResolution?.warnings ?? [])),
+			...transport.warnings,
+			...(cdbResolution?.warnings ?? []),
 			...(verb === "run" ? cmrRunScriptWarnings(normalized.path) : []),
 		],
 	};
@@ -1379,7 +1350,7 @@ async function validateApiRequest(
 			: undefined;
 		trace.offlineVerdict = offline?.verdict;
 		if (script !== undefined) {
-			await validateRouterOsScript(script, backend, resolved.via.value);
+			await validateRouterOsScript(script, backend);
 		}
 		const offlineReason =
 			offline === undefined
@@ -1640,17 +1611,7 @@ async function withCmrFleetScope(
 			: { ...resolved.body, numbers: resolved.id },
 	);
 	if (!command || !cmrFleetReadable(resolved.via.value)) return resolved;
-	const adapter = createProtocolAdapter({
-		protocol: resolved.via.value,
-		host: resolved.target.host,
-		port: resolved.target.port,
-		tls: resolved.target.tls,
-		baseUrl: resolved.target.baseUrl,
-		username: resolved.auth.username,
-		password: resolved.auth.password,
-		timeoutMs: resolved.timeoutMs.value,
-		insecure: resolved.insecure.value,
-	});
+	const adapter = openTransport(resolved);
 	try {
 		const cmrFleet = await readCmrFleet(
 			command,
@@ -1690,35 +1651,26 @@ function assertStreamCapability(resolved: ResolvedApiRequest): void {
 	});
 }
 
-function resolveApiProtocol(
+/** Pick the transport, and refuse a pinned one `api` does not run over. */
+function selectApiTransport(
 	request: ApiRequest,
 	env: Record<string, string | undefined>,
 	stream: boolean,
 	cdb?: CdbResolution,
 	config: Record<string, string | undefined> = {},
-): ResolvedSetting<RouterOsProtocol> {
-	// A stream (`--stream` or a `/listen` endpoint) infers native-api when
-	// `--via` is unset; REST stays the default for one-shot calls.
-	const defaultVia: RouterOsProtocol = stream ? "native-api" : "rest-api";
-	const via = resolveStringSetting(
-		request.via,
+): TransportSelection & { via: ResolvedSetting<RouterOsProtocol> } {
+	const selection = selectTransport({
+		request,
 		env,
-		"CENTRS_VIA",
-		defaultVia,
-		"via",
-		undefined,
-		cdb?.overrides.via,
 		config,
-	);
-	if (!via) {
-		throw new CentrsError({
-			code: "internal/unhandled",
-			summary: "Failed to resolve the api protocol.",
-			remediation: "Report this bug; api should default to rest-api.",
-		});
-	}
-	assertApiProtocolSupported(via.value);
-	return via as ResolvedSetting<RouterOsProtocol>;
+		cdb,
+		nativeOnly: stream,
+	});
+	assertApiProtocolSupported(selection.via.value);
+	return {
+		...selection,
+		via: selection.via as ResolvedSetting<RouterOsProtocol>,
+	};
 }
 
 /**
@@ -1734,16 +1686,16 @@ export function assertApiProtocolSupported(via: string): void {
 		throw new CentrsError({
 			code: "settings/invalid-via",
 			summary: `Unsupported protocol identifier: ${via}`,
-			remediation: "`api` runs over `rest-api` (default) or `native-api`.",
+			remediation: "`api` runs over `native-api` (default) or `rest-api`.",
 			context: { via },
 		});
 	}
 	if (via !== "rest-api" && via !== "native-api") {
 		throw new CentrsError({
 			code: "routeros/unsupported-capability",
-			summary: `api does not run over ${via}: it is a structured passthrough for rest-api and native-api.`,
+			summary: `api does not run over ${via}: it is a structured passthrough for native-api and rest-api.`,
 			remediation:
-				"Use `--via rest-api` (default) or `--via native-api`. Console transports (ssh/mac-telnet) run through `execute`/`terminal`.",
+				"Use `--via native-api` (default) or `--via rest-api`. Console transports (ssh/mac-telnet) run through `execute`/`terminal`.",
 			context: { via, capability: "api" },
 		});
 	}
@@ -1797,12 +1749,16 @@ function resolveApiTimeout(
 	if (!resolved) {
 		throw new Error("timeout resolution produced no value");
 	}
-	if (via === "rest-api" && resolved.value > 60_000) {
+	if (via === "rest-api" && resolved.value > REST_TIMEOUT_CEILING_MS) {
 		throw new CentrsError({
 			code: "usage/timeout-out-of-range",
 			summary: `REST timeout ${resolved.value}ms exceeds the RouterOS REST ceiling.`,
 			remediation: "Use `--timeout 60s` or less for the REST api path.",
-			context: { via, timeoutMs: resolved.value, ceilingMs: 60_000 },
+			context: {
+				via,
+				timeoutMs: resolved.value,
+				ceilingMs: REST_TIMEOUT_CEILING_MS,
+			},
 		});
 	}
 	return resolved;
