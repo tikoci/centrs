@@ -823,8 +823,18 @@ const BLOCKING: ReadonlySet<OccurrenceClass> = new Set([
 ]);
 
 const WORD = /[A-Za-z][A-Za-z0-9._-]*/y;
-/** What makes the word before it a name. ` !x` is left out: it can be an argument. */
-const OPERATOR = /[=~<>!]|[ \t]+(?:[=~<>]|![=~])/y;
+
+/**
+ * Whether the word ending at `at` is compared or assigned, so it is a name.
+ * ` !x` does not count: it can be an argument.
+ */
+function operatorFollows(masked: string, at: number): boolean {
+	let i = at;
+	while (masked[i] === " " || masked[i] === "\t") i++;
+	const c = masked[i] ?? "";
+	if (c === "!") return i === at || /[=~]/.test(masked[i + 1] ?? "");
+	return /[=~<>]/.test(c);
+}
 
 /**
  * The first curated write verb in command position anywhere in `masked`, or
@@ -875,8 +885,7 @@ export function writeVerbInCode(masked: string): string | null {
 		const verb = word.toLowerCase();
 		// `comment=` names an argument. The root write commands (`import`, …) are
 		// ordinary words, so only a `/` makes one a command here.
-		OPERATOR.lastIndex = i + 1;
-		if (OPERATOR.test(masked)) run = false;
+		if (operatorFollows(masked, i + 1)) run = false;
 		else if (WRITE_VERBS.has(verb) || (slash && ROOT_WRITE.has(verb)))
 			return word;
 		else if (READ_VERBS.has(verb)) run = false;
