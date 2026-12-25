@@ -67,7 +67,7 @@ export const executeCommand: CliCommandMetadata = {
 			flag: "--via",
 			valueName: "<native-api|rest-api|ssh|mac-telnet>",
 			description:
-				"Pin the protocol selector; no silent downgrade when set. A bare MAC target defaults to mac-telnet.",
+				"Pin the transport, with no fallback. Default native-api, falling back to rest-api when the API service cannot be reached; an `http(s)://` target or port 80/443 means rest-api, and a bare MAC target mac-telnet.",
 		},
 		...selectionCommandOptions,
 		{

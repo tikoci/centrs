@@ -36,10 +36,7 @@ import {
 	formatCentrsErrorText,
 	serializeCentrsError,
 } from "./errors.ts";
-import {
-	createProtocolAdapter,
-	type ProtocolAdapter,
-} from "./protocols/adapter.ts";
+import type { ProtocolAdapter } from "./protocols/adapter.ts";
 import {
 	getProtocolPlan,
 	plannedProtocols,
@@ -53,21 +50,27 @@ import {
 	parseDuration,
 	parseResolvePolicy,
 	type QuickchrResolution,
-	quickchrConnection,
 	type ResolvedAuth,
 	type ResolvedSetting,
 	type ResolvedTarget,
 	redactTargetInput,
-	resolveAuth,
 	resolveBooleanSetting,
 	resolveCdb,
 	resolveMacTarget,
 	resolveOptionalIntegerSetting,
 	resolveQuickchrTarget,
 	resolveStringSetting,
-	resolveTarget,
 	toCoreSource,
 } from "./resolver/index.ts";
+import {
+	fanoutPinnedTransport,
+	openTransport,
+	REST_TIMEOUT_CEILING_MS,
+	resolveTransport,
+	selectTransport,
+	type TransportResolved,
+	type TransportSelection,
+} from "./transport-selection.ts";
 
 export const retrieveOutputFormats = [
 	"text",
@@ -313,7 +316,7 @@ export interface RetrieveInspection {
 	singleton: boolean;
 }
 
-export interface ResolvedRetrieveRequest {
+export interface ResolvedRetrieveRequest extends TransportResolved {
 	path: string;
 	via: ResolvedSetting<RouterOsProtocol>;
 	target: ResolvedTarget;
@@ -449,18 +452,7 @@ export async function runResolvedRetrieve(
 	resolved: ResolvedRetrieveRequest,
 	trace: ValidationTrace = {},
 ): Promise<RetrieveSuccessEnvelope> {
-	const warnings: RetrieveWarning[] = [...resolved.warnings];
-	const backend = createProtocolAdapter({
-		protocol: resolved.via.value,
-		host: resolved.target.host,
-		port: resolved.target.port,
-		tls: resolved.target.tls,
-		baseUrl: resolved.target.baseUrl,
-		username: resolved.auth.username,
-		password: resolved.auth.password,
-		timeoutMs: resolved.timeoutMs.value,
-		insecure: resolved.insecure?.value,
-	});
+	const backend = openTransport(resolved);
 
 	try {
 		if (resolved.listAttributes) {
@@ -481,7 +473,7 @@ export async function runResolvedRetrieve(
 					data: availableAttributes,
 				},
 				validation,
-				warnings,
+				resolved.warnings,
 			);
 			return applyMaxResultsBudget(envelope);
 		}
@@ -501,7 +493,7 @@ export async function runResolvedRetrieve(
 				data,
 			},
 			validation,
-			warnings,
+			resolved.warnings,
 		);
 		return applyMaxResultsBudget(envelope);
 	} finally {
@@ -530,7 +522,7 @@ export async function validateRetrieveRead(
 	} catch (error) {
 		// Only inspect checks were sent: a dropped reply here means the read
 		// itself was not (#639).
-		throw asPreflightNoAnswer(error, resolved.via.value, INSPECT_CHECK);
+		throw asPreflightNoAnswer(error, backend.protocol, INSPECT_CHECK);
 	}
 }
 
@@ -1200,7 +1192,13 @@ export function buildResolvedRetrieve(
 	config: Record<string, string | undefined> = {},
 	quickchrResolution?: QuickchrResolution,
 ): ResolvedRetrieveRequest {
-	const via = resolveProtocol(request, env, cdbResolution, config);
+	const selection = selectRetrieveTransport(
+		request,
+		env,
+		cdbResolution,
+		config,
+	);
+	const { via } = selection;
 	const format = resolveFormat(request, env, config);
 	const validate = resolveBooleanSetting(
 		request.validate,
@@ -1226,56 +1224,24 @@ export function buildResolvedRetrieve(
 		undefined,
 		config,
 	);
-	// A quickchr member substitutes the live descriptor's per-`--via` endpoint
-	// for the CDB/env target+auth path (`docs/CONSTITUTION.md` → Resolution
-	// providers); everything else (via/format/validate/timeout) resolved above
-	// stays on the normal ladder.
-	const connection = quickchrResolution
-		? quickchrConnection(quickchrResolution, via.value)
-		: null;
-	const target = connection
-		? connection.target
-		: resolveTarget(
-				{
-					targetInput: request.targetInput,
-					host: request.host,
-					port: request.port,
-					macResolution,
-				},
-				env,
-				via.value,
-				cdbResolution,
-			);
-	const auth = connection
-		? connection.auth
-		: resolveAuth(
-				{
-					username: request.username,
-					password: request.password,
-					passwordFile: request.passwordFile,
-				},
-				env,
-				cdbResolution,
-			);
+	// retrieve has no `--insecure`; only the quickchr provider sets it.
+	const transport = resolveTransport({
+		selection,
+		request,
+		env,
+		config,
+		cdb: cdbResolution,
+		macResolution,
+		quickchr: quickchrResolution,
+		timeoutMs: timeoutMs.value,
+	});
 
 	return {
 		path: request.path,
-		via,
-		target,
-		auth,
+		...transport,
 		timeoutMs,
 		format,
 		validate,
-		insecure:
-			connection?.insecure === true && quickchrResolution
-				? {
-						value: true,
-						source: {
-							kind: "provider" as const,
-							key: `quickchr:${quickchrResolution.name}`,
-						},
-					}
-				: undefined,
 		maxResultsBytes,
 		attributes: attributeSelections,
 		allAttributes: request.allAttributes ?? false,
@@ -1285,9 +1251,7 @@ export function buildResolvedRetrieve(
 		follow: resolveFollowSettings(request),
 		sample: resolveSampleSettings(request),
 		wait: resolveWaitSettings(request),
-		warnings: connection
-			? [...connection.warnings]
-			: (cdbResolution?.warnings ?? []),
+		warnings: [...transport.warnings, ...(cdbResolution?.warnings ?? [])],
 	};
 }
 
@@ -1301,7 +1265,7 @@ export interface RetrieveGlobalContext {
  * Resolve the target-independent settings (protocol, format, validate, timeout,
  * max-results) used for a group fanout's outer `meta.operation.request` summary
  * and its transport-aware concurrency default. No CDB record is consulted; the
- * global `--via` (default `rest-api`) decides the summary and concurrency base.
+ * global `--via` (default `native-api`) decides the summary and concurrency base.
  */
 export function resolveRetrieveGlobalContext(
 	request: RetrieveRequest,
@@ -1309,7 +1273,7 @@ export function resolveRetrieveGlobalContext(
 	attributeSelections: readonly string[],
 	config: Record<string, string | undefined> = {},
 ): RetrieveGlobalContext {
-	const via = resolveProtocol(request, env, undefined, config);
+	const { via } = selectRetrieveTransport(request, env, undefined, config);
 	const format = resolveFormat(request, env, config);
 	const validate = resolveBooleanSetting(
 		request.validate,
@@ -1323,7 +1287,7 @@ export function resolveRetrieveGlobalContext(
 	const timeoutMs = resolveTimeoutSetting(
 		request.timeout,
 		env,
-		via.value,
+		fanoutPinnedTransport(via),
 		undefined,
 		config,
 	);
@@ -1428,9 +1392,8 @@ export async function resolveMacForRetrieve(
 	cdb?: CdbResolution,
 	config: Record<string, string | undefined> = {},
 ): Promise<{ mac: string; ip: string } | undefined> {
-	if (!isIpTransport(resolveProtocol(request, env, cdb, config).value)) {
-		return undefined;
-	}
+	const { via } = selectRetrieveTransport(request, env, cdb, config);
+	if (!isIpTransport(via.value)) return undefined;
 	return resolveMacTarget({
 		host: request.host,
 		targetInput: request.targetInput,
@@ -1444,33 +1407,21 @@ export async function resolveMacForRetrieve(
 	});
 }
 
-function resolveProtocol(
+/** Pick the transport, and refuse a pinned one `retrieve` does not run over. */
+function selectRetrieveTransport(
 	request: RetrieveRequest,
 	env: Record<string, string | undefined>,
 	cdb?: CdbResolution,
 	config: Record<string, string | undefined> = {},
-): ResolvedSetting<RouterOsProtocol> {
-	// A follow infers native-api when `via` is unset (REST cannot follow); a
-	// `via` from any source still wins, and `retrieveFollow` rejects non-native.
-	const via = resolveStringSetting(
-		request.via,
+): TransportSelection & { via: ResolvedSetting<RouterOsProtocol> } {
+	const selection = selectTransport({
+		request,
 		env,
-		"CENTRS_VIA",
-		request.follow ? "native-api" : "rest-api",
-		"via",
-		undefined,
-		cdb?.overrides.via,
 		config,
-	);
-	if (!via) {
-		throw new CentrsError({
-			code: "internal/unhandled",
-			summary: "Failed to resolve the default retrieve protocol.",
-			remediation:
-				"Report this bug; retrieve should default to `rest-api` when no protocol is pinned.",
-		});
-	}
-
+		cdb,
+		nativeOnly: request.follow === true,
+	});
+	const { via } = selection;
 	if (
 		![
 			"rest-api",
@@ -1487,7 +1438,7 @@ function resolveProtocol(
 			code: "settings/invalid-via",
 			summary: `Unsupported protocol identifier: ${via.value}`,
 			remediation:
-				"Choose one of the known `via` values; `retrieve` runs over `rest-api` or `native-api`.",
+				"Choose one of the known `via` values; `retrieve` runs over `native-api` or `rest-api`.",
 			context: { via: via.value },
 		});
 	}
@@ -1498,7 +1449,7 @@ function resolveProtocol(
 			code: "routeros/unsupported-capability",
 			summary: `Protocol ${via.value} does not support the retrieve capability.`,
 			remediation:
-				"Choose a retrieve-capable protocol: `rest-api` or `native-api`.",
+				"Choose a retrieve-capable protocol: `native-api` or `rest-api`.",
 			context: { via: via.value, capability: "retrieve" },
 		});
 	}
@@ -1508,12 +1459,12 @@ function resolveProtocol(
 			code: "routeros/protocol-not-implemented",
 			summary: `Protocol ${via.value} is planned but not implemented yet.`,
 			remediation:
-				"Use `--via rest-api` or `--via native-api`; `retrieve` runs over those two.",
+				"Use `--via native-api` or `--via rest-api`; `retrieve` runs over those two.",
 			context: { via: via.value, capability: "retrieve" },
 		});
 	}
 
-	return via as ResolvedSetting<RouterOsProtocol>;
+	return { ...selection, via: via as ResolvedSetting<RouterOsProtocol> };
 }
 
 /**
@@ -1849,7 +1800,7 @@ function resolveTimeoutSetting(
 		throw new Error("timeout resolution produced no value");
 	}
 
-	if (via === "rest-api" && resolved.value > 60_000) {
+	if (via === "rest-api" && resolved.value > REST_TIMEOUT_CEILING_MS) {
 		throw new CentrsError({
 			code: "usage/timeout-out-of-range",
 			summary: `REST timeout ${resolved.value}ms exceeds the current RouterOS REST ceiling.`,
@@ -1858,7 +1809,7 @@ function resolveTimeoutSetting(
 			context: {
 				via,
 				timeoutMs: resolved.value,
-				ceilingMs: 60_000,
+				ceilingMs: REST_TIMEOUT_CEILING_MS,
 			},
 		});
 	}

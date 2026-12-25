@@ -51,6 +51,15 @@ export interface TargetResolveInput {
 	 * provenance. The command resolution seam decides whether ARP is allowed.
 	 */
 	macResolution?: { mac: string; ip: string };
+	/**
+	 * REST only. `by-port`: with no scheme written, a given 443 means https and
+	 * a given 80 means http, whatever saved service port exists. `secure`: use
+	 * https unless a plain scheme was written (a TLS native endpoint may only
+	 * fall back to REST over TLS).
+	 */
+	restScheme?: "by-port" | "secure";
+	/** REST only: ignore a port inside a matched CDB record's target, which may be WinBox's. */
+	ignoreRecordPort?: boolean;
 }
 
 export interface ResolvedTarget {
@@ -94,15 +103,18 @@ export function resolveTarget(
 	cdb?: CdbResolution,
 	config: Record<string, string | undefined> = {},
 ): ResolvedTarget {
+	const named = cdb?.target ?? input.targetInput;
 	const hostSetting = resolveStringSetting(
 		input.host,
 		env,
 		ENV_HOST,
-		cdb?.target ?? input.targetInput,
+		named,
 		"host",
 		undefined,
 		undefined,
-		config,
+		// A configured host is only for a call that names no router: it must not
+		// receive the login of the record or target the caller did name.
+		named === undefined ? config : {},
 	);
 
 	// An empty `--host` or `CENTRS_HOST` still outranks the target, so name it:
@@ -174,9 +186,6 @@ export function resolveTarget(
 			ENV_HOST,
 			undefined,
 			"host",
-			undefined,
-			undefined,
-			config,
 		);
 		const macPortSetting = resolveOptionalIntegerSetting(
 			input.port,
@@ -264,18 +273,37 @@ export function resolveTarget(
 		cdb?.overrides.servicePorts,
 		explicitScheme,
 	);
+	const fromRecord = hostFromCdbRecord(hostSetting, cdb);
+	// The caller's own port outranks the record's and the configured one. One in
+	// a configured host is no more than configured itself.
+	const callerPort =
+		fromRecord ||
+		(hostSetting.source.kind === "config" && config[ENV_PORT] !== undefined)
+			? undefined
+			: typedPort(candidate, parsedUrl);
 	const portSetting = resolveOptionalIntegerSetting(
 		input.port,
 		env,
 		ENV_PORT,
 		"port",
-		service?.setting ?? cdb?.overrides.port,
-		config,
+		callerPort === undefined
+			? (service?.setting ?? cdb?.overrides.port)
+			: undefined,
+		callerPort === undefined ? config : {},
 	);
 	const serviceWon = service !== undefined && portSetting === service.setting;
+	const givenPort = (serviceWon ? undefined : portSetting?.value) ?? callerPort;
 	const scheme =
 		explicitScheme ??
-		(service !== undefined ? (service.tls ? "https" : "http") : "http");
+		(input.restScheme === "secure"
+			? "https"
+			: input.restScheme === "by-port" && !serviceWon && givenPort === 443
+				? "https"
+				: input.restScheme === "by-port" && !serviceWon && givenPort === 80
+					? "http"
+					: service?.tls
+						? "https"
+						: "http");
 
 	const identitySource: ResolverSettingSource = arpResolvedMac
 		? { kind: "arp", key: arpResolvedMac }
@@ -303,11 +331,7 @@ export function resolveTarget(
 		// the host (`host:9`, `http://host:9`) counts as explicit, as it does for
 		// ssh and REST (#426); a matched CDB record's port may be WinBox's, so it
 		// is left alone.
-		const explicitPort =
-			portSetting?.value ??
-			(hostFromCdbRecord(hostSetting, cdb)
-				? undefined
-				: typedPort(candidate, parsedUrl));
+		const explicitPort = portSetting?.value ?? callerPort;
 		// A saved `api-port=`/`api-ssl-port=` decides TLS by its name, not its
 		// number; the well-known 8728/8729 inference still applies to every
 		// other port source (CLI/env/config, legacy `port=`, a typed port).
@@ -324,7 +348,11 @@ export function resolveTarget(
 		baseUrl = `${tls ? "api-ssl" : "api"}://${formatHostForUrl(parsedUrl.hostname)}:${port}`;
 	} else {
 		tls = scheme === "https";
-		port = portSetting?.value ?? readPort(parsedUrl, scheme);
+		port =
+			portSetting?.value ??
+			(input.ignoreRecordPort && fromRecord && explicitScheme === undefined
+				? defaultPortForScheme(scheme)
+				: (typedPort(candidate, parsedUrl) ?? defaultPortForScheme(scheme)));
 		baseUrl = `${scheme}://${formatHostForUrl(parsedUrl.hostname)}:${port}/rest`;
 	}
 
@@ -400,17 +428,22 @@ function selectServicePort(
  * The port written in the host candidate, if any. WHATWG `URL` drops a
  * scheme-default port (`http://h:80`, `https://h:443`, and a bare `h:80`, which
  * parses as http), so an empty `URL.port` is re-read from the text. The URL has
- * already parsed, so a trailing `:digits` can only be that port, except in a
- * bare IPv6 literal (`2001:db8::1`), which carries no port.
+ * already parsed, so `:digits` ending the authority can only be that port,
+ * except in a bare IPv6 literal (`2001:db8::1`), which carries no port.
  */
-function typedPort(candidate: string, parsedUrl: URL): number | undefined {
+export function typedPort(
+	candidate: string,
+	parsedUrl: URL,
+): number | undefined {
 	if (parsedUrl.port.length > 0) {
 		return Number.parseInt(parsedUrl.port, 10);
 	}
 	if (isIP(candidate) === 6) {
 		return undefined;
 	}
-	const authority = candidate.replace(/^https?:\/\//i, "").replace(/\/$/, "");
+	const [authority = ""] = candidate
+		.replace(/^https?:\/\//i, "")
+		.split(/[/?#]/, 1);
 	const match = /:(\d+)$/.exec(authority);
 	return match?.[1] !== undefined ? Number.parseInt(match[1], 10) : undefined;
 }
@@ -732,13 +765,6 @@ function invalidTargetError(value: string, cause: unknown): CentrsError {
 		context: { target: redactTargetInput(value) },
 		cause,
 	});
-}
-
-function readPort(parsedUrl: URL, scheme: "http" | "https"): number {
-	if (parsedUrl.port.length > 0) {
-		return Number.parseInt(parsedUrl.port, 10);
-	}
-	return defaultPortForScheme(scheme);
 }
 
 export function defaultPortForScheme(scheme: "http" | "https"): number {

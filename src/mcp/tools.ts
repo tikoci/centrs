@@ -169,7 +169,7 @@ export const validateInputShape = {
 		.string()
 		.optional()
 		.describe(
-			"Override transport (rest-api, native-api, ssh). Defaults to the CDB/record preference.",
+			"Pin the transport (rest-api, native-api, ssh). Defaults to the CDB record's `via=`, else native-api with rest-api as fallback.",
 		),
 	timeout: z
 		.union([z.string(), z.number()])
@@ -243,7 +243,12 @@ export const retrieveInputShape = {
 		.describe(
 			"Row filter written as after `print where`, e.g. `type=ether and !disabled`; run on the router, several are AND-ed. No `~` (regex) or `in`.",
 		),
-	via: z.string().optional().describe("Override transport."),
+	via: z
+		.string()
+		.optional()
+		.describe(
+			"Pin the transport; by default the CDB record's `via=`, else native-api with rest-api as fallback.",
+		),
 	timeout: z
 		.union([z.string(), z.number()])
 		.optional()
@@ -323,7 +328,12 @@ export const executeInputShape = {
 		.describe(
 			"Required true for write-shaped commands, including selector/positional and non-CRUD mutations. Reads ignore it.",
 		),
-	via: z.string().optional().describe("Override transport."),
+	via: z
+		.string()
+		.optional()
+		.describe(
+			"Pin the transport; by default the CDB record's `via=`, else native-api with rest-api as fallback.",
+		),
 	timeout: z
 		.union([z.string(), z.number()])
 		.optional()

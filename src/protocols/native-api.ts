@@ -633,8 +633,9 @@ export class NativeApiSession {
 			return new CentrsError({
 				code: "transport/auth-failed",
 				summary: `RouterOS rejected the API credentials for ${this.endpoint}: ${message}`,
-				remediation:
-					"Check the username/password (and any RADIUS backend) and that the user has API access (a group with the `api` policy).",
+				remediation: /\bnot allowed \(9\)/.test(message)
+					? "The user's group lacks the `api` policy: add it under `/user/group`. `--via rest-api` needs the `rest-api` policy instead, but only on RouterOS 7.26 and later; earlier versions want `api` for REST too."
+					: "Check the username/password (and any RADIUS backend) and that the user has API access (a group with the `api` policy).",
 				context: {
 					command,
 					category: readAttribute(trap, "category"),
@@ -988,9 +989,82 @@ export interface ConnectNativeApiOptions {
 	rejectUnauthorized?: boolean;
 	/** Connection timeout in milliseconds. */
 	timeoutMs?: number;
+	/**
+	 * A shorter limit for the TCP/TLS connect alone, counted once the host name
+	 * is resolved. The login reply keeps `timeoutMs`. Transport selection sets
+	 * it while another transport could still take over.
+	 */
+	connectTimeoutMs?: number;
 	/** Cancel TCP/TLS connection and login before dispatching any command. */
 	signal?: AbortSignal;
 }
+
+/**
+ * Why a native connection never became a RouterOS session, for the failures
+ * that say nothing about credentials, trust or naming: RouterOS sent no API
+ * byte, so another transport may still reach the same router
+ * (`docs/CONSTITUTION.md` → Protocol selection).
+ */
+export type NativeConnectFailure =
+	| "connection-refused"
+	| "connect-timeout"
+	| "connection-closed"
+	| "unreachable";
+
+const connectFailures = new WeakMap<object, NativeConnectFailure>();
+
+/** The {@link NativeConnectFailure} behind an error {@link connectNativeApi} threw, if it was one. */
+export function nativeConnectFailure(
+	error: unknown,
+): NativeConnectFailure | undefined {
+	return typeof error === "object" && error !== null
+		? connectFailures.get(error)
+		: undefined;
+}
+
+type ConnectPhase = "lookup" | "connect" | "login";
+
+/** What a failure in `phase` means, provided RouterOS had sent no byte. */
+export function classifyConnectFailure(
+	error: unknown,
+	phase: ConnectPhase,
+): NativeConnectFailure | undefined {
+	if (!(error instanceof CentrsError)) return undefined;
+	if (phase === "login") {
+		// Only a drop: silence after connecting may be a slow RADIUS login.
+		const code = extractSystemCode(error.cause);
+		return error.code === "transport/connection-closed" &&
+			(code === undefined || CLOSED_CODES.has(code))
+			? "connection-closed"
+			: undefined;
+	}
+	switch (error.code) {
+		case "transport/connection-refused":
+			return "connection-refused";
+		case "transport/connection-closed":
+			return "connection-closed";
+		case "transport/timeout":
+			// A slow name lookup is a DNS problem, whatever ends it.
+			return phase === "connect" ? "connect-timeout" : undefined;
+		case "transport/network": {
+			const code = extractSystemCode(error.cause);
+			if (code === undefined) return undefined;
+			if (CLOSED_CODES.has(code)) return "connection-closed";
+			if (UNREACHABLE_CODES.has(code)) return "unreachable";
+			return code === "ETIMEDOUT" ? "connect-timeout" : undefined;
+		}
+		default:
+			return undefined;
+	}
+}
+
+const CLOSED_CODES: ReadonlySet<string> = new Set(["ECONNRESET", "EPIPE"]);
+/** A firewall `reject` can answer one port with ICMP unreachable. */
+const UNREACHABLE_CODES: ReadonlySet<string> = new Set([
+	"EHOSTDOWN",
+	"EHOSTUNREACH",
+	"ENETUNREACH",
+]);
 
 interface ConnectedNativeApi {
 	session: NativeApiSession;
@@ -1031,7 +1105,12 @@ export async function connectNativeApi(
 			},
 		},
 	});
-	socket.on("data", (data: Buffer) => session.handleData(data));
+	let phase: ConnectPhase = isIP(options.host) ? "connect" : "lookup";
+	let replied = false;
+	socket.on("data", (data: Buffer) => {
+		replied = true;
+		session.handleData(data);
+	});
 	socket.on("close", () => session.handleClose());
 	socket.on("error", (error) => session.handleClose(error));
 
@@ -1067,29 +1146,92 @@ export async function connectNativeApi(
 	});
 	const onAbort = (): void => session.close();
 	options.signal?.addEventListener("abort", onAbort, { once: true });
+	const connectCap = connectDeadline(options.connectTimeoutMs, endpoint);
+	if (phase === "connect") connectCap.start();
+	// A name with several addresses emits this once per address.
+	socket.on("lookup", (lookupError: Error | null) => {
+		if (lookupError || phase !== "lookup") return;
+		phase = "connect";
+		connectCap.start();
+	});
 	try {
 		options.signal?.throwIfAborted();
-		await withTimeout(connectPromise, timeoutMs, endpoint, options.signal);
+		await withTimeout(
+			Promise.race([connectPromise, connectCap.expired]),
+			timeoutMs,
+			connectTimeoutError(endpoint, timeoutMs),
+			options.signal,
+		);
+		connectCap.stop();
+		phase = "login";
 		await withTimeout(
 			session.login(options.username, options.password),
 			timeoutMs,
-			endpoint,
+			loginTimeoutError(endpoint, timeoutMs),
 			options.signal,
 		);
 	} catch (error) {
+		if (!replied && options.signal?.aborted !== true) {
+			const failure = classifyConnectFailure(error, phase);
+			if (failure) connectFailures.set(error as object, failure);
+		}
 		// Destroy even a pending connection when its deadline or login fails.
 		session.close();
 		throw error;
 	} finally {
+		connectCap.stop();
 		options.signal?.removeEventListener("abort", onAbort);
 	}
 	return { session };
 }
 
+/** The optional connect-only limit: `expired` rejects `ms` after `start()`. */
+function connectDeadline(
+	ms: number | undefined,
+	endpoint: string,
+): { start(): void; stop(): void; expired: Promise<never> } {
+	let handle: ReturnType<typeof setTimeout> | undefined;
+	let expire: (error: CentrsError) => void = () => {};
+	const expired = new Promise<never>((_resolve, reject) => {
+		expire = reject;
+	});
+	// Another failure may win the race and leave this one unobserved.
+	expired.catch(() => {});
+	return {
+		expired,
+		start() {
+			if (ms === undefined || handle !== undefined) return;
+			handle = setTimeout(() => expire(connectTimeoutError(endpoint, ms)), ms);
+		},
+		stop() {
+			clearTimeout(handle);
+		},
+	};
+}
+
+function connectTimeoutError(endpoint: string, timeoutMs: number): CentrsError {
+	return new CentrsError({
+		code: "transport/timeout",
+		summary: `Connecting to the RouterOS API service at ${endpoint} timed out after ${timeoutMs}ms.`,
+		remediation:
+			"Confirm the api service is enabled and reachable, or raise the timeout.",
+	});
+}
+
+function loginTimeoutError(endpoint: string, timeoutMs: number): CentrsError {
+	return new CentrsError({
+		code: "transport/timeout",
+		summary: `The RouterOS API service at ${endpoint} accepted the connection but did not answer the login within ${timeoutMs}ms.`,
+		remediation:
+			"A firewall behind a port forward, or a slow RADIUS server, can cause this. Confirm the api service is reachable from the router's side, or raise the timeout.",
+		context: { phase: "login" },
+	});
+}
+
 async function withTimeout<T>(
 	promise: Promise<T>,
 	timeoutMs: number,
-	endpoint: string,
+	expired: CentrsError,
 	signal?: AbortSignal,
 ): Promise<T> {
 	let handle: ReturnType<typeof setTimeout> | undefined;
@@ -1102,14 +1244,7 @@ async function withTimeout<T>(
 		if (signal?.aborted) onAbort();
 		else signal?.addEventListener("abort", onAbort, { once: true });
 		handle = setTimeout(() => {
-			reject(
-				new CentrsError({
-					code: "transport/timeout",
-					summary: `Connecting to the RouterOS API service at ${endpoint} timed out after ${timeoutMs}ms.`,
-					remediation:
-						"Confirm the api service is enabled and reachable, or raise the timeout.",
-				}),
-			);
+			reject(expired);
 		}, timeoutMs);
 	});
 	try {
@@ -1141,6 +1276,17 @@ function mapConnectError(error: unknown, endpoint: string): CentrsError {
 			code: "transport/dns",
 			summary: `Could not resolve the RouterOS API host for ${endpoint}.`,
 			remediation: "Check the hostname or use an IP address.",
+			cause: error,
+		});
+	}
+	if (code?.includes("ALERT_HANDSHAKE_FAILURE")) {
+		// The server refused the handshake; no certificate was judged. RouterOS
+		// sends this alert when api-ssl has no certificate set (CHR 7.25.3).
+		return new CentrsError({
+			code: "transport/connection-closed",
+			summary: `The api-ssl service at ${endpoint} ended the TLS handshake before it was ready.`,
+			remediation:
+				"RouterOS does this when the service has no certificate: set one with `/ip/service/set api-ssl certificate=<name>`.",
 			cause: error,
 		});
 	}

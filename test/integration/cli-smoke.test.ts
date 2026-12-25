@@ -667,7 +667,7 @@ describe("text-mode warnings go to stderr (#470, no network)", () => {
 			],
 			[
 				["api", ...closed, "system/identity", "--format", "text"],
-				/^via: rest-api\n/,
+				/^via: native-api\n/,
 			],
 			[["transfer", ...closed, "list"], /^via: rest-api\n/],
 		] as const) {

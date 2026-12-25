@@ -46,9 +46,16 @@ duplicate that table. Behavior notes the generated reference cannot carry:
 
 - `--format json` (shortcut `--json`): set `CENTRS_FORMAT=json` to make the
   structured envelope the default. `--format yaml` renders the same envelope.
+- The transport is native-api by default, falling back to rest-api only when the
+  API service never answered (constitution: Protocol selection). An `http(s)://`
+  target means rest-api, and a `via` from any tier is a pin that never falls
+  back.
 - `--port`: native-api defaults to 8728; `--port 8729` selects TLS `api-ssl`.
-  A port typed into the target (`host:port`) is honored too, below the port
-  settings ladder (`--port`, `CENTRS_PORT`, a CDB `port=` comment, config).
+  With no `via`, 80 and 443 mean rest-api and any other port means native-api,
+  with no fallback. REST on another port needs `--via rest-api`, an `http(s)://`
+  target, or `www-port=`/`www-ssl-port=` on the CDB record.
+  A port typed into the target or `--host` (`host:port`) is honored too, below
+  `--port` and `CENTRS_PORT` and above the CDB record's port keys and config.
 - `--query`/`--filter` are RouterOS **row** filters and always return an
   array (see Synopsis); `--where` filters *which devices* fan out, not rows.
 - `--all-attributes` conflicts with `--attribute(s)` (see Validation).
@@ -369,7 +376,8 @@ at the cost of missing whatever changes and changes back between two reads.
 not guess. Any readable menu works, list or singleton. Each sample is the
 ordinary one-shot read (`print` or `get`) with the same validation (once, before
 the first read), projection and transport as `retrieve` without `--sample`:
-`rest-api` by default, `native-api` when pinned. Single target only; a fan-out
+native-api by default, falling back to rest-api only before the first read; the
+transport then stays fixed, reconnects included. Single target only; a fan-out
 selector fails `usage/fanout-not-supported`. `--follow` with `--sample` fails
 `usage/conflicting-flags`.
 

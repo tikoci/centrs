@@ -55,7 +55,6 @@ import {
 	type OfflineGateResult,
 } from "./offline-gate.ts";
 import {
-	createProtocolAdapter,
 	getProtocolPlan,
 	type ProtocolAdapter,
 	type ProtocolExecuteResult,
@@ -70,27 +69,31 @@ import {
 import {
 	assertNoQuickchrOverrideConflict,
 	type CdbResolution,
-	effectiveHostCandidate,
 	isIpTransport,
-	isMacAddress,
 	loadEnvFileDefaults,
 	parseDuration,
 	parseResolvePolicy,
-	quickchrConnection,
 	type ResolvedAuth,
 	type ResolvedSetting,
 	type ResolvedTarget,
 	redactTargetInput,
-	resolveAuth,
 	resolveBooleanSetting,
 	resolveCdb,
 	resolveMacTarget,
 	resolveOptionalIntegerSetting,
 	resolveQuickchrTarget,
 	resolveStringSetting,
-	resolveTarget,
 	toCoreSource,
 } from "./resolver/index.ts";
+import {
+	fanoutPinnedTransport,
+	openTransport,
+	REST_TIMEOUT_CEILING_MS,
+	resolveTransport,
+	selectTransport,
+	type TransportResolved,
+	type TransportSelection,
+} from "./transport-selection.ts";
 
 export const executeOutputFormats = ["text", "json", "yaml"] as const;
 export type ExecuteOutputFormat = (typeof executeOutputFormats)[number];
@@ -183,7 +186,7 @@ export {
 	isWriteShaped,
 };
 
-export interface ResolvedExecuteRequest {
+export interface ResolvedExecuteRequest extends TransportResolved {
 	command: string;
 	canonical: CanonicalExecuteCommand;
 	via: ResolvedSetting<RouterOsProtocol>;
@@ -261,19 +264,7 @@ export async function validateExecuteEnvelope(
 	const trace: ValidationTrace = {};
 	try {
 		resolved = await resolveExecuteRequest({ ...request, validate: true }, env);
-		const backend = createProtocolAdapter({
-			protocol: resolved.via.value,
-			host: resolved.target.host,
-			port: resolved.target.port,
-			tls: resolved.target.tls,
-			baseUrl: resolved.target.baseUrl,
-			username: resolved.auth.username,
-			password: resolved.auth.password,
-			timeoutMs: resolved.timeoutMs.value,
-			mac: resolved.target.mac,
-			sshKey: resolved.auth.sshKey,
-			insecure: resolved.insecure.value,
-		});
+		const backend = openTransport(resolved);
 		try {
 			const validation = await validateExecuteCommand(resolved, backend, trace);
 			return {
@@ -297,19 +288,7 @@ export async function runResolvedExecute(
 	resolved: ResolvedExecuteRequest,
 	trace: ValidationTrace = {},
 ): Promise<ExecuteSuccessEnvelope> {
-	const backend = createProtocolAdapter({
-		protocol: resolved.via.value,
-		host: resolved.target.host,
-		port: resolved.target.port,
-		tls: resolved.target.tls,
-		baseUrl: resolved.target.baseUrl,
-		username: resolved.auth.username,
-		password: resolved.auth.password,
-		timeoutMs: resolved.timeoutMs.value,
-		mac: resolved.target.mac,
-		sshKey: resolved.auth.sshKey,
-		insecure: resolved.insecure.value,
-	});
+	const backend = openTransport(resolved);
 
 	// Assigned unconditionally by the if/else below before first use; declared
 	// without an initializer so the dead default cannot mask a missing branch.
@@ -356,6 +335,8 @@ export async function resolveExecuteRequest(
 	options: {
 		cdbResolution?: CdbResolution;
 		config?: Record<string, string | undefined>;
+		/** `--cmr` opens the controller itself, on one transport. */
+		fallback?: false;
 	} = {},
 ): Promise<ResolvedExecuteRequest> {
 	validateExecuteRequestShape(request);
@@ -388,7 +369,8 @@ export async function resolveExecuteRequest(
 				env,
 				config,
 			)));
-	const via = resolveExecuteProtocol(request, env, cdbResolution, config);
+	const selection = selectExecuteTransport(request, env, cdbResolution, config);
+	const { via } = selection;
 	const format = resolveFormat(request, env, config);
 	const validate = resolveBooleanSetting(
 		request.validate,
@@ -430,75 +412,46 @@ export async function resolveExecuteRequest(
 					operation: "execute",
 				})
 			: undefined;
-	const connection = quickchrResolution
-		? quickchrConnection(quickchrResolution, via.value)
-		: null;
-	const target = connection
-		? connection.target
-		: resolveTarget(
-				{
-					targetInput: request.targetInput,
-					host: request.host,
-					port: request.port,
-					macResolution,
-				},
-				env,
-				via.value,
-				cdbResolution,
-				config,
-			);
-	const auth = connection
-		? connection.auth
-		: resolveAuth(
-				{
-					username: request.username,
-					password: request.password,
-					passwordFile: request.passwordFile,
-					sshKey: request.sshKey,
-					// Batch ssh (`BatchMode=yes`) sends no password (PR #674).
-					sendsNoPassword: via.value === "ssh",
-				},
-				env,
-				cdbResolution,
-				config,
-			);
-	// A quickchr TLS/SSH endpoint is trusted by provenance (self-signed VM cert /
-	// ephemeral host key) — `insecure` is forced with provider provenance and the
-	// provider-trust warning rides the envelope (see QuickchrConnection.insecure).
-	const insecure =
-		connection?.insecure === true
-			? {
-					value: true,
-					source: {
-						kind: "provider" as const,
-						key: `quickchr:${request.quickchr}`,
-					},
-				}
-			: resolveBooleanSetting(
-					request.insecure,
-					env,
-					"CENTRS_INSECURE",
-					false,
-					"insecure",
-					cdbResolution?.overrides.insecure,
-					config,
-				);
+	const transport = resolveTransport({
+		selection: {
+			...selection,
+			fallback: selection.fallback && options.fallback !== false,
+		},
+		request,
+		env,
+		config,
+		cdb: cdbResolution,
+		macResolution,
+		quickchr: quickchrResolution ?? undefined,
+		timeoutMs: timeoutMs.value,
+		insecure: resolveBooleanSetting(
+			request.insecure,
+			env,
+			"CENTRS_INSECURE",
+			false,
+			"insecure",
+			cdbResolution?.overrides.insecure,
+			config,
+		),
+	});
 
 	return {
 		command: request.command,
 		canonical,
-		via,
-		target,
-		auth,
+		...transport,
+		insecure: transport.insecure ?? {
+			value: false,
+			source: { kind: "default", key: "insecure" },
+		},
 		timeoutMs,
 		format,
 		validate,
-		insecure,
 		maxResultsBytes,
 		yes: request.yes ?? false,
 		verbose: request.verbose ?? false,
 		warnings: [
-			...(connection ? connection.warnings : (cdbResolution?.warnings ?? [])),
+			...transport.warnings,
+			...(cdbResolution?.warnings ?? []),
 			...(canonical.mode === "structured"
 				? cmrRunScriptWarnings(`${canonical.path}/${canonical.verb}`)
 				: cmrScriptWarnings(canonical.input)),
@@ -528,7 +481,7 @@ export function resolveExecuteGlobalContext(
 	validateExecuteRequestShape(request);
 	const canonical = canonicalizeExecuteCommand(request.command);
 	assertNotStructuredDashboard(canonical);
-	const via = resolveExecuteProtocol(request, env, undefined, config);
+	const { via } = selectExecuteTransport(request, env, undefined, config);
 	const format = resolveFormat(request, env, config);
 	const validate = resolveBooleanSetting(
 		request.validate,
@@ -542,7 +495,7 @@ export function resolveExecuteGlobalContext(
 	const timeoutMs = resolveTimeoutSetting(
 		request.timeout,
 		env,
-		via.value,
+		fanoutPinnedTransport(via),
 		undefined,
 		config,
 	);
@@ -1000,14 +953,13 @@ async function runSyntaxGate(
 	resolved: ResolvedExecuteRequest,
 	backend: ProtocolAdapter,
 ): Promise<void> {
-	await validateRouterOsScript(resolved.command, backend, resolved.via.value);
+	await validateRouterOsScript(resolved.command, backend);
 }
 
 /** Shared live `:parse` stage for every surface that carries a CLI string. */
 export async function validateRouterOsScript(
 	command: string,
 	backend: ProtocolAdapter,
-	via: RouterOsProtocol,
 ): Promise<void> {
 	const script = `:put [:parse ${routerOsStringLiteral(command)}]`;
 	let il: string;
@@ -1020,8 +972,10 @@ export async function validateRouterOsScript(
 		// unknown-attribute (name-level) gate.
 		const result = await backend.execute({ path: "", command: "", script });
 		il = result.ret ?? "";
-		classifyParseResult(il, command, via);
+		classifyParseResult(il, command, backend.protocol);
 	} catch (error) {
+		// Read here, not earlier: the first use of an adapter can switch it.
+		const via = backend.protocol;
 		// The preflight is a syntax gate, but `backend.execute` also surfaces
 		// connection and authentication failures (login happens lazily here).
 		// Those are not syntax problems — rethrow them unchanged so the caller
@@ -1194,17 +1148,7 @@ async function withCmrFleetScope(
 			},
 		};
 	}
-	const adapter = createProtocolAdapter({
-		protocol: resolved.via.value,
-		host: resolved.target.host,
-		port: resolved.target.port,
-		tls: resolved.target.tls,
-		baseUrl: resolved.target.baseUrl,
-		username: resolved.auth.username,
-		password: resolved.auth.password,
-		timeoutMs: resolved.timeoutMs.value,
-		insecure: resolved.insecure.value,
-	});
+	const adapter = openTransport(resolved);
 	try {
 		const cmrFleet = await readCmrFleet(
 			command,
@@ -1232,39 +1176,21 @@ export async function promptForWriteConfirmation(
 	return false;
 }
 
-function resolveExecuteProtocol(
+/** Pick the transport, and refuse a pinned one `execute` does not run over. */
+function selectExecuteTransport(
 	request: ExecuteRequest,
 	env: Record<string, string | undefined>,
 	cdb?: CdbResolution,
 	config: Record<string, string | undefined> = {},
-): ResolvedSetting<RouterOsProtocol> {
-	const defaultVia = defaultExecuteVia(request, env, cdb, config);
-	const resolvedVia = resolveStringSetting(
-		request.via,
+): TransportSelection & { via: ResolvedSetting<RouterOsProtocol> } {
+	const selection = selectTransport({
+		request,
 		env,
-		"CENTRS_VIA",
-		defaultVia,
-		"via",
-		undefined,
-		cdb?.overrides.via,
 		config,
-	);
-	// A URL-derived default names its reason, since native-api is the documented one.
-	const via =
-		resolvedVia?.source.kind === "default" && resolvedVia.value === "rest-api"
-			? {
-					...resolvedVia,
-					source: { kind: "default" as const, key: "via:target-url" },
-				}
-			: resolvedVia;
-	if (!via) {
-		throw new CentrsError({
-			code: "internal/unhandled",
-			summary: "Failed to resolve the default execute protocol.",
-			remediation:
-				"Report this bug; execute should default to native-api, rest-api, or mac-telnet.",
-		});
-	}
+		cdb,
+		macTelnet: true,
+	});
+	const { via } = selection;
 	if (!plannedProtocols.includes(via.value as RouterOsProtocol)) {
 		throw new CentrsError({
 			code: "settings/invalid-via",
@@ -1293,42 +1219,7 @@ function resolveExecuteProtocol(
 			context: { via: via.value, capability: "execute" },
 		});
 	}
-	return via as ResolvedSetting<RouterOsProtocol>;
-}
-
-/**
- * Execute's default transport when no tier pins `via`, decided from the
- * *effective* target (host > CENTRS_HOST > CDB target > positional), not the
- * positional alone — an IP supplied via --host/CENTRS_HOST must default to
- * native-api even when the positional was a MAC. An unresolved MAC defaults to
- * mac-telnet, and an explicit `http(s)://` base URL names the REST service, so
- * its scheme and port are honored rather than dropped for native-api (#426).
- */
-function defaultExecuteVia(
-	request: ExecuteRequest,
-	env: Record<string, string | undefined>,
-	cdb?: CdbResolution,
-	config: Record<string, string | undefined> = {},
-): RouterOsProtocol {
-	// A quickchr target's endpoint comes from its descriptor, so no host
-	// setting may steer its transport.
-	if (request.quickchr !== undefined) {
-		return "native-api";
-	}
-	const candidate = effectiveHostCandidate({
-		host: request.host,
-		targetInput: request.targetInput,
-		cdbTarget: cdb?.target,
-		env,
-		config,
-	});
-	if (candidate === undefined) {
-		return "native-api";
-	}
-	if (isMacAddress(candidate)) {
-		return "mac-telnet";
-	}
-	return /^https?:\/\//i.test(candidate) ? "rest-api" : "native-api";
+	return { ...selection, via: via as ResolvedSetting<RouterOsProtocol> };
 }
 
 function resolveFormat(
@@ -1396,13 +1287,17 @@ function resolveTimeoutSetting(
 	if (!resolved) {
 		throw new Error("timeout resolution produced no value");
 	}
-	if (via === "rest-api" && resolved.value > 60_000) {
+	if (via === "rest-api" && resolved.value > REST_TIMEOUT_CEILING_MS) {
 		throw new CentrsError({
 			code: "usage/timeout-out-of-range",
 			summary: `REST timeout ${resolved.value}ms exceeds the current RouterOS REST ceiling.`,
 			remediation:
 				"Use `--timeout 60s` or less for the current REST execute path.",
-			context: { via, timeoutMs: resolved.value, ceilingMs: 60_000 },
+			context: {
+				via,
+				timeoutMs: resolved.value,
+				ceilingMs: REST_TIMEOUT_CEILING_MS,
+			},
 		});
 	}
 	return resolved;

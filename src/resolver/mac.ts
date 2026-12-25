@@ -132,8 +132,8 @@ export function parseResolvePolicy(value: string | undefined): ResolvePolicy {
 
 /**
  * Compute the effective host candidate using the same precedence as
- * {@link resolveTarget}: explicit host > `CENTRS_HOST` > config-file
- * `CENTRS_HOST` > CDB target > the bare `<router>` positional. Must stay in
+ * {@link resolveTarget}: explicit host > `CENTRS_HOST` > CDB target > the bare
+ * `<router>` positional > config-file `CENTRS_HOST`. Must stay in
  * sync with `resolveTarget`'s own `CENTRS_HOST` ladder — this exists
  * separately because MAC detection has to happen before `resolveTarget`
  * builds the final `ResolvedTarget`, not because the precedence differs.
@@ -148,9 +148,9 @@ export function effectiveHostCandidate(opts: {
 	const candidate =
 		opts.host ??
 		opts.env["CENTRS_HOST"] ??
-		opts.config?.["CENTRS_HOST"] ??
 		opts.cdbTarget ??
-		opts.targetInput;
+		opts.targetInput ??
+		opts.config?.["CENTRS_HOST"];
 	return candidate?.trim() ? candidate.trim() : undefined;
 }
 

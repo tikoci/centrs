@@ -168,14 +168,19 @@ selection**, examples F1–F5). `romon` and `winbox-terminal` remain
 - An explicit `http(s)://host[:port]` target (positional, `--host`, or
   `CENTRS_HOST`) names the REST service: with no `via` pinned anywhere,
   auto-selection picks `rest-api` and keeps the URL's scheme and port
-  (`meta.settings.via` source `default` / `via:target-url`). Otherwise
-  auto-selection picks native-api. On the IP transports (native-api, REST,
-  ssh), a port typed into the target (`host:port`, `http://host:port`,
-  including an explicit `:80`/`:443`) is honored. The port settings ladder
-  (`--port`, `CENTRS_PORT`, a CDB `port=` comment, config) wins over it, and
-  the transport default comes last. The port carried by a matched CDB
+  (`meta.settings.via` source `default` / `via:target-url`). With no `via` and
+  no scheme, a given port of 80 or 443 also picks `rest-api` (`via:port`) and
+  any other port native-api, neither with a fallback. Otherwise auto-selection
+  picks native-api and falls back to rest-api only when the API service never
+  answered, before anything is sent (constitution: Protocol selection). On the
+  IP transports (native-api, REST, ssh), a port typed into the target or
+  `--host` (`host:port`, `http://host:port`, including an explicit
+  `:80`/`:443`) is honored. `--port` and the `CENTRS_PORT` environment variable
+  win over it; it wins over the CDB record's port keys and config, and the
+  transport default comes last. The port carried by a matched CDB
   record's `target` is not applied to native-api. mac-telnet addresses the MAC,
-  so its `--host`/`--port` are only the UDP delivery endpoint.
+  so its `--host`/`--port` are only the UDP delivery endpoint; a `CENTRS_HOST` in
+  `centrs.env` does not change it.
 - When the resolved transport is mac-telnet and **no** username or password is
   resolved from any source, execute emits a `tip/mac-telnet-no-credentials`
   pointer: mac-telnet logs in with RouterOS credentials over **MTWEI** (MD5 is
@@ -357,7 +362,9 @@ authenticated as usual, and **only the controller's credentials are used**. A
 client is never dialed, so a client behind NAT or reachable only through its
 controller works the same way. CMR is a selection source, not a protocol:
 `--via` pins the **controller** transport (native-api, the default, or
-rest-api). A CMR failure never falls back to dialing a client directly.
+rest-api). That transport has no fallback, so pin `--via rest-api` when the
+controller's API service is off. A CMR failure never falls back to dialing a
+client directly.
 The other surfaces that touch CMR, and the builds it is checked on, are in
 [`components/cmr/README.md`](../../components/cmr/README.md).
 
