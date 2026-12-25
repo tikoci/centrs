@@ -495,11 +495,12 @@ done or declined. A nit that needs more explanation is an issue.
   nosuchcmd]` passes; RouterOS parses each `;`-separated command in it
   (`statement-separation/t10`), and each needs its own reading in the
   bracket's context.
-- `explain` offline: brackets nested in `$(…)` (`"$([nosuchcmd])"`) or in a
-  scope body inside a bracket (`[:do { :put [nosuchcmd] }]`) are never
-  walked, so they pass with no reading. From the first top-level statement
-  whose text holds a `$(` on, brackets are recorded but never warned on: telling the group's code from its comments needs the comment-aware
-  scan that #695 adds.
+- `explain` offline: brackets in a scope body inside a bracket
+  (`[:do { :put [nosuchcmd] }]`) are never walked, so they pass with no
+  reading, and a write there reads as `containsWrite: false`.
+- `explain` offline: a lone CR ends a comment and a statement on RouterOS
+  (`# note\r/system/identity/set …` runs the `set`, CHR 7.25.3). Offline
+  reads it as a line break only inside a `\` continuation.
 - `.github/instructions/`: trim Copilot-era verbosity when the TIKOCI-wide
   files are collected in `tikoci.github.io`.
 - Error fields: `docs/CONSTITUTION.md` → Error model specifies `message` and

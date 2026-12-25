@@ -1116,3 +1116,16 @@ the unique prefix of `distance` and is `num`. `comment` is `str`. `chain` is
 with a blank row. No menu argument gets `observedType`: its own parser
 converts it, which is the schema's slot. The text output prints
 `observed=ip(2.0.0.2)` and `schema=ip|ip6|enum` on the value rows.
+
+### 54. A comment inside a substitution closes nothing
+
+```bash
+centrs explain ':put "$[\ # ] note
+/system/identity/set name=x]"' --json
+```
+
+`verdict` is `pass` and `containsWrite` is `true`: the `]` is in a comment, so
+the `$[…]` runs on to the `set`. The same holds for a `"`, `)` or `]` in a
+comment of `$(…)` code. An empty statement in a bracket changes nothing either:
+`:put [/ip/address/print;]` reads as `/ip/address/print`. A `#` where RouterOS
+takes no comment, as in `:put "$(1 + \ # )⏎2)"`, still fails.
