@@ -172,21 +172,20 @@ holds for [consumer repos](CONSTITUTION.md#consumers): a bug they file is fixed
 like any bug, and a feature they need is noted on its parked theme until the
 maintainer adds it here.
 
-1. **CI cleanup** (in progress): docs-only CI, unit on every OS, the nightly
-   CHR channel sweep and the main-health gate landed in #631, and snapshot CHR
-   reuse within a file in #612 PR 1, and a stopgap hermetic integration tier
-   in #679 (#654). Left: #612 PR 2 (cross-file CHR reuse), designed for the
-   nightly.
-2. **Transport selection**, the first work on `0.2.0-next`. native-api becomes
+1. **Transport selection**, the first work on `0.2.0-next`. native-api becomes
    the default for `retrieve`, `api` and `execute`. Automatic selection falls
    back to the next available transport and reports each hop; a pinned `--via`
    still never falls back. Ports are stored per service, not as one `port=`.
    Issues: #588, #620, #621, #622, #131.
    [Protocol selection](CONSTITUTION.md#protocol-selection) changes in the
    same PR.
-3. **[Devices and onboarding](#devices-and-onboarding).** Port discovery
+2. **[Devices and onboarding](#devices-and-onboarding).** Port discovery
    moves from `check` into `devices`, so an agent can add a device without
    reading `/ip/service` and storing ports by hand.
+3. **CI cleanup**: docs-only CI, unit on every OS, the nightly CHR channel
+   sweep and the main-health gate landed in #631, snapshot CHR reuse within a
+   file in #612 PR 1, and a stopgap hermetic integration tier in #679 (#654).
+   Left: #612 PR 2 (cross-file CHR reuse), designed for the nightly.
 
 ## Parked themes
 
@@ -235,7 +234,7 @@ that keeps growing is being used as an issue.
   CMR members and twins (`twin=<quickchr-name>`). rosetta device data is opt-in
   (`devices show --specs`). `check` keeps the health battery and future rules.
 - **Ready when:** transport selection is done; the current track already
-  schedules it as step 3.
+  schedules it as step 2.
 - **Absorbed:** #149, #173, #176, #441, #449, #585.
 
 ### CMR across surfaces
@@ -407,7 +406,7 @@ that keeps growing is being used as an issue.
   part is not done. Today a release dispatched from a branch can still
   publish, and the main-only check lives in `scripts/release-plan.ts`, which a
   branch can edit.
-- **Ready when:** now; the current track schedules it as step 1.
+- **Ready when:** now; the current track schedules it as step 3.
 - **Absorbed:** #97, #142.
 
 ### Docs and onboarding
