@@ -425,9 +425,7 @@ export interface VerbSplitRefusal extends VerbSplitCommon {
  * variant carries every key, so a null is still readable without narrowing.
  */
 export type VerbSplit =
-	| VerbSplitCommandReading
-	| VerbSplitMenuReading
-	| VerbSplitRefusal;
+	VerbSplitCommandReading | VerbSplitMenuReading | VerbSplitRefusal;
 
 /**
  * Whether a reading was decided, or refused.

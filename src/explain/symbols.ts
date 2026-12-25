@@ -317,19 +317,11 @@ import type { Continuation } from "./segment.ts";
 
 /** The five variable classes the console assigns. */
 export type SymbolClass =
-	| "local"
-	| "global"
-	| "auto"
-	| "parameter"
-	| "undefined";
+	"local" | "global" | "auto" | "parameter" | "undefined";
 
 /** The source-level job an occurrence performs. */
 export type SymbolRole =
-	| "declaration"
-	| "binding"
-	| "assignment"
-	| "reference"
-	| "field";
+	"declaration" | "binding" | "assignment" | "reference" | "field";
 
 /**
  * Device highlight token-class name for each class, for callers comparing

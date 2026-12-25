@@ -31,11 +31,7 @@ import { maskComments } from "../../src/explain/segment.ts";
 export type Arm = "lab" | "premask" | "scanfix" | "closure" | "abstain";
 
 export type SymbolClass =
-	| "local"
-	| "global"
-	| "auto"
-	| "parameter"
-	| "undefined";
+	"local" | "global" | "auto" | "parameter" | "undefined";
 
 export const HIGHLIGHT_CLASS: Record<SymbolClass, string> = {
 	local: "variable-local",

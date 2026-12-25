@@ -31,9 +31,7 @@ import { CentrsError } from "../errors.ts";
  * both collapse to core `cli` via {@link toCoreSource}.
  */
 export type ResolverSettingSourceKind =
-	| CoreSettingSourceKind
-	| "explicit"
-	| "target-input";
+	CoreSettingSourceKind | "explicit" | "target-input";
 
 export interface ResolverSettingSource {
 	kind: ResolverSettingSourceKind;

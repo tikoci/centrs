@@ -33,12 +33,7 @@ export const winBoxCdbRecordType = {
 } as const;
 
 export type WinBoxCdbFieldValue =
-	| bigint
-	| boolean
-	| number
-	| string
-	| Uint8Array
-	| readonly number[];
+	bigint | boolean | number | string | Uint8Array | readonly number[];
 
 export interface WinBoxCdbField {
 	tag: number;
@@ -81,10 +76,7 @@ export class WinBoxCdbWrongPasswordError extends Error {
 
 /** What class of structural fault produced a {@link WinBoxCdbParseError}. */
 export type WinBoxCdbParseErrorKind =
-	| "underflow"
-	| "unsupported-magic"
-	| "record-magic"
-	| "record-type-missing";
+	"underflow" | "unsupported-magic" | "record-magic" | "record-type-missing";
 
 export interface WinBoxCdbParseErrorInit {
 	kind: WinBoxCdbParseErrorKind;

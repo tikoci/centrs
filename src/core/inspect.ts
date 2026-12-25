@@ -46,10 +46,7 @@ export interface InspectBackend {
  * paths only (`src/explain-live-facets.ts`).
  */
 export type InspectRequestKind =
-	| "child"
-	| "completion"
-	| "highlight"
-	| "syntax";
+	"child" | "completion" | "highlight" | "syntax";
 
 /** A row from `request=child`: a menu/argument node under a path. */
 export interface InspectChildItem {

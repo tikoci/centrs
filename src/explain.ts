@@ -373,9 +373,7 @@ export interface ExplainRefusal {
  * so `s.kind` and `s.command` stay readable without narrowing first.
  */
 export type ExplainReading =
-	| ExplainMenuReading
-	| ExplainCommandReading
-	| ExplainRefusal;
+	ExplainMenuReading | ExplainCommandReading | ExplainRefusal;
 
 /** Where a statement is, and how much the analyzer knew when it read it. */
 export interface ExplainStatementFacts {
