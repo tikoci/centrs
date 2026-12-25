@@ -141,6 +141,25 @@ publish `0.2.0-next.<run_number>` to `@next`; `@latest` stays on 0.1.10.
 
 ### Fixed
 
+- **`explain` no longer misses a write behind a comment that holds a `]`**
+  (#701). In `:put "$[\ # ]⏎/system/identity/set name=x]"` the comment's `]`
+  closed the bracket, so a script that writes got `containsWrite: false`.
+  Strings, `$[…]`, `$(…)` and comments are now read in one forward scan, which
+  also fixes these:
+  - A quote or delimiter in a comment inside a string's `$(…)` no longer fails
+    a script RouterOS accepts, and a bracket in `$(…)` is read, counted for
+    writes and warned on like any other (#695). `\` + blanks + newline
+    continues a statement, as `\` + newline does, so `:put \ ⏎1` is one
+    command.
+  - `[/ip/address/print;]` and `[;/ip/address/print]` read as
+    `/ip/address/print` and no longer warn (#700).
+  - 8,000 `$[…]` in one string take about 0.2 s, not over 30 s (#696), and
+    nested scopes are not read again at each level (#702).
+  - `containsWrite` is `unknown`, not `false`, when a script holds code offline
+    does not read yet: a second command or a `{ … }` inside a bracket, or code
+    behind a lone CR (#714). It is also never `false` while a write verb stands
+    where a command can start.
+
 - **A CDB on a USB stick or SMB share can be written** (#698). FAT and exFAT
   (and some SMB shares) have no hard links, and every CDB write needed one:
   `devices init` failed `cdb/create-failed`, and `add`/`set`/`remove` and

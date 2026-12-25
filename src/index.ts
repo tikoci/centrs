@@ -403,6 +403,7 @@ export {
 	scopeBodies,
 	scopeNameAt,
 } from "./explain/blocks.ts";
+export type { SourceSpan } from "./explain/code-scan.ts";
 export {
 	analyzeCoordinates,
 	byteSpanToRange,

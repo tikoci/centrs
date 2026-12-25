@@ -1,29 +1,14 @@
 /**
- * Shared RouterOS double-quoted string boundary scanner.
+ * RouterOS double-quoted string escapes, and the walk that validates them.
  *
- * Kept below both `segment.ts` and `scope-brace.ts` so statement-boundary
- * lookback can ignore separators inside strings without creating an import
- * cycle or growing a second, drifting quote scanner (#199/#246 review).
+ * Where a string ENDS is `code-scan.ts`'s question, because the code in a
+ * `$[…]` or `$(…)` can hold comments (#695). This walk is told where they are.
  */
 
 import { type Defect, defectAt } from "./defects.ts";
 
 /** Analyzer resource bound, not a RouterOS grammar limit. */
 export const MAX_STRING_FRAME_DEPTH = 256;
-
-/** Where a double-quoted string ends, and whether it was closed at all. */
-export interface QuotedStringScan {
-	/** index just past the closing `"`, or `text.length` when unterminated. */
-	end: number;
-	closed: boolean;
-}
-
-type InterpolationEnd = (
-	text: string,
-	open: number,
-	limit: number,
-	frameDepth: number,
-) => number;
 
 /**
  * Valid single-char escapes after `\` inside a RouterOS string.
@@ -86,10 +71,11 @@ function isValidStringEscape(text: string, at: number): boolean {
 
 /**
  * Bytes to skip past the escape at `at`. Always 2 or 3 so recovery advances
- * even when the escape is malformed (#199). CRLF is ONE continuation, so it is
+ * even when the escape is malformed: otherwise the closing quote is lost and
+ * every later comment is swallowed (#199). CRLF is ONE continuation, so it is
  * the only non-hex three-byte escape.
  */
-function escapeLength(text: string, at: number): 2 | 3 {
+export function escapeLength(text: string, at: number): 2 | 3 {
 	const next1 = text[at + 1];
 	if (next1 === "\r" && text[at + 2] === "\n") return 3;
 	if (
@@ -100,17 +86,6 @@ function escapeLength(text: string, at: number): 2 | 3 {
 		return 3;
 	return 2;
 }
-
-// ---------------------------------------------------------------------------
-// Single source of truth for the frame grammar (#253).
-//
-// Both `scanQuotedString` and `walkStringEscapes` walk the same
-// nesting: a `"` frame is string phase, anything else is code phase where
-// `$[`/`$(` inside a string push a bracket frame and brackets nest until
-// matched. The helpers below own the transitions, the depth guard, and the
-// phase dispatch once — callers differ only in what they do with an escape
-// (skip vs validate) and whether they skip comment spans.
-// ---------------------------------------------------------------------------
 
 /**
  * Whether the byte after a string-phase `$` makes it a device error.
@@ -138,21 +113,17 @@ function invalidStringSigil(next: string | undefined): boolean {
 }
 
 /**
- * One step of the shared frame machine. Owns the depth guard, the `top` read,
- * and the phase dispatch (`"` vs code) so callers cannot drift on them.
- * When inside a string at `\`, delegates to `onStringEscape` so callers can
- * validate or just skip. Returns bytes to advance, or a Defect, or 0 when the
- * shared depth cap is hit (caller must break).
+ * One step of the escape walk's frame machine: a `"` frame is string phase,
+ * anything else is code phase where brackets nest until matched. Returns bytes
+ * to advance, a Defect, or 0 when the depth cap is hit (the caller must stop).
  */
 function stepFrame(
 	text: string,
 	i: number,
 	frames: string[],
 	onStringEscape: (at: number) => number | Defect,
-	maxFrameDepth: number = MAX_STRING_FRAME_DEPTH,
-	validateSigil = false,
 ): number | Defect {
-	if (frames.length > maxFrameDepth) return 0;
+	if (frames.length > MAX_STRING_FRAME_DEPTH) return 0;
 	const top = frames[frames.length - 1] as string | undefined;
 	const c = text[i] as string;
 	if (top === '"') {
@@ -165,7 +136,7 @@ function stepFrame(
 			frames.push(text[i + 1] as string);
 			return 2;
 		}
-		if (c === "$" && validateSigil && invalidStringSigil(text[i + 1]))
+		if (c === "$" && invalidStringSigil(text[i + 1]))
 			return { code: "bad-string-variable", start: i, end: i + 2 };
 		return 1;
 	}
@@ -183,15 +154,6 @@ function stepFrame(
 		return 1;
 	}
 	return 1;
-}
-
-/**
- * Boundary recovery must skip the escaped byte even when the escape itself
- * is malformed, otherwise the closing quote is lost and every later comment
- * is swallowed (#199). Validation is separate; here we just advance.
- */
-function stringEscapeSkip(text: string, at: number): number {
-	return escapeLength(text, at);
 }
 
 /**
@@ -217,57 +179,6 @@ function stringEscapeValidated(text: string, at: number): number | Defect {
 	return escapeLength(text, at);
 }
 
-/**
- * Find the end of the double-quoted string that opens at `open`.
- *
- * A `$[…]` or `$(…)` substitution inside a string is code and may contain
- * nested strings, so the next quote is not necessarily the outer close.
- *
- * `limit` is the end of the region the caller is reading, defaulting to the
- * whole text. A reader working on a RANGE of a larger document must pass it:
- * a string left unterminated inside the range would otherwise be closed by a
- * quote belonging to later text, which is not the answer the same reader gets
- * from the range taken as a string of its own (#322). Lookahead past `limit`
- * cannot change the result — every advance that reads ahead is at least one
- * byte, so it can only overshoot an end that is reported clamped either way.
- */
-export function scanQuotedString(
-	text: string,
-	open: number,
-	limit: number = text.length,
-	interpolationEnd?: InterpolationEnd,
-	maxFrameDepth: number = MAX_STRING_FRAME_DEPTH,
-): QuotedStringScan {
-	if (maxFrameDepth < 1) return { end: limit, closed: false };
-	const frames: string[] = ['"'];
-	let i = open + 1;
-	while (i < limit) {
-		if (
-			frames.at(-1) === '"' &&
-			text[i] === "$" &&
-			text[i + 1] === "[" &&
-			interpolationEnd !== undefined
-		) {
-			const end = interpolationEnd(text, i + 1, limit, frames.length);
-			if (end >= limit) return { end: limit, closed: false };
-			i = end + 1;
-			continue;
-		}
-		const res = stepFrame(
-			text,
-			i,
-			frames,
-			(at) => stringEscapeSkip(text, at),
-			maxFrameDepth,
-		);
-		if (typeof res !== "number") break;
-		if (res === 0) break;
-		i += res;
-		if (frames.length === 0) return { end: i, closed: true };
-	}
-	return { end: limit, closed: false };
-}
-
 /** One string-internal escape: `[start, end)` over the `\` and what it escapes. */
 export interface StringEscapeSpan {
 	start: number;
@@ -288,9 +199,11 @@ export interface StringEscapeWalk {
 /**
  * Walk every string-internal escape in `text`, once.
  *
- * Same frame model as `scanQuotedString`, validating each `\` inside a string
+ * Same frame model as `code-scan.ts`, validating each `\` inside a string
  * frame against the documented escape table (capital hex, truncated, unknown).
- * Comment spans are skipped: a `"` inside a comment is not a string.
+ * Comment spans are skipped: a `"` inside a comment is not a string. They must
+ * include the ones in a string's own substitution code
+ * (`scope-brace.ts` → `commentsInStrings`), in source order.
  *
  * The walk yields BOTH answers because they are the same reading (#264): a
  * valid escape becomes an `escaped` token and an invalid one becomes a
@@ -331,19 +244,12 @@ export function walkStringEscapes(
 				continue;
 			}
 		}
-		const res = stepFrame(
-			text,
-			i,
-			frames,
-			(at) => {
-				const step = stringEscapeValidated(text, at);
-				if (collectEscapes && typeof step === "number")
-					escapes.push({ start: at, end: at + step });
-				return step;
-			},
-			MAX_STRING_FRAME_DEPTH,
-			true,
-		);
+		const res = stepFrame(text, i, frames, (at) => {
+			const step = stringEscapeValidated(text, at);
+			if (collectEscapes && typeof step === "number")
+				escapes.push({ start: at, end: at + step });
+			return step;
+		});
 		if (typeof res !== "number") return { escapes, defects: [res] };
 		if (res === 0) break;
 		i += res;

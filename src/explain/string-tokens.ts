@@ -29,7 +29,7 @@
  */
 
 import type { ExplainToken } from "../explain.ts";
-import { scanQuotedString } from "./quoted-string.ts";
+import { scanQuotedString } from "./scope-brace.ts";
 import { clipToResidual } from "./token-ranges.ts";
 
 /** Quoted-string spans on the residual. */

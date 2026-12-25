@@ -83,7 +83,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { compareRouterOsVersion } from "../src/core/preflight.ts";
 import { analyzeCoordinates } from "../src/explain/coordinates.ts";
-import { scanQuotedString } from "../src/explain/quoted-string.ts";
+import { scanQuotedString } from "../src/explain/scope-brace.ts";
 import { explainCommand } from "../src/explain.ts";
 import {
 	type CorpusProvenance,

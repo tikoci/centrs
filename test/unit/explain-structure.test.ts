@@ -525,20 +525,21 @@ test("a `$[` in a comment inside `$(…)` code is not a substitution (#680)", ()
 		expect(result.verdict).toBe("pass");
 		expect(result.diagnostics).toEqual([]);
 	}
-	// From the top-level statement holding a string `$(` on, no bracket is
-	// warned on: the quote scanner can misplace a string boundary there (#695).
-	// A bracket in an EARLIER statement still warns.
-	for (const input of [
-		':put "$(1) $[nosuchcmd]"',
-		':put "$[nosuchcmd] $(1)"',
-		':put "$(1)"\n:put [nosuchcmd]',
-	])
-		expect(explainCommand(input).diagnostics).toEqual([]);
-	expect(
-		explainCommand(':put [nosuchcmd]\n:put "$(1)"').diagnostics.map(
-			(d) => d.span,
-		),
-	).toEqual([{ start: 5, end: 16 }]);
+});
+
+test("a string `$(…)` does not silence the brackets around it (#695)", () => {
+	// #680 recorded these without warning, because a comment in `$(…)` could
+	// misplace a string boundary. The scan reads those comments now.
+	for (const [input, span] of [
+		[':put "$(1) $[nosuchcmd]"', { start: 11, end: 23 }],
+		[':put "$[nosuchcmd] $(1)"', { start: 6, end: 18 }],
+		[':put "$(1)"\n:put [nosuchcmd]', { start: 17, end: 28 }],
+		[':put [nosuchcmd]\n:put "$(1)"', { start: 5, end: 16 }],
+		[':put "$([nosuchcmd])"', { start: 8, end: 19 }],
+	] as const)
+		expect(
+			explainCommand(input).diagnostics.map((d) => [d.message, d.span]),
+		).toEqual([["bare-word head is not a known verb", span]]);
 });
 
 test("a comment the quote scanner misreads in `$(…)` exposes no bracket warning (#680)", () => {
@@ -560,15 +561,20 @@ test("a comment the quote scanner misreads in `$(…)` exposes no bracket warnin
 	}
 });
 
-test("a substitution inside `$(…)` is recorded but never warned on (#680)", () => {
-	// String boundaries in `$(…)` code still come from the quote scanner (#695),
-	// so a reading there is no basis for a warning (the matrix's "brackets
-	// nested in `$(…)`" gap). It still counts for write analysis.
-	const nested = explainCommand(
-		':put "$(:put "$[/ip/$menu/get [nosuchcmd]]")"',
+test("a substitution inside `$(…)` reads as it does outside one (#695)", () => {
+	// #680 recorded these without a warning. The group's comments are read now,
+	// so a reading there is as good as the bare bracket's.
+	const messages = (input: string) =>
+		explainCommand(input).diagnostics.map((d) => d.message);
+	const nested = ':put "$(:put "$[/ip/$menu/get [nosuchcmd]]")"';
+	expect(explainCommand(nested).structure.subcommands).toHaveLength(2);
+	expect(messages(nested)).toEqual([
+		"variable path segment",
+		"context lost to an earlier unreadable statement",
+	]);
+	expect(messages(':put "$[/ip/$menu/get [nosuchcmd]]"')).toEqual(
+		messages(nested),
 	);
-	expect(nested.structure.subcommands).toHaveLength(2);
-	expect(nested.diagnostics).toEqual([]);
 	expect(
 		explainCommand(':put "$(:put "$[/ip/address/remove [find]]")"').structure
 			.containsWrite,
@@ -608,7 +614,8 @@ test("comment text in `$(…)` cannot hide a write or forge a substitution (#680
 	const hidden = explainCommand(
 		':put "$([\n# "\n:len "$[/ip/address/remove [find]]"\n# "\n])"',
 	);
-	expect(hidden.structure.subcommands).toHaveLength(2);
+	// The `[…]` group, the `$[…]` in its string, and the `[find]` in that.
+	expect(hidden.structure.subcommands).toHaveLength(3);
 	expect(hidden.structure.containsWrite).toBe(true);
 	// CHR parses these as `:len 1`, a netwatch `down=` script and `(+ 1 2)`:
 	// each `)` or `$[bad]` is on a comment line. None warns.

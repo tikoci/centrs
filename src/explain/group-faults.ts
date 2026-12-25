@@ -4,7 +4,7 @@
  * #512, #518).
  *
  * One walk over the comment-masked document, with the same frame roles as the
- * other walkers (`segment.ts` → `maskUncached`): `[` opens a statement
+ * other walkers (`code-scan.ts` → `CodeScanner`): `[` opens a statement
  * context, `(` an expression, and `{` a statement body when its enclosing
  * frame bears statements and either `braceStartsStatements` says so or the
  * statement's directive takes a program in that slot (`:execute {…}`,
@@ -76,8 +76,12 @@
 
 import { comparesNamedValue } from "./args.ts";
 import { braceSlotTakesArray, braceSlotTakesProgram } from "./brace-slots.ts";
-import { scanQuotedString } from "./quoted-string.ts";
-import { braceStartsStatements } from "./scope-brace.ts";
+import {
+	breaksLine,
+	type Continuation,
+	escapedSpaceLength,
+} from "./code-scan.ts";
+import { braceStartsStatements, scanQuotedString } from "./scope-brace.ts";
 
 export type GroupFaultCode =
 	| "empty-group"
@@ -274,12 +278,6 @@ function isSpace(c: string | undefined): boolean {
 
 function isWordByte(c: string | undefined): boolean {
 	return c !== undefined && /[A-Za-z0-9_.:/]/.test(c);
-}
-
-function continuationLength(text: string, at: number): number {
-	if (text[at] !== "\\") return 0;
-	if (text[at + 1] === "\n") return 2;
-	return text[at + 1] === "\r" && text[at + 2] === "\n" ? 3 : 0;
 }
 
 /** A statement-frame word ends at whitespace, a separator or a delimiter. */
@@ -586,11 +584,11 @@ export function findGroupFaults(
 		}
 	};
 
-	// H5, as `segment.ts` → `maskUncached` reads it: a `\` continuation runs on
+	// H5, as `code-scan.ts` reads it: a `\` continuation, padded or not, runs on
 	// across blank lines and line-leading comment lines, and a blank line after
 	// a comment line ends it. CHR 7.24.5 and 7.23.8 join `(1 +\⏎# c⏎2)` and
 	// `(1 +\⏎⏎2)`, and reject `(1 +\⏎# c⏎⏎2)` at the blank line.
-	let cont: "none" | "escape" | "comment" = "none";
+	let cont: Continuation = "none";
 	let contLineStart = false;
 	let i = from;
 	while (i < masked.length) {
@@ -609,17 +607,17 @@ export function findGroupFaults(
 				i = newline < 0 ? masked.length : newline + 1;
 				continue;
 			}
-			if (isSpace(c)) contLineStart = false;
+			if (isSpace(c)) contLineStart = c === "\r" && cont === "escape";
 			else cont = "none";
 		}
-		const continued = continuationLength(masked, i);
-		if (continued > 0 || isSpace(c)) {
-			if (continued > 0) {
+		const escaped = escapedSpaceLength(masked, i);
+		if (escaped > 0 || isSpace(c)) {
+			if (escaped > 0) {
 				cont = "escape";
-				contLineStart = true;
+				contLineStart = breaksLine(masked[i + 1]);
 			}
 			if (frame.kind === "statement") closeToken(frame);
-			i += Math.max(continued, 1);
+			i += Math.max(escaped, 1);
 			continue;
 		}
 		if (c === '"') {

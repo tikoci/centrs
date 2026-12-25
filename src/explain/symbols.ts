@@ -130,7 +130,7 @@
  *       treats as a closure. Every other spelling (`\a`, `\$v`, `\\ `, `\{`) is a
  *       hard device error that classes the whole remainder `none`, so the walker
  *       records `bad-escape:<offset>` and stops there instead of reading
- *       `do=\{` as a closure. `escapeKind` is shared with the `do=` lookback on
+ *       `do=\{` as a closure. `escapedSpaceLength` is shared with the `do=` lookback on
  *       purpose: `do=\ {`, `do=\<tab>{` and `do=\<nl>{` are all `do={` on the
  *       device, and a scan that accepted an escape the lookback did not would
  *       silently stop treating the body as a closure. The continuation reaches
@@ -305,15 +305,16 @@
  * at `MAX_SCOPE_DEPTH` so pathological nesting cannot make lookup unbounded.
  */
 
+import {
+	breaksLine,
+	type Continuation,
+	escapedSpaceLength,
+	startsArrayCommentLine,
+} from "./code-scan.ts";
 import { analyzeCoordinates } from "./coordinates.ts";
 import { type Defect, defectAt } from "./defects.ts";
 import { isMenuPath } from "./menus.ts";
-import {
-	braceStartsStatements,
-	hashStartsHardError,
-	startsArrayCommentLine,
-} from "./scope-brace.ts";
-import type { Continuation } from "./segment.ts";
+import { braceStartsStatements, hashStartsHardError } from "./scope-brace.ts";
 
 /** The five variable classes the console assigns. */
 export type SymbolClass =
@@ -873,8 +874,10 @@ export function resolveSymbols(original: string): SymbolAnalysis {
 		const inCont = cont !== "none";
 		const contComment = c === "#" && inCont && contLineStart;
 		if (inCont && !contComment) {
-			if (c === " " || c === "\t" || c === "\r") {
+			if (c === " " || c === "\t") {
 				contLineStart = false;
+			} else if (c === "\r") {
+				contLineStart = cont === "escape";
 			} else if (c === "\n" && cont === "escape") {
 				// A blank line inside the `\` run is still the run: the statement, its
 				// head and its pending declaration all survive it.
@@ -903,17 +906,14 @@ export function resolveSymbols(original: string): SymbolAnalysis {
 		// confident classes across a boundary the console never crossed. Occurrences
 		// BEFORE the defect stand (the lab's X1 rule).
 		if (c === "\\") {
-			const kind = escapeKind(text, i);
-			if (kind === "continuation") {
+			const escaped = escapedSpaceLength(text, i);
+			if (escaped > 0) {
 				// `atLead` survives: on CHR 7.23.3 `do={\` + newline + `:local x 1`
-				// still reads `:local` as the head and declares `x` (#215).
+				// still reads `:local` as the head and declares `x` (#215). Escaped
+				// whitespace opens the same run, so `\ ` + newline carries on (#695).
 				cont = "escape";
-				contLineStart = true;
-				i += text[i + 1] === "\r" ? 2 : 1;
-				continue;
-			}
-			if (kind === "whitespace") {
-				i += 1;
+				contLineStart = breaksLine(text[i + 1]);
+				i += escaped - 1;
 				continue;
 			}
 			defects.push(defectAt("bad-escape", i));
@@ -949,7 +949,7 @@ export function resolveSymbols(original: string): SymbolAnalysis {
 		// frame model (#199); the two must stay in step.
 		// #503 — a column-0 `#` inside an array literal is a comment line too, but
 		// it ends nothing: the array's statement carries on past it. A continued
-		// line's comment keeps the H5 branch below, as in `maskUncached`.
+		// line's comment keeps the H5 branch below, as in `CodeScanner`.
 		if (
 			c === "#" &&
 			!contComment &&
@@ -1655,7 +1655,7 @@ function argNameBefore(text: string, open: number): string | null {
 	// Every escape the WALKER accepts has to be transparent here too, or the two
 	// disagree about where `do=` ends: `do=\ {`, `do=\<tab>{` and `do=\<nl>{` are
 	// all `do={` on the device (the body is a closure), while `do=\{` is a hard
-	// error the walker already stopped on. Sharing `escapeKind` is what keeps the
+	// error the walker already stopped on. Sharing `escapedSpaceLength` keeps the
 	// closure test and the scan from drifting apart.
 	while (i >= 0) {
 		const c = text[i] as string;
@@ -1663,7 +1663,7 @@ function argNameBefore(text: string, open: number): string | null {
 			i--;
 			continue;
 		}
-		if (c === "\\" && escapeKind(text, i) !== "invalid") {
+		if (c === "\\" && escapedSpaceLength(text, i) > 0) {
 			i--;
 			continue;
 		}
@@ -1675,27 +1675,6 @@ function argNameBefore(text: string, open: number): string | null {
 	while (i >= 0 && isIdent(text[i] as string)) i--;
 	const name = text.slice(i + 1, end);
 	return name === "" ? null : name.toLowerCase();
-}
-
-/**
- * What the backslash at `at` means in CODE.
- *
- * Grounded on CHR 7.23.2: a backslash is valid ONLY before whitespace. Before a
- * newline it is the H5 line continuation (`\<nl>` and `\<cr><nl>`); before a
- * space, a tab or a lone carriage return it escapes that character and the
- * statement carries on; before anything else (`\a`, `\$v`, `\\`, `\{`) the
- * console raises a hard error and classes the whole remainder `none`.
- */
-function escapeKind(
-	text: string,
-	at: number,
-): "continuation" | "whitespace" | "invalid" {
-	const next = text[at + 1];
-	if (next === "\n") return "continuation";
-	if (next === "\r")
-		return text[at + 2] === "\n" ? "continuation" : "whitespace";
-	if (next === " " || next === "\t") return "whitespace";
-	return "invalid";
 }
 
 const isSpace = (c: string): boolean =>
