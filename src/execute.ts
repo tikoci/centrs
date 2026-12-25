@@ -86,6 +86,7 @@ import {
 	toCoreSource,
 } from "./resolver/index.ts";
 import {
+	fanoutPinnedTransport,
 	openTransport,
 	REST_TIMEOUT_CEILING_MS,
 	resolveTransport,
@@ -494,7 +495,7 @@ export function resolveExecuteGlobalContext(
 	const timeoutMs = resolveTimeoutSetting(
 		request.timeout,
 		env,
-		via.value,
+		fanoutPinnedTransport(via),
 		undefined,
 		config,
 	);

@@ -518,7 +518,8 @@ Rules:
      every other number native-api. A port is "given" when it comes from
      `--port`, `CENTRS_PORT`, config, a CDB `port=`, or is typed in the target.
      It names one service, so there is no fallback. The CDB's per-service keys
-     (`api-port=`, `www-port=`, …) are not a given port.
+     (`api-port=`, `www-port=`, …) are not a given port. One typed in the target
+     or `--host` outranks the CDB's and config's.
   6. Otherwise native-api, with rest-api as its fallback.
 - **When native-api falls back to rest-api.** Only when RouterOS never answered:
   the connection was refused, the host or network was unreachable, the
@@ -541,6 +542,11 @@ Rules:
   - If rest-api cannot connect either, the native-api error leads and
     `error.context.attempts` lists both. An answer from rest-api is reported as
     it is.
+  - A `--wait` retry starts over from native-api while neither service has
+    answered, and reports the hop of its last attempt only. Once rest-api starts
+    to answer, the wait stays on it.
+  - `execute --cmr` chooses its controller transport by the same rules but has no
+    fallback: pin `--via rest-api` when the controller's API service is off.
 - **Execute vs retrieve surfaces:** native-api, rest-api, ssh, mac-telnet (and
   later RoMON / WinBox Terminal) are execute surfaces. ssh is always explicit.
   mac-telnet is the

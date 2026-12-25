@@ -568,8 +568,10 @@ class RestAdapter implements ProtocolAdapter {
 			tls: { rejectUnauthorized: this.config.insecure !== true },
 		};
 
+		let status: number | undefined;
 		try {
 			const response = await fetch(url, fetchInit);
+			status = response.status;
 			// A binary reply decodes as a byte string through Buffer's latin1;
 			// WHATWG latin1 is windows-1252 and loses 0x80–0x9f. Errors stay UTF-8
 			// text for the message.
@@ -592,7 +594,7 @@ class RestAdapter implements ProtocolAdapter {
 			if (error instanceof CentrsError) {
 				throw error;
 			}
-			throw this.mapTransportFailure(error, path);
+			throw this.mapTransportFailure(error, path, status);
 		} finally {
 			clearTimeout(timeoutHandle);
 		}
@@ -675,8 +677,14 @@ class RestAdapter implements ProtocolAdapter {
 		});
 	}
 
-	private mapTransportFailure(error: unknown, path: string): CentrsError {
+	/** `status` is set when the reply had started: the router answered, then stalled. */
+	private mapTransportFailure(
+		error: unknown,
+		path: string,
+		status?: number,
+	): CentrsError {
 		const { protocol, host, port, timeoutMs } = this.config;
+		const answered = status === undefined ? {} : { status };
 		const signals = collectTransportSignals(error);
 		const codes = signals.codes.map((code) => code.toLowerCase());
 		const messages = signals.messages.map((message) => message.toLowerCase());
@@ -689,7 +697,7 @@ class RestAdapter implements ProtocolAdapter {
 				summary: `Timed out waiting for ${protocol} to respond from ${formatEndpoint(host, port)}.`,
 				remediation:
 					"Increase `--timeout` within the REST ceiling, or confirm the host and port are reachable.",
-				context: { via: protocol, host, port, path, timeoutMs },
+				context: { via: protocol, host, port, path, timeoutMs, ...answered },
 				cause: error,
 			});
 		}
@@ -752,7 +760,7 @@ class RestAdapter implements ProtocolAdapter {
 			summary: `Network request to ${formatEndpoint(host, port)} failed over ${protocol}.`,
 			remediation:
 				"Check the host, port, and service availability, then re-run with `--format json` if you need the structured cause data.",
-			context: { via: protocol, host, port, path },
+			context: { via: protocol, host, port, path, ...answered },
 			cause: error,
 		});
 	}

@@ -176,12 +176,13 @@ export async function explainLiveEnvelope(
 		}
 	} catch (error) {
 		const envelope = buildExplainErrorEnvelope(error, [], options.format);
-		if (resolved)
+		if (resolved) {
+			envelope.warnings = [...envelope.warnings, ...resolved.warnings];
 			envelope.meta = {
 				...liveMeta(resolved, undefined, options.format),
 				operation: undefined,
 			};
-		else
+		} else
 			envelope.meta.target = { input: redactTargetInput(request.targetInput) };
 		return envelope;
 	}

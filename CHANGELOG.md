@@ -61,6 +61,12 @@ to `@next`; `@latest` stays on 0.1.10.
   GET is an object, PUT and PATCH return the whole row (read back by `.id` in
   the same session), a value-only reply such as `count-only` is an object, and a
   GET of a missing `*id` is `routeros/no-such-item`.
+- **A `CENTRS_HOST` in `centrs.env` no longer outranks the target.** `api`,
+  `execute` and the other commands sent a CDB record's saved login to the
+  configured host when both were set. It is now used only when a call names no
+  target. `CENTRS_HOST` in the environment still outranks the target.
+- A port typed in `--host` or the target outranks the CDB record's port keys and
+  a configured `CENTRS_PORT`, which used to win.
 - `retrieve` honors `CENTRS_HOST` and `CENTRS_PORT` from `centrs.env`; it used to
   ignore them.
 - `api-ssl` with no certificate is `transport/connection-closed`, naming the

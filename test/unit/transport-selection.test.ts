@@ -12,14 +12,18 @@ import {
 	executeFanout,
 	renderExecuteFanoutEnvelope,
 } from "../../src/execute-fanout.ts";
+import { explainLiveEnvelope } from "../../src/explain-live.ts";
+import { resolveMcpConfig } from "../../src/mcp/config.ts";
+import { handleRetrieve } from "../../src/mcp/tools.ts";
 import {
 	classifyConnectFailure,
 	connectNativeApi,
 	nativeConnectFailure,
 } from "../../src/protocols/native-api.ts";
 import type { QuickchrResolution } from "../../src/resolver/index.ts";
-import { resolveCdb } from "../../src/resolver/index.ts";
+import { resolveCdb, resolveTarget } from "../../src/resolver/index.ts";
 import { retrieveEnvelope } from "../../src/retrieve.ts";
+import { retrieveGroup } from "../../src/retrieve-fanout.ts";
 import { retrieveSample } from "../../src/retrieve-sample.ts";
 import { retrieveWait } from "../../src/retrieve-wait.ts";
 import {
@@ -40,6 +44,7 @@ import {
 	fakeNative,
 	fakeRest,
 	type NativeBehavior,
+	withConfig,
 } from "./transport-fakes.ts";
 
 const opened: { stop(): void }[] = [];
@@ -173,6 +178,23 @@ describe("selectTransport", () => {
 				{ cdb: await cdbResolution("port=9001 ssh-port=2222") },
 			),
 		).toMatchObject({ fallback: false, unknownPort: 9001 });
+	});
+
+	test("a port typed in --host outranks the record's and the configured one", async () => {
+		const cdb = await cdbResolution("api-port=9000 www-port=9001");
+		const config = { CENTRS_PORT: "9002" };
+		for (const [port, via, unknownPort] of [
+			[443, "rest-api", undefined],
+			[9100, "native-api", 9100],
+		] as const) {
+			const request = { targetInput: TARGET, host: `${TARGET}:${port}` };
+			const selection = select(request, { cdb, config });
+			expect(selection).toMatchObject({ via: { value: via }, fallback: false });
+			expect(selection.unknownPort).toBe(unknownPort);
+			expect(resolveTarget(request, HERMETIC_ENV, via, cdb, config).port).toBe(
+				port,
+			);
+		}
 	});
 
 	test("a port inside a matched record's target is not a given port", async () => {
@@ -740,6 +762,17 @@ describe("when rest-api fails too", () => {
 		]);
 	});
 
+	test("live explain keeps the warning when REST refuses the login", async () => {
+		const { env } = await router("close", { status: 401 });
+		const envelope = await explainLiveEnvelope(
+			{ input: "/ip/address/print", targetInput: TARGET },
+			{},
+			env,
+		);
+		expect(envelope).toMatchObject({ ok: false, meta: { via: "rest-api" } });
+		expect(codes(envelope.warnings)).toContain("transport/fallback");
+	});
+
 	test("a skipped fallback says why", async () => {
 		const { rest, env } = await router("close");
 		const envelope = await retrieveEnvelope({ ...READ, timeout: "90s" }, env);
@@ -754,7 +787,68 @@ describe("when rest-api fails too", () => {
 	});
 });
 
+describe("centrs.env never redirects a named target", () => {
+	test("a record's login goes to the record's router only", async () => {
+		const { native, env } = await router("ok", {}, "identity=lab");
+		const other = track(fakeRest());
+		const config = await withConfig(env, {
+			CENTRS_HOST: "localhost",
+			CENTRS_PORT: String(other.port),
+			CENTRS_VIA: "rest-api",
+		});
+		const pinned = { via: "native-api" };
+		for (const envelope of [
+			await handleRetrieve(
+				{ target: "lab", path: READ.path, ...pinned },
+				resolveMcpConfig({ env: config }),
+			),
+			await retrieveEnvelope(
+				{ ...READ, targetInput: "lab", ...pinned },
+				config,
+			),
+			await executeEnvelope({ ...ADD, targetInput: "lab", ...pinned }, config),
+			await apiEnvelope(
+				{ targetInput: "lab", endpoint: "ip/address", ...pinned },
+				config,
+			),
+		])
+			expect(envelope).toMatchObject({
+				ok: true,
+				meta: { target: { host: TARGET, port: native.port } },
+			});
+		expect(other.requests).toBe(0);
+	});
+
+	test("nor a typed address; it still serves a call that names none", () => {
+		const config = { CENTRS_HOST: "192.0.2.99" };
+		const host = (targetInput?: string) =>
+			resolveTarget(
+				{ targetInput },
+				HERMETIC_ENV,
+				"native-api",
+				undefined,
+				config,
+			).host;
+		expect(host("192.0.2.1")).toBe("192.0.2.1");
+		expect(host()).toBe("192.0.2.99");
+	});
+});
+
 describe("retries and streams", () => {
+	test("--wait stays on REST once it began to answer", async () => {
+		const { native, env } = await router("close", { stall: true });
+		setTimeout(() => {
+			native.behavior = "ok";
+		}, 100);
+		const envelope = await retrieveWait(
+			{ ...READ, wait: "900ms", sample: "50ms", timeout: "200ms" },
+			env,
+		);
+		expect(envelope).toMatchObject({ ok: false, meta: { via: "rest-api" } });
+		expect(codes(envelope.warnings)).toEqual(["transport/fallback"]);
+		expect(native.connections).toBe(1);
+	});
+
 	test("--wait starts over from native-api until one transport answers", async () => {
 		const { native, rest, env } = await router("close");
 		rest.stop();
@@ -849,6 +943,18 @@ describe("fan-out", () => {
 		expect(renderExecuteFanoutEnvelope(envelope, "text")).toContain(
 			"warning [transport/fallback]",
 		);
+	});
+
+	test("a configured REST default does not cap members that override it", async () => {
+		const { env } = await pair();
+		const read = { path: READ.path, timeout: "90s" };
+		const configured = await withConfig(env, { CENTRS_PORT: "443" });
+		const envelope = await retrieveGroup({ ...read, group: "lab" }, configured);
+		expect(envelope).toMatchObject({ data: { summary: { total: 2, ok: 1 } } });
+		// A pin no member can override is still refused up front.
+		await expect(
+			retrieveGroup({ ...read, group: "lab", via: "rest-api" }, configured),
+		).rejects.toMatchObject({ code: "usage/timeout-out-of-range" });
 	});
 
 	test("the default worker count follows the selected transports", async () => {

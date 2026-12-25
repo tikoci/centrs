@@ -360,7 +360,9 @@ authenticated as usual, and **only the controller's credentials are used**. A
 client is never dialed, so a client behind NAT or reachable only through its
 controller works the same way. CMR is a selection source, not a protocol:
 `--via` pins the **controller** transport (native-api, the default, or
-rest-api). A CMR failure never falls back to dialing a client directly.
+rest-api). That transport has no fallback, so pin `--via rest-api` when the
+controller's API service is off. A CMR failure never falls back to dialing a
+client directly.
 The other surfaces that touch CMR, and the builds it is checked on, are in
 [`components/cmr/README.md`](../../components/cmr/README.md).
 

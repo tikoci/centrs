@@ -699,7 +699,7 @@ export const errorCatalog: readonly ErrorCatalogEntry[] = [
 	{
 		code: "transport/fallback",
 		summary:
-			"native-api could not be reached, so rest-api was used instead (warning).",
+			"native-api could not be reached, so rest-api was tried instead (warning).",
 	},
 	{
 		code: "transport/fallback-skipped",

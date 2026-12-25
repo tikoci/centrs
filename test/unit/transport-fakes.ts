@@ -6,7 +6,7 @@
  * router produces is grounded in `test/integration/transport-selection.test.ts`.
  */
 
-import { mkdtemp, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -143,6 +143,8 @@ export interface FakeRest {
 	authorization: (string | null)[];
 	/** Answer every request with this HTTP status instead. */
 	status?: number;
+	/** Send HTTP 200 and the start of a body, then nothing more. */
+	stall?: boolean;
 	stop(): void;
 }
 
@@ -160,6 +162,10 @@ export function fakeRest(options: Partial<FakeRest> = {}): FakeRest {
 					: ((await request.json()) as { path?: string });
 			const write = request.method === "PUT" || path.endsWith("/add");
 			if (write) state.writes += 1;
+			if (state.stall)
+				return new Response(
+					new ReadableStream({ start: (body) => body.enqueue("[") }),
+				);
 			// RouterOS's own bodies: a 404 carries no `detail`.
 			if (state.status !== undefined)
 				return Response.json(
@@ -232,6 +238,27 @@ export function closedPort(): number {
 	const { port } = listener;
 	listener.stop(true);
 	return port;
+}
+
+/** `env` with these `centrs.env` settings, which `HERMETIC_ENV` skips. */
+export async function withConfig(
+	env: Record<string, string | undefined>,
+	settings: Record<string, string>,
+): Promise<Record<string, string | undefined>> {
+	const directory = await mkdtemp(join(tmpdir(), "centrs-transport-config-"));
+	await mkdir(join(directory, "tikoci"));
+	await writeFile(
+		join(directory, "tikoci", "centrs.env"),
+		Object.entries(settings)
+			.map(([key, value]) => `${key}=${value}\n`)
+			.join(""),
+		{ mode: 0o600 },
+	);
+	return {
+		...env,
+		CENTRS_SKIP_ENV_FILE: undefined,
+		XDG_CONFIG_HOME: directory,
+	};
 }
 
 /** An env whose CDB holds these `target` → comment records (group `lab`). */

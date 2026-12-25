@@ -1,13 +1,14 @@
 # `transport/fallback`
 
-native-api could not be reached, so centrs ran the command over rest-api.
+native-api could not be reached, so centrs tried rest-api.
 
 ## When it happens
 
 This is a **warning**, not an error. `retrieve`, `api` and `execute` use
 native-api by default. When that connection fails before RouterOS has answered,
-centrs tries rest-api on the same host, with the same credentials. The command
-itself is sent once, over rest-api.
+centrs tries rest-api on the same host, with the same credentials. The command is
+sent at most once, over rest-api; it is not sent at all if rest-api refuses the
+login, for example.
 
 `context.reason` says what native-api did:
 

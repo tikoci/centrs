@@ -103,15 +103,18 @@ export function resolveTarget(
 	cdb?: CdbResolution,
 	config: Record<string, string | undefined> = {},
 ): ResolvedTarget {
+	const named = cdb?.target ?? input.targetInput;
 	const hostSetting = resolveStringSetting(
 		input.host,
 		env,
 		ENV_HOST,
-		cdb?.target ?? input.targetInput,
+		named,
 		"host",
 		undefined,
 		undefined,
-		config,
+		// A configured host is only for a call that names no router: it must not
+		// receive the login of the record or target the caller did name.
+		named === undefined ? config : {},
 	);
 
 	// An empty `--host` or `CENTRS_HOST` still outranks the target, so name it:
@@ -273,19 +276,21 @@ export function resolveTarget(
 		cdb?.overrides.servicePorts,
 		explicitScheme,
 	);
+	const fromRecord = hostFromCdbRecord(hostSetting, cdb);
+	// The caller's own port outranks the record's and the configured one.
+	const callerPort = fromRecord ? undefined : typedPort(candidate, parsedUrl);
 	const portSetting = resolveOptionalIntegerSetting(
 		input.port,
 		env,
 		ENV_PORT,
 		"port",
-		service?.setting ?? cdb?.overrides.port,
-		config,
+		callerPort === undefined
+			? (service?.setting ?? cdb?.overrides.port)
+			: undefined,
+		callerPort === undefined ? config : {},
 	);
 	const serviceWon = service !== undefined && portSetting === service.setting;
-	const fromRecord = hostFromCdbRecord(hostSetting, cdb);
-	const givenPort =
-		(serviceWon ? undefined : portSetting?.value) ??
-		(fromRecord ? undefined : typedPort(candidate, parsedUrl));
+	const givenPort = (serviceWon ? undefined : portSetting?.value) ?? callerPort;
 	const scheme =
 		explicitScheme ??
 		(input.restScheme === "secure"
@@ -324,9 +329,7 @@ export function resolveTarget(
 		// the host (`host:9`, `http://host:9`) counts as explicit, as it does for
 		// ssh and REST (#426); a matched CDB record's port may be WinBox's, so it
 		// is left alone.
-		const explicitPort =
-			portSetting?.value ??
-			(fromRecord ? undefined : typedPort(candidate, parsedUrl));
+		const explicitPort = portSetting?.value ?? callerPort;
 		// A saved `api-port=`/`api-ssl-port=` decides TLS by its name, not its
 		// number; the well-known 8728/8729 inference still applies to every
 		// other port source (CLI/env/config, legacy `port=`, a typed port).

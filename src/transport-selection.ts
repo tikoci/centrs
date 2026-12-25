@@ -188,6 +188,18 @@ export function fanoutTransport(input: {
 		: "native-api";
 }
 
+/**
+ * The transport to judge a fan-out's shared settings by, before its members are
+ * known. Only a `via` no member can override counts; each member checks its own.
+ */
+export function fanoutPinnedTransport(
+	via: ResolvedSetting<RouterOsProtocol>,
+): RouterOsProtocol {
+	return via.source.kind === "explicit" || via.source.kind === "env"
+		? via.value
+		: "native-api";
+}
+
 /** Whether a record names a port per service, which outranks its legacy `port=`. */
 function hasApiServicePorts(cdb: CdbResolution | undefined): boolean {
 	const ports = cdb?.overrides.servicePorts;
@@ -200,8 +212,8 @@ function hasApiServicePorts(cdb: CdbResolution | undefined): boolean {
 }
 
 /**
- * The port that names one service: `--port`, `CENTRS_PORT`, a legacy CDB
- * `port=`, a configured one, or one typed in the target. A port inside a
+ * The port that names one service: `--port`, `CENTRS_PORT`, one typed in the
+ * target, a legacy CDB `port=`, or a configured one. A port inside a
  * matched record's target is not one, because it may be WinBox's.
  */
 function givenPort(
@@ -214,29 +226,33 @@ function givenPort(
 	candidate: string | undefined,
 ): number | undefined {
 	const { request, env, cdb, config = {} } = input;
-	const perService = hasApiServicePorts(cdb);
-	const setting = resolveOptionalIntegerSetting(
-		request.port,
-		env,
-		"CENTRS_PORT",
-		"port",
-		perService ? undefined : cdb?.overrides.port,
-		perService ? {} : config,
-	);
-	if (setting) return setting.value;
-	if (candidate === undefined || perService) return undefined;
+	const setting = (commentKv?: ResolvedSetting<number>, file: Env = {}) =>
+		resolveOptionalIntegerSetting(
+			request.port,
+			env,
+			"CENTRS_PORT",
+			"port",
+			commentKv,
+			file,
+		)?.value;
+	const direct = setting();
+	if (direct !== undefined) return direct;
 	const callerTyped =
 		request.host !== undefined ||
 		env["CENTRS_HOST"] !== undefined ||
-		config["CENTRS_HOST"] !== undefined ||
 		cdb === undefined ||
 		cdb.recordIndex === cdb.defaults?.recordIndex;
-	if (!callerTyped) return undefined;
-	try {
-		return typedPort(candidate, parseHostCandidate(candidate));
-	} catch {
-		return undefined; // resolveTarget reports an unusable target
+	if (candidate !== undefined && callerTyped) {
+		try {
+			const typed = typedPort(candidate, parseHostCandidate(candidate));
+			if (typed !== undefined) return typed;
+		} catch {
+			return undefined; // resolveTarget reports an unusable target
+		}
 	}
+	return hasApiServicePorts(cdb)
+		? undefined
+		: setting(cdb?.overrides.port, config);
 }
 
 /** One transport with everything needed to dial it. */
@@ -782,7 +798,7 @@ function isConnectionFailure(error: CentrsError): boolean {
 			"transport/network",
 			"transport/timeout",
 		].includes(error.code) &&
-		// An HTTP status is an answer, even a 5xx.
+		// An HTTP status is an answer, even a 5xx or one whose body never ended.
 		error.context?.["status"] === undefined
 	);
 }
