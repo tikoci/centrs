@@ -143,7 +143,9 @@ today's path/verb/args split and script-vs-structured gate:
   `unknown`** for any verb it cannot confirm, with a **hard requirement of zero
   false negatives on statically obvious writes** and `unknown` reported
   separately from `false`. Dynamic execution (`:parse`, stored scripts,
-  variable/function invocation) is `unknown` by construction.
+  variable/function invocation) is `unknown` by construction. So is a document
+  with code offline does not read (#714): a bracket's commands after its first,
+  a scope or bare block inside a bracket, or code behind a lone CR.
 - **Heuristics owned and labeled.** Offline conclusions are canonicalizer
   facts (provenance `canonicalizer`, basis `heuristic`/`derived`) — never
   presented as device or schema truth.

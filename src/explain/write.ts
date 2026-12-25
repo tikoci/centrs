@@ -775,6 +775,18 @@ function collect(
 		});
 	}
 
+	// The same floor for code the bracket walk names but does not read: a later
+	// command or a scope inside a bracket, or text behind a lone CR.
+	for (const code of brackets.unread)
+		out.push({
+			kind: "bracket",
+			text: code.trim(),
+			context: "/",
+			verb: null,
+			directive: false,
+			klass: "defect",
+		});
+
 	return out;
 }
 

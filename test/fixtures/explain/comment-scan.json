@@ -1,5 +1,5 @@
 {
-	"$comment": "Device answers for comments and escaped whitespace inside `[…]`, `$[…]` and `$(…)` (#695, #701) and for the empty statements around a bracket's command (#700): src/explain/code-scan.ts, src/explain/pathresolve.ts. `:parse` on the escaped input over REST, so `$` is not substituted and nothing is evaluated. Every row is identical on CHR 7.25.3 (stable) and 7.24.8 (long-term); `parse` is a rejection's diagnostic and `il` an acceptance's IL, whitespace-collapsed. `verdict` and `containsWrite` are the offline reading; the one rejected row that is not `fail` is a known gap. test/unit/explain-comment-scan.test.ts holds offline to it and test/integration/explain-comment-scan.test.ts holds the device to it.",
+	"$comment": "Device answers for comments and escaped whitespace inside `[…]`, `$[…]` and `$(…)` (#695, #701) and for the empty statements around a bracket's command (#700): src/explain/code-scan.ts, src/explain/pathresolve.ts. `:parse` on the escaped input over REST, so `$` is not substituted and nothing is evaluated. Every row is identical on CHR 7.25.3 (stable) and 7.24.8 (long-term); `parse` is a rejection's diagnostic and `il` an acceptance's IL, whitespace-collapsed. `verdict` and `containsWrite` are the offline reading; the one rejected row that is not `fail` is a known gap. The `unread` rows hold code offline never reads (a later command or a scope in a bracket, code behind a lone CR): a write there is `unknown`, never `false`. test/unit/explain-comment-scan.test.ts holds offline to it and test/integration/explain-comment-scan.test.ts holds the device to it.",
 	"versions": ["7.25.3", "7.24.8"],
 	"rows": [
 		{
@@ -601,6 +601,94 @@
 			"parse": "syntax error (line 2 column 3)",
 			"verdict": "fail",
 			"containsWrite": "unknown"
+		},
+		{
+			"issue": "unread",
+			"input": ":put [/system/identity/print;/system/identity/set name=x]",
+			"device": "accept",
+			"il": "(evl /putmessage=(evl (evl /system/identity/print) (evl /system/identity/setname=x)))",
+			"verdict": "pass",
+			"containsWrite": "unknown"
+		},
+		{
+			"issue": "unread",
+			"input": ":put \"$[/system/identity/print;/system/identity/set name=x]\"",
+			"device": "accept",
+			"il": "(evl /putmessage=(evl (evl /system/identity/print) (evl /system/identity/setname=x)))",
+			"verdict": "pass",
+			"containsWrite": "unknown"
+		},
+		{
+			"issue": "unread",
+			"input": ":put [/system/identity/print ; /system/identity/set name=x]",
+			"device": "accept",
+			"il": "(evl /putmessage=(evl (evl /system/identity/print) (evl /system/identity/setname=x)))",
+			"verdict": "pass",
+			"containsWrite": "unknown"
+		},
+		{
+			"issue": "unread",
+			"input": ":put [\\ :do { :put [/system/identity/set name=x] }]",
+			"device": "accept",
+			"il": "(evl /putmessage=(evl (evl /docommand=;(evl (evl /putmessage=(evl (evl /system/identity/setname=x)))))))",
+			"verdict": "pass",
+			"containsWrite": "unknown"
+		},
+		{
+			"issue": "unread",
+			"input": ":put [:do { /system/identity/set name=x }]",
+			"device": "accept",
+			"il": "(evl /putmessage=(evl (evl /docommand=;(evl (evl /system/identity/setname=x)))))",
+			"verdict": "pass",
+			"containsWrite": "unknown"
+		},
+		{
+			"issue": "unread",
+			"input": ":put \"$[:do { /system/identity/set name=x }]\"",
+			"device": "accept",
+			"il": "(evl /putmessage=(evl (evl /docommand=;(evl (evl /system/identity/setname=x)))))",
+			"verdict": "pass",
+			"containsWrite": "unknown"
+		},
+		{
+			"issue": "unread",
+			"input": "\\ #x\r;/system/identity/set name=x",
+			"device": "accept",
+			"il": "/;(evl /system/identity/setname=x)",
+			"verdict": "pass",
+			"containsWrite": "unknown"
+		},
+		{
+			"issue": "unread",
+			"input": "# note\r/system/identity/set name=x",
+			"device": "accept",
+			"il": "(evl /system/identity/setname=x)",
+			"verdict": "pass",
+			"containsWrite": "unknown"
+		},
+		{
+			"issue": "unread",
+			"input": ":put 1\r/system/identity/set name=x",
+			"device": "accept",
+			"il": "(evl /putmessage=1);(evl /system/identity/setname=x)",
+			"verdict": "pass",
+			"containsWrite": "unknown"
+		},
+		{
+			"issue": "unread",
+			"input": ":put 1\r\n:put 2",
+			"device": "accept",
+			"il": "(evl /putmessage=1);(evl /putmessage=2)",
+			"verdict": "pass",
+			"containsWrite": false
+		},
+		{
+			"issue": "unread",
+			"input": ":put 1\r\r\n:put 2",
+			"device": "accept",
+			"il": "(evl /putmessage=1);(evl /putmessage=2)",
+			"verdict": "pass",
+			"containsWrite": false
 		}
 	]
 }

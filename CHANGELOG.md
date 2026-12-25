@@ -155,6 +155,9 @@ publish `0.2.0-next.<run_number>` to `@next`; `@latest` stays on 0.1.10.
     `/ip/address/print` and no longer warn (#700).
   - 8,000 `$[…]` in one string take about 0.2 s, not over 30 s (#696), and
     nested scopes are not read again at each level (#702).
+  - `containsWrite` is `unknown`, not `false`, when a script holds code offline
+    does not read yet: a second command or a `{ … }` inside a bracket, or code
+    behind a lone CR (#714).
 
 - **A CDB on a USB stick or SMB share can be written** (#698). FAT and exFAT
   (and some SMB shares) have no hard links, and every CDB write needed one:

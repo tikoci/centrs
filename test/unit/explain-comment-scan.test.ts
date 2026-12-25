@@ -39,10 +39,39 @@ describe("explain comments in substitutions (#695, #700, #701)", () => {
 		);
 		expect(writes.length).toBeGreaterThan(20);
 		for (const row of writes)
-			expect([row.input, row.containsWrite]).toEqual([row.input, true]);
+			expect([row.input, row.containsWrite]).toEqual([
+				row.input,
+				row.issue === "unread" ? "unknown" : true,
+			]);
 		for (const row of rows)
 			if (row.device === "accept")
 				expect([row.input, row.verdict]).not.toEqual([row.input, "fail"]);
+	});
+
+	test("code offline does not read abstains, and padding does not", () => {
+		const write = "/system/identity/set name=x";
+		for (const [input, expected] of [
+			// A `\` behind a `#` is comment text, so the CR still ends the line.
+			[`# note \\\r${write}`, "unknown"],
+			[`:put 1\r\n# note\r${write}`, "unknown"],
+			[`:put [:len "a";; ${write}]`, "unknown"],
+			[`:put {[:do { ${write} }]}`, "unknown"],
+			[`:put [:len "a"\n${write}]`, "unknown"],
+			[`:put "$[:len "a"\r\n${write}]"`, "unknown"],
+			[`:put [{ ${write} }]`, "unknown"],
+			[`:put "$([{ ${write} }])"`, "unknown"],
+			[`${write}\r:put 1`, true],
+			[':put [:len \\\n\n "a"]', false],
+			[":put [:len {a=1;b=2}]", false],
+			[':put "$({a=1})"', false],
+			[':put [:len "a"; \\\n ;]', false],
+			[":put 1\r", false],
+			[":put 1 \r \r\n\r\n:put 2", false],
+		] as const)
+			expect([input, explainCommand(input).structure.containsWrite]).toEqual([
+				input,
+				expected,
+			]);
 	});
 
 	test("a `;` in a bracket changes neither the path nor the span (#700)", () => {

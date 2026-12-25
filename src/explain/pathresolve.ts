@@ -519,7 +519,7 @@ export interface Resolution {
 	innerSpan: Span;
 	/**
 	 * The one command of {@link inner} this resolution reads, as offsets into
-	 * it: the first, without its `;` ({@link firstCommand}). The whole of `inner`
+	 * it: the first, without its `;` (`firstCommand`). The whole of `inner`
 	 * when nothing separates.
 	 */
 	command: Span;
@@ -587,6 +587,14 @@ export interface DocumentAnalysis {
 	 * in `defects.ts` is that test.
 	 */
 	defects: Defect[];
+	/**
+	 * Code no walk reads, as masked text: a bracket's commands after its first,
+	 * a scope body or bare block inside a bracket, and what follows a lone CR on
+	 * its line.
+	 * RouterOS runs all three (CHR 7.25.3), so a claim about the whole document
+	 * must abstain while this is not empty.
+	 */
+	unread: string[];
 }
 
 /** Q4 result: per-statement resolutions plus structural / over-depth defects. */
@@ -772,8 +780,39 @@ export function resolveDocument(text: string): DocumentAnalysis {
 	const resolutions: Resolution[] = [];
 	const top = locate(segmented, DOCUMENT_LOC, rootRange(text, segmented));
 	defects.push(...top.defects);
+	const unread = afterLoneCr(text);
+	unreadCode.set(resolutions, unread);
 	walk(top.units, "/", resolutions, 0, defects, true, { next: 0 });
-	return { resolutions, defects: mergeDefects(defects) };
+	return { resolutions, defects: mergeDefects(defects), unread };
+}
+
+/** The {@link DocumentAnalysis.unread} list a bracket walk adds to, by its `out`. */
+const unreadCode = new WeakMap<Resolution[], string[]>();
+
+/** Record `code` as unread unless it is only separators, blanks and `\` joins. */
+function noteUnread(out: Resolution[], code: string): void {
+	if (/\\(?!\s)|[^\s;\\]/.test(code)) unreadCode.get(out)?.push(code);
+}
+
+/**
+ * The document from its first lone CR that has code behind it on the line.
+ *
+ * RouterOS ends a line, a comment included, at a lone CR (`# c\r/ip/address/…`
+ * runs the command). The segmenter breaks lines at LF, so that code is read as
+ * part of the line before it. A CR that only pads a line end hides nothing,
+ * and neither does one a `\` joins, which `code-scan.ts` reads; behind a `#`
+ * that `\` may be comment text, so it does not count there.
+ */
+function afterLoneCr(text: string): string[] {
+	let line = 0;
+	for (let i = text.indexOf("\r"); i >= 0; i = text.indexOf("\r", i)) {
+		const lead = text.slice(line, i);
+		const joined = lead.endsWith("\\") && !lead.includes("#");
+		while (i < text.length && /[ \t\r]/.test(text[i] as string)) i++;
+		if (!joined && i < text.length && text[i] !== "\n") return [text.slice(i)];
+		line = i;
+	}
+	return [];
 }
 
 function walk(
@@ -1299,6 +1338,7 @@ function collectBrackets(
 	loc: Loc,
 	owner: number,
 	inLiteral = false,
+	inGroup = false,
 ): void {
 	const { masked, start: lo, end: hi } = range;
 	// Bound the recursion (bracket nesting AND literal-brace descent) so
@@ -1309,8 +1349,11 @@ function collectBrackets(
 		defects.push({ code: "over-depth", ...regionIn(loc, 0, hi - lo) });
 		return;
 	}
+	let atHead = true;
 	for (let i = lo; i < hi; i++) {
 		const c = masked[i];
+		if (atHead && c !== "{" && c !== ";" && c !== "\\" && !isAsciiWhitespace(c))
+			atHead = false;
 		if (c === '"') {
 			// A string is opaque EXCEPT for `$[ … ]` interpolation, a real command
 			// substitution: `:put "$[:pick $ip 0 $n]"` lowers with `/pick` inside
@@ -1335,6 +1378,11 @@ function collectBrackets(
 			// brackets only; scope bodies are walked by walk().
 			const end = matchDelim(masked, i, "{", "}", hi);
 			const isScope = !inLiteral && scopeNameFromMasked(masked, i, lo) !== null;
+			// `walk` reads the scopes of a statement, never those inside a bracket,
+			// where a `{` heading the command is a bare block (`[{ … }]`).
+			const inBracket = depth > 0 && !inLiteral && !inGroup;
+			if ((isScope && (depth > 0 || inGroup)) || (inBracket && atHead))
+				noteUnread(out, masked.slice(i + 1, end));
 			if (!isScope && hasBracketOrBrace(masked, i + 1, end))
 				collectBrackets(
 					rangeAt(range, i + 1, end),
@@ -1357,6 +1405,7 @@ function collectBrackets(
 		const innerAt = trimmedStart(masked, i + 1, end);
 		const innerEnd = trimmedEnd(masked, innerAt, end);
 		const command = firstCommand(masked, innerAt, innerEnd);
+		noteUnread(out, masked.slice(laterCommands(masked, command), innerEnd));
 		// The span covers the whole `[…]`, closing bracket included.
 		const resolution: Resolution = {
 			owner,
@@ -1474,6 +1523,31 @@ function firstCommand(masked: string, start: number, end: number): Span {
 	return { start: head, end };
 }
 
+/**
+ * Where the commands after `command` start in a bracket body: its end, or the
+ * first line break inside it that no `\` joins. A newline separates commands in
+ * a bracket as a `;` does (`[:put 1⏎/system/identity/set …]` runs the `set`, CHR
+ * 7.25.3), but the reading of the first command does not stop at one.
+ */
+function laterCommands(masked: string, command: Span): number {
+	let depth = 0;
+	for (let i = command.start; i < command.end; i++) {
+		const c = masked[i];
+		if (c === '"') i = stringEnd(masked, i, command.end);
+		else if (c === "[" || c === "(" || c === "{") depth++;
+		else if (c === "]" || c === ")" || c === "}") depth--;
+		else if (c === "\n" && depth === 0) return i;
+		else {
+			const escaped = escapedSpaceLength(masked, i);
+			if (escaped === 0) continue;
+			i += escaped - 1;
+			// Blank lines stay inside the `\` run, and so does a padded break.
+			while (i + 1 < command.end && isAsciiWhitespace(masked[i + 1])) i++;
+		}
+	}
+	return command.end;
+}
+
 /** Whether `[start, end)` holds a `[` or a `{` — the literal-descent test. */
 function hasBracketOrBrace(text: string, start: number, end: number): boolean {
 	for (let i = start; i < end; i++) {
@@ -1547,6 +1621,8 @@ function scanInterpolations(
 					contextCertain,
 					nest(loc, base + 1 - lo, loc.fallback),
 					owner,
+					false,
+					true,
 				);
 			i = end;
 			continue;
@@ -1558,6 +1634,10 @@ function scanInterpolations(
 		const innerEnd = trimmedEnd(local.masked, innerAt, end - base);
 		const inner = local.text.slice(innerAt, innerEnd);
 		const command = firstCommand(local.masked, innerAt, innerEnd);
+		noteUnread(
+			out,
+			local.masked.slice(laterCommands(local.masked, command), innerEnd),
+		);
 		const maskedCommand = local.masked.slice(command.start, command.end);
 		// Span the `$[…]` from its sigil through the closing bracket; `innerSpan`
 		// is the two-byte-in start that difference makes non-derivable.
