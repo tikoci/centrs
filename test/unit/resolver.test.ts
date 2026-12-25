@@ -532,6 +532,22 @@ describe("resolver mac-telnet target", () => {
 		expect(target.port).toBe(40000);
 	});
 
+	test("CENTRS_HOST overrides the delivery host from the environment, not from config", () => {
+		const host = (
+			env: Record<string, string>,
+			config: Record<string, string>,
+		) =>
+			resolveTarget(
+				{ targetInput: "aa:bb:cc:dd:ee:ff" },
+				env,
+				"mac-telnet",
+				undefined,
+				config,
+			).host;
+		expect(host({ CENTRS_HOST: "127.0.0.2" }, {})).toBe("127.0.0.2");
+		expect(host({}, { CENTRS_HOST: "127.0.0.2" })).toBe("255.255.255.255");
+	});
+
 	test("no resolvable MAC errors target/mac-required", () => {
 		let code: string | undefined;
 		try {

@@ -240,8 +240,10 @@ function givenPort(
 	const callerTyped =
 		request.host !== undefined ||
 		env["CENTRS_HOST"] !== undefined ||
-		cdb === undefined ||
-		cdb.recordIndex === cdb.defaults?.recordIndex;
+		(cdb === undefined
+			? // Otherwise the host is the configured one, below a configured port.
+				request.targetInput !== undefined || config["CENTRS_PORT"] === undefined
+			: cdb.recordIndex === cdb.defaults?.recordIndex);
 	if (candidate !== undefined && callerTyped) {
 		try {
 			const typed = typedPort(candidate, parseHostCandidate(candidate));

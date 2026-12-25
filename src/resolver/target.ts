@@ -186,9 +186,6 @@ export function resolveTarget(
 			ENV_HOST,
 			undefined,
 			"host",
-			undefined,
-			undefined,
-			config,
 		);
 		const macPortSetting = resolveOptionalIntegerSetting(
 			input.port,
@@ -277,8 +274,13 @@ export function resolveTarget(
 		explicitScheme,
 	);
 	const fromRecord = hostFromCdbRecord(hostSetting, cdb);
-	// The caller's own port outranks the record's and the configured one.
-	const callerPort = fromRecord ? undefined : typedPort(candidate, parsedUrl);
+	// The caller's own port outranks the record's and the configured one. One in
+	// a configured host is no more than configured itself.
+	const callerPort =
+		fromRecord ||
+		(hostSetting.source.kind === "config" && config[ENV_PORT] !== undefined)
+			? undefined
+			: typedPort(candidate, parsedUrl);
 	const portSetting = resolveOptionalIntegerSetting(
 		input.port,
 		env,
@@ -426,8 +428,8 @@ function selectServicePort(
  * The port written in the host candidate, if any. WHATWG `URL` drops a
  * scheme-default port (`http://h:80`, `https://h:443`, and a bare `h:80`, which
  * parses as http), so an empty `URL.port` is re-read from the text. The URL has
- * already parsed, so a trailing `:digits` can only be that port, except in a
- * bare IPv6 literal (`2001:db8::1`), which carries no port.
+ * already parsed, so `:digits` ending the authority can only be that port,
+ * except in a bare IPv6 literal (`2001:db8::1`), which carries no port.
  */
 export function typedPort(
 	candidate: string,
@@ -439,7 +441,9 @@ export function typedPort(
 	if (isIP(candidate) === 6) {
 		return undefined;
 	}
-	const authority = candidate.replace(/^https?:\/\//i, "").replace(/\/$/, "");
+	const [authority = ""] = candidate
+		.replace(/^https?:\/\//i, "")
+		.split(/[/?#]/, 1);
 	const match = /:(\d+)$/.exec(authority);
 	return match?.[1] !== undefined ? Number.parseInt(match[1], 10) : undefined;
 }

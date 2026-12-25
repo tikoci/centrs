@@ -54,8 +54,8 @@ duplicate that table. Behavior notes the generated reference cannot carry:
   With no `via`, 80 and 443 mean rest-api and any other port means native-api,
   with no fallback. REST on another port needs `--via rest-api`, an `http(s)://`
   target, or `www-port=`/`www-ssl-port=` on the CDB record.
-  A port typed into the target (`host:port`) is honored too, below the port
-  settings ladder (`--port`, `CENTRS_PORT`, a CDB `port=` comment, config).
+  A port typed into the target or `--host` (`host:port`) is honored too, below
+  `--port` and `CENTRS_PORT` and above the CDB record's port keys and config.
 - `--query`/`--filter` are RouterOS **row** filters and always return an
   array (see Synopsis); `--where` filters *which devices* fan out, not rows.
 - `--all-attributes` conflicts with `--attribute(s)` (see Validation).

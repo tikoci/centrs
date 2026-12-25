@@ -197,6 +197,43 @@ describe("selectTransport", () => {
 		}
 	});
 
+	test("a configured port outranks the one in a configured host", () => {
+		const host = { CENTRS_HOST: "192.0.2.10:443" };
+		for (const [config, via, port] of [
+			[host, "rest-api", 443],
+			[{ ...host, CENTRS_PORT: "8728" }, "native-api", 8728],
+		] as const) {
+			expect(select({}, { config }).via.value).toBe(via);
+			expect(resolveTarget({}, HERMETIC_ENV, via, undefined, config).port).toBe(
+				port,
+			);
+		}
+	});
+
+	test("digits outside a URL's authority are not a port", async () => {
+		const cdb = await cdbResolution("port=8089");
+		for (const suffix of ["/#label:3433", "#x:3433", "?x:3433"]) {
+			const request = {
+				targetInput: TARGET,
+				host: `https://192.0.2.10${suffix}`,
+			};
+			expect(resolveTarget(request, HERMETIC_ENV, "rest-api", cdb).port).toBe(
+				8089,
+			);
+		}
+		expect(select({ host: "https://192.0.2.10:443/" }).via.value).toBe(
+			"rest-api",
+		);
+		expect(
+			resolveTarget(
+				{ host: "https://192.0.2.10:443/" },
+				HERMETIC_ENV,
+				"rest-api",
+				cdb,
+			).port,
+		).toBe(443);
+	});
+
 	test("a port inside a matched record's target is not a given port", async () => {
 		const target = "192.0.2.1:8291";
 		expect(
