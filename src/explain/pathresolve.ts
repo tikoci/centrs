@@ -120,6 +120,7 @@ import {
 import {
 	documentRange,
 	type MaskedRange,
+	maskComments,
 	nestedRange,
 	rangeAt,
 	type SegmentResult,
@@ -589,12 +590,14 @@ export interface DocumentAnalysis {
 	defects: Defect[];
 	/**
 	 * Code no walk reads, as masked text: a bracket's commands after its first,
-	 * a scope body or bare block inside a bracket, and what follows a lone CR on
-	 * its line.
-	 * RouterOS runs all three (CHR 7.25.3), so a claim about the whole document
+	 * a scope body or bare block inside a bracket, a value that starts like a
+	 * command, and what follows a lone CR or a `:` split from its directive.
+	 * RouterOS can run all of it (CHR 7.25.3), so a claim about the whole document
 	 * must abstain while this is not empty.
 	 */
 	unread: string[];
+	/** The analyzed document with its comments blanked. */
+	masked: string;
 }
 
 /** Q4 result: per-statement resolutions plus structural / over-depth defects. */
@@ -778,12 +781,23 @@ export function resolveDocument(text: string): DocumentAnalysis {
 	// substring's coordinate space.
 	const defects: Defect[] = [...segmented.defects];
 	const resolutions: Resolution[] = [];
-	const top = locate(segmented, DOCUMENT_LOC, rootRange(text, segmented));
+	const root = rootRange(text, segmented);
+	const top = locate(segmented, DOCUMENT_LOC, root);
 	defects.push(...top.defects);
 	const unread = afterLoneCr(text);
+	// A `:` split from its directive by a continuation: RouterOS still takes a
+	// comment there (`:\ ⏎ #}⏎put …`), the scan does not, and the rest of the
+	// document can be misread from that point (#714).
+	const split = /(?:^|[\s;{[]):\\\s/.exec(text);
+	if (split !== null) unread.push(text.slice(split.index));
 	unreadCode.set(resolutions, unread);
 	walk(top.units, "/", resolutions, 0, defects, true, { next: 0 });
-	return { resolutions, defects: mergeDefects(defects), unread };
+	return {
+		resolutions,
+		defects: mergeDefects(defects),
+		unread,
+		masked: root?.masked ?? maskComments(text),
+	};
 }
 
 /** The {@link DocumentAnalysis.unread} list a bracket walk adds to, by its `out`. */
@@ -1382,6 +1396,10 @@ function collectBrackets(
 			// where a `{` heading the command is a bare block (`[{ … }]`).
 			const inBracket = depth > 0 && !inLiteral && !inGroup;
 			if ((isScope && (depth > 0 || inGroup)) || (inBracket && atHead))
+				noteUnread(out, masked.slice(i + 1, end));
+			// A value that starts like a command may be a scope whose slot name was
+			// not recognized (`:do \ ⏎{ … }`, `d={ … }`, #714).
+			else if (!isScope && /^[\s;\\]*[/:]/.test(masked.slice(i + 1, end)))
 				noteUnread(out, masked.slice(i + 1, end));
 			if (!isScope && hasBracketOrBrace(masked, i + 1, end))
 				collectBrackets(

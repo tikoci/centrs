@@ -78,6 +78,43 @@ describe("explain comments in substitutions (#695, #700, #701)", () => {
 			]);
 	});
 
+	test("no write verb in command position is reported as `false`", () => {
+		const write = "/system/identity/set name=x";
+		// A body the walks take for a value, in every spelling the #713 review
+		// found, and a `}` that is comment text (CHR 7.25.3 runs each write).
+		for (const gap of ["\\ \n", "\\\n", "\\\r\n", "\\\t\r\n", "\\ \n# c\n"])
+			for (const input of [
+				`:do ${gap}{${write}}`,
+				`:if (true) do=${gap}{${write}}`,
+				`:if (true) do={:put 1} else=${gap}{${write}}`,
+				`:do {:put 1} on-error=${gap}{${write}}`,
+				`:do ${gap}{/system/reboot}`,
+			])
+				expect([
+					input,
+					explainCommand(input).structure.containsWrite,
+				]).not.toEqual([input, false]);
+		for (const input of [
+			`:\\ \n #}\nput \n${write}`,
+			`:do { :\\ \n #}\nput # }\n${write} }`,
+		])
+			expect(explainCommand(input).structure.containsWrite).toBe("unknown");
+		// Not in command position, so still a confident `false`.
+		for (const input of [
+			"/ip/address/print where comment=x",
+			"/ip/address/print detail where comment",
+			":put set",
+			":local add 1",
+			"# /ip/address/add address=192.0.2.1/24",
+			':put "please set it"',
+			":put 1 }\n/system/identity/set name=x",
+		])
+			expect([input, explainCommand(input).structure.containsWrite]).toEqual([
+				input,
+				false,
+			]);
+	});
+
 	test("a `;` in a bracket changes neither the path nor the span (#700)", () => {
 		for (const [open, close, start] of [
 			["[", "]", 5],

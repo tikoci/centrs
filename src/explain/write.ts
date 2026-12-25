@@ -104,6 +104,7 @@ import {
 	type MaskedRange,
 	rangeAt,
 	rangeMask,
+	scanQuotedString,
 } from "./segment.ts";
 import {
 	catalogVerbAt,
@@ -816,6 +817,65 @@ const BLOCKING: ReadonlySet<OccurrenceClass> = new Set([
 	"defect",
 ]);
 
+const WORD = /[A-Za-z][A-Za-z0-9._-]*/y;
+
+/**
+ * The first curated write verb in command position anywhere in `masked`, or
+ * null: the check behind a confident `false`.
+ *
+ * It uses no reading of the document's structure on purpose. A body the walks
+ * mistake for a value produces no occurrence, so nothing would be left to
+ * abstain about, and each such mistake used to need its own rule. A command
+ * position is a run of bare words from a `/` or from the start of a line, a
+ * statement, a bracket or a brace. A read verb, or anything that is not a word,
+ * ends the run, so `print where comment="x"` and `:put set` name no write.
+ *
+ * A string is data (Q16 I1, I4) up to its first `$[` or `$(`, which starts code.
+ */
+export function writeVerbInCode(masked: string): string | null {
+	let run = true;
+	let slash = false;
+	let stringEnd = 0;
+	for (let i = 0; i < masked.length; i++) {
+		const c = masked[i] as string;
+		if (c === '"' && i >= stringEnd) {
+			const { end } = scanQuotedString(masked, i);
+			const code = masked.slice(i, end).search(/\$[[(]/);
+			run = false;
+			stringEnd = end;
+			i = code < 0 ? end - 1 : i + code;
+			continue;
+		}
+		if (c === "/") {
+			run = true;
+			slash = true;
+			continue;
+		}
+		if (c === "\n" || c === "\r" || c === ";" || c === "{" || c === "[") {
+			run = true;
+			slash = false;
+			continue;
+		}
+		if (c === " " || c === "\t" || c === "\\") continue;
+		WORD.lastIndex = i;
+		const word = WORD.exec(masked)?.[0];
+		if (word === undefined) {
+			run = false;
+			continue;
+		}
+		i += word.length - 1;
+		if (!run) continue;
+		const verb = word.toLowerCase();
+		// `comment=` names an argument. The root write commands (`import`, …) are
+		// ordinary words, so only a `/` makes one a command here.
+		if (/[=~<>!]/.test(masked[i + 1] ?? "")) run = false;
+		else if (WRITE_VERBS.has(verb) || (slash && ROOT_WRITE.has(verb)))
+			return word;
+		else if (READ_VERBS.has(verb)) run = false;
+	}
+	return null;
+}
+
 /**
  * Fail-closed rollup, per the four rules ratified with the tristate:
  *
@@ -827,6 +887,8 @@ const BLOCKING: ReadonlySet<OccurrenceClass> = new Set([
  * 3. Statements the parser cannot confirm as navigation emit an occurrence
  *    rather than being dropped (enforced in `occurrences`).
  * 4. `unknown` is reported with its blockers, so the caller can see why.
+ * 5. `false` also needs `writeVerbInCode` to find nothing, so a body no
+ *    walk reads cannot hide a curated write verb.
  *
  * A document-level structural defect (unterminated string, over-depth nesting)
  * means part of the input was never walked, so it abstains under rule 2 for the
@@ -874,6 +936,24 @@ export function containsWriteFromAnalyses(
 			occurrences: found,
 			defects,
 		};
+	const verb = writeVerbInCode(brackets.masked);
+	if (verb !== null) {
+		const unread: Occurrence = {
+			kind: "statement",
+			text: verb,
+			context: "/",
+			verb,
+			directive: false,
+			klass: "defect",
+		};
+		return {
+			verdict: "unknown",
+			writes: 0,
+			blockers: [unread],
+			occurrences: [...found, unread],
+			defects,
+		};
+	}
 	return {
 		verdict: "false",
 		writes: 0,

@@ -729,6 +729,62 @@
 			"il": "(evl /putmessage=(evl (evl /lenvalue=a)))",
 			"verdict": "pass",
 			"containsWrite": false
+		},
+		{
+			"issue": "unread",
+			"input": ":do \\ \n{/system/identity/set name=x}",
+			"device": "accept",
+			"il": "(evl /docommand=;(evl (evl /system/identity/setname=x)))",
+			"verdict": "pass",
+			"containsWrite": "unknown"
+		},
+		{
+			"issue": "unread",
+			"input": ":do \\\n{/system/identity/set name=x}",
+			"device": "accept",
+			"il": "(evl /docommand=;(evl (evl /system/identity/setname=x)))",
+			"verdict": "pass",
+			"containsWrite": "unknown"
+		},
+		{
+			"issue": "unread",
+			"input": ":if (true) do=\\ \n{/system/identity/set name=x}",
+			"device": "accept",
+			"il": "(evl /ifcondition=true;do=;(evl (evl /system/identity/setname=x)))",
+			"verdict": "pass",
+			"containsWrite": "unknown"
+		},
+		{
+			"issue": "unread",
+			"input": ":if (true) do={:put 1} else=\\\t\r\n{/system/identity/set name=x}",
+			"device": "accept",
+			"il": "(evl /ifcondition=true;do=;(evl (evl /putmessage=1));else=;(evl (evl /system/identity/setname=x)))",
+			"verdict": "pass",
+			"containsWrite": "unknown"
+		},
+		{
+			"issue": "unread",
+			"input": ":do {:put 1} on-error=\\ \n{/system/identity/set name=x}",
+			"device": "accept",
+			"il": "(evl /docommand=;(evl (evl /putmessage=1));on-error=;(evl (evl /system/identity/setname=x)))",
+			"verdict": "pass",
+			"containsWrite": "unknown"
+		},
+		{
+			"issue": "unread",
+			"input": ":\\ \n #}\nput \n/system/identity/set name=x",
+			"device": "accept",
+			"il": "(evl /put);(evl /system/identity/setname=x)",
+			"verdict": "warn",
+			"containsWrite": "unknown"
+		},
+		{
+			"issue": "unread",
+			"input": ":put 1 }\n/system/identity/set name=x",
+			"device": "accept",
+			"il": "(evl /putmessage=1)",
+			"verdict": "warn",
+			"containsWrite": false
 		}
 	]
 }
