@@ -58,6 +58,10 @@ describe("explain comments in substitutions (#695, #700, #701)", () => {
 			[`:put {[:do { ${write} }]}`, "unknown"],
 			[`:put [:len "a"\n${write}]`, "unknown"],
 			[`:put "$[:len "a"\r\n${write}]"`, "unknown"],
+			// A comment line spends the reach of a `\`, so a blank line ends it.
+			[`:put [:put 1\\\n#\n\n${write}]`, "unknown"],
+			[`:put "$([:put 1\\\r\n# c\r\n \r\n${write}])"`, "unknown"],
+			[':put [:len \\\n# a\n# b\n "a"]', false],
 			[`:put [{ ${write} }]`, "unknown"],
 			[`:put "$([{ ${write} }])"`, "unknown"],
 			[`${write}\r:put 1`, true],

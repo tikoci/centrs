@@ -689,6 +689,46 @@
 			"il": "(evl /putmessage=1);(evl /putmessage=2)",
 			"verdict": "pass",
 			"containsWrite": false
+		},
+		{
+			"issue": "unread",
+			"input": ":put [:put 1\\\n#\n\n/system/identity/set name=x]",
+			"device": "accept",
+			"il": "(evl /putmessage=(evl (evl /putmessage=1) (evl /system/identity/setname=x)))",
+			"verdict": "pass",
+			"containsWrite": "unknown"
+		},
+		{
+			"issue": "unread",
+			"input": ":put \"$([:put 1\\\n# \"\n\n/system/identity/set name=x])\"",
+			"device": "accept",
+			"il": "(evl /putmessage=(evl (evl /putmessage=1) (evl /system/identity/setname=x)))",
+			"verdict": "pass",
+			"containsWrite": "unknown"
+		},
+		{
+			"issue": "unread",
+			"input": ":put [:put 1\n/system/identity/set name=x]",
+			"device": "accept",
+			"il": "(evl /putmessage=(evl (evl /putmessage=1) (evl /system/identity/setname=x)))",
+			"verdict": "pass",
+			"containsWrite": "unknown"
+		},
+		{
+			"issue": "unread",
+			"input": ":put [{ /system/identity/set name=x }]",
+			"device": "accept",
+			"il": "(evl /putmessage=(evl (evl (evl /system/identity/setname=x))))",
+			"verdict": "pass",
+			"containsWrite": "unknown"
+		},
+		{
+			"issue": "unread",
+			"input": ":put [:len \\\n# a\n# b\n \"a\"]",
+			"device": "accept",
+			"il": "(evl /putmessage=(evl (evl /lenvalue=a)))",
+			"verdict": "pass",
+			"containsWrite": false
 		}
 	]
 }

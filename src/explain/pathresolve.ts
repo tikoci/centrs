@@ -1405,7 +1405,7 @@ function collectBrackets(
 		const innerAt = trimmedStart(masked, i + 1, end);
 		const innerEnd = trimmedEnd(masked, innerAt, end);
 		const command = firstCommand(masked, innerAt, innerEnd);
-		noteUnread(out, masked.slice(laterCommands(masked, command), innerEnd));
+		noteUnread(out, masked.slice(laterCommands(range, command), innerEnd));
 		// The span covers the whole `[…]`, closing bracket included.
 		const resolution: Resolution = {
 			owner,
@@ -1529,7 +1529,8 @@ function firstCommand(masked: string, start: number, end: number): Span {
  * a bracket as a `;` does (`[:put 1⏎/system/identity/set …]` runs the `set`, CHR
  * 7.25.3), but the reading of the first command does not stop at one.
  */
-function laterCommands(masked: string, command: Span): number {
+function laterCommands(range: MaskedRange, command: Span): number {
+	const { text, masked } = range;
 	let depth = 0;
 	for (let i = command.start; i < command.end; i++) {
 		const c = masked[i];
@@ -1541,8 +1542,14 @@ function laterCommands(masked: string, command: Span): number {
 			const escaped = escapedSpaceLength(masked, i);
 			if (escaped === 0) continue;
 			i += escaped - 1;
-			// Blank lines stay inside the `\` run, and so does a padded break.
-			while (i + 1 < command.end && isAsciiWhitespace(masked[i + 1])) i++;
+			// Blank lines stay inside the `\` run, and so does a padded break. A
+			// comment line spends that reach: the next blank line ends the command.
+			let breaks = Number.NEGATIVE_INFINITY;
+			while (i + 1 < command.end && isAsciiWhitespace(masked[i + 1])) {
+				i++;
+				if (masked[i] === "\n" && ++breaks === 2) return i;
+				if (masked[i] !== text[i]) breaks = 0;
+			}
 		}
 	}
 	return command.end;
@@ -1636,7 +1643,7 @@ function scanInterpolations(
 		const command = firstCommand(local.masked, innerAt, innerEnd);
 		noteUnread(
 			out,
-			local.masked.slice(laterCommands(local.masked, command), innerEnd),
+			local.masked.slice(laterCommands(local, command), innerEnd),
 		);
 		const maskedCommand = local.masked.slice(command.start, command.end);
 		// Span the `$[…]` from its sigil through the closing bracket; `innerSpan`
