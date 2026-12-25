@@ -275,6 +275,10 @@ export interface TransportResolved {
 	timeoutMs: ResolvedSetting<number>;
 	insecure?: ResolvedSetting<boolean>;
 	warnings: readonly Warning[];
+	/**
+	 * Fallback bookkeeping for {@link openTransport}; not part of the library API.
+	 * @hidden
+	 */
 	transport?: TransportState;
 }
 

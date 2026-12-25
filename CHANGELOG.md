@@ -16,7 +16,8 @@ no section of its own.
 
 The minor bump marks the transport-default change: `retrieve` and `api` now use
 native-api first, as `execute` did, and all three fall back to rest-api when the
-API service cannot be reached. Preview builds publish `0.2.0-next.<run_number>` to `@next`; `@latest` stays on 0.1.10.
+API service cannot be reached. Preview builds publish `0.2.0-next.<run_number>`
+to `@next`; `@latest` stays on 0.1.10.
 
 ### Added
 
