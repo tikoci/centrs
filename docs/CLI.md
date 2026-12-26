@@ -39,7 +39,7 @@ Usage: centrs retrieve <target> <routeros-path> [flags] | centrs retrieve <targe
 
 | Flag | Value | Description |
 | ---- | ----- | ----------- |
-| `--via` | `<protocol>` | Pin the protocol selector. Defaults to `rest-api` for retrieve (`--sample` included), and to `native-api` under `--follow`. |
+| `--via` | `<protocol>` | Pin the transport, with no fallback. Default native-api, falling back to rest-api when the API service cannot be reached (never under `--follow`); an `http(s)://` target or port 80/443 means rest-api, and any other given port native-api with no fallback. |
 | `--group` | `<name>` | Fan out across every CDB record in the group (repeatable; de-duped by record index). |
 | `--where` | `<attr>`=`<value>` | Device-class selector over CDB facts + core fields (repeatable, AND-combined). |
 | `--near` | `<lat>`,`<lon>`,`<radius>` | Geo selector: devices whose GPS is within radius (m/km/mi/ft; bare number = km). Lat-first. |
@@ -47,7 +47,7 @@ Usage: centrs retrieve <target> <routeros-path> [flags] | centrs retrieve <targe
 | `--all` |  | Fan out across every CDB record (excludes `__default__`). |
 | `--default` |  | Select the reserved `__default__` record. |
 | `--quickchr` | `<name>` | Target a running quickchr-managed CHR VM by name (repeatable; fans out when repeated). Exclusive of positional targets and CDB selectors; conflicts with direct connection overrides (--host/--port/--username/--password, and --ssh-key where the command has it). |
-| `--concurrency` | `<n>` | Max in-flight targets during fan-out (transport-aware default: rest-api 8, native-api 4). |
+| `--concurrency` | `<n>` | Max in-flight targets during fan-out (default 8 for `transfer`, for a pinned `via` other than native-api, or when every target uses rest-api; else 4). |
 | `--host` | &lt;host\|url&gt; | Host or base URL to dial. With no `<target>` it is the target (no CDB lookup); with one it overrides the resolved host. |
 | `--port` | `<port>` | Override the resolved management port. |
 | `--username / --user / -u` | `<name>` | RouterOS username (aliases `--user`, `-u`). Falls back to `CENTRS_USERNAME`. |
@@ -88,7 +88,7 @@ Usage: centrs execute <target> <command> [flags] | centrs execute <target...> --
 
 | Flag | Value | Description |
 | ---- | ----- | ----------- |
-| `--via` | &lt;native-api\|rest-api\|ssh\|mac-telnet&gt; | Pin the protocol selector; no silent downgrade when set. A bare MAC target defaults to mac-telnet. |
+| `--via` | &lt;native-api\|rest-api\|ssh\|mac-telnet&gt; | Pin the transport, with no fallback. Default native-api, falling back to rest-api when the API service cannot be reached (never with `--cmr`); an `http(s)://` target or port 80/443 means rest-api, any other given port native-api with no fallback, and a bare MAC target mac-telnet. |
 | `--group` | `<name>` | Fan out across every CDB record in the group (repeatable; de-duped by record index). |
 | `--where` | `<attr>`=`<value>` | Device-class selector over CDB facts + core fields (repeatable, AND-combined). |
 | `--near` | `<lat>`,`<lon>`,`<radius>` | Geo selector: devices whose GPS is within radius (m/km/mi/ft; bare number = km). Lat-first. |
@@ -96,7 +96,7 @@ Usage: centrs execute <target> <command> [flags] | centrs execute <target...> --
 | `--all` |  | Fan out across every CDB record (excludes `__default__`). |
 | `--default` |  | Select the reserved `__default__` record. |
 | `--quickchr` | `<name>` | Target a running quickchr-managed CHR VM by name (repeatable; fans out when repeated). Exclusive of positional targets and CDB selectors; conflicts with direct connection overrides (--host/--port/--username/--password, and --ssh-key where the command has it). |
-| `--concurrency` | `<n>` | Max in-flight targets during fan-out (transport-aware default: rest-api 8, native-api 4). |
+| `--concurrency` | `<n>` | Max in-flight targets during fan-out (default 8 for `transfer`, for a pinned `via` other than native-api, or when every target uses rest-api; else 4). |
 | `--cmr` |  | Run on CMR clients through their controller: the `<target>` is the controller (RouterOS 7.26beta1+, `cmr` package). Needs `--labels`; native-api or rest-api only. |
 | `--labels` | `<expr>` | With `--cmr`: RouterOS label expression selecting clients (comma list; plain = OR, `+` AND, `-` AND NOT, `all`). |
 | `--host` | &lt;host\|url&gt; | Host or base URL to dial. With no `<target>` it is the target (no CDB lookup); with one it overrides the resolved host. |
@@ -142,7 +142,7 @@ Usage: centrs api <router> <endpoint> [flags] | centrs api --host <host|url> <en
 | `--stream` |  | Stream the command's native replies (`!re` rows and `!empty`) as NDJSON: a `started` line, a line per reply, then a summary envelope. Never changes the command: a GET streams one print. To follow changes, request `<menu>/listen`, which implies it. |
 | `--count` | `<n>` | Stop a `--stream` after N `!re` rows; `!empty` replies do not count (not the device count= argument). |
 | `--duration` | `<dur>` | Stop a `--stream` after this wall-clock window (e.g. `5s`). |
-| `--via` | &lt;rest-api\|native-api&gt; | Pin the transport; no silent downgrade. Default rest-api. |
+| `--via` | &lt;rest-api\|native-api&gt; | Pin the transport, with no fallback. Default native-api, falling back to rest-api when the API service cannot be reached (never with `--stream` or `/listen`); an `http(s)://` target or port 80/443 means rest-api, and any other given port native-api with no fallback. |
 | `--group` | `<name>` | Fan out across every CDB record in the group (repeatable; de-duped by record index). |
 | `--where` | `<attr>`=`<value>` | Device-class selector over CDB facts + core fields (repeatable, AND-combined). |
 | `--near` | `<lat>`,`<lon>`,`<radius>` | Geo selector: devices whose GPS is within radius (m/km/mi/ft; bare number = km). Lat-first. |
@@ -150,7 +150,7 @@ Usage: centrs api <router> <endpoint> [flags] | centrs api --host <host|url> <en
 | `--all` |  | Fan out across every CDB record (excludes `__default__`). |
 | `--default` |  | Select the reserved `__default__` record. |
 | `--quickchr` | `<name>` | Target a running quickchr-managed CHR VM by name (repeatable; fans out when repeated). Exclusive of positional targets and CDB selectors; conflicts with direct connection overrides (--host/--port/--username/--password, and --ssh-key where the command has it). |
-| `--concurrency` | `<n>` | Max in-flight targets during fan-out (transport-aware default: rest-api 8, native-api 4). |
+| `--concurrency` | `<n>` | Max in-flight targets during fan-out (default 8 for `transfer`, for a pinned `via` other than native-api, or when every target uses rest-api; else 4). |
 | `--host` | &lt;host\|url&gt; | Host or base URL to dial. With no `<router>` it is the target (no CDB lookup); with one it overrides the resolved host. |
 | `--port` | `<port>` | Override the resolved management port. |
 | `--username / --user / -u` | `<name>` | RouterOS username. Falls back to `CENTRS_USERNAME`. |
@@ -189,7 +189,7 @@ Usage: centrs transfer <router>|--host <host> upload <local> [remote] | download
 | `--all` |  | Fan out across every CDB record (excludes `__default__`). |
 | `--default` |  | Select the reserved `__default__` record. |
 | `--quickchr` | `<name>` | Target a running quickchr-managed CHR VM by name (repeatable; fans out when repeated). Exclusive of positional targets and CDB selectors; conflicts with direct connection overrides (--host/--port/--username/--password, and --ssh-key where the command has it). |
-| `--concurrency` | `<n>` | Max in-flight targets during fan-out (transport-aware default: rest-api 8, native-api 4). |
+| `--concurrency` | `<n>` | Max in-flight targets during fan-out (default 8 for `transfer`, for a pinned `via` other than native-api, or when every target uses rest-api; else 4). |
 | `--out-dir` | `<dir>` | `download` fan-out only: write one file per target into `<dir>`, named by CDB identity. Required when downloading across a selection. |
 | `--yes` |  | Confirm a mutating fan-out (upload/remove/mkdir/copy) across multiple routers in non-interactive runs. |
 | `--verify` | &lt;size\|checksum\|off&gt; | Post-transfer integrity check. Default size; `--no-verify` skips. |
@@ -252,7 +252,7 @@ Usage: centrs explain [<router>] '<input>' [flags]
 
 | Flag | Value | Description |
 | ---- | ----- | ----------- |
-| `--via` | &lt;rest-api\|native-api&gt; | Pin the transport; no silent downgrade. Default rest-api. |
+| `--via` | &lt;rest-api\|native-api&gt; | Pin the transport, with no fallback. Default native-api, falling back to rest-api when the API service cannot be reached (never with `--stream` or `/listen`); an `http(s)://` target or port 80/443 means rest-api, and any other given port native-api with no fallback. |
 | `--host` | &lt;host\|url&gt; | Host or base URL to dial. With no `<router>` it is the target (no CDB lookup); with one it overrides the resolved host. |
 | `--port` | `<port>` | Override the resolved management port. |
 | `--username / --user / -u` | `<name>` | RouterOS username. Falls back to `CENTRS_USERNAME`. |
@@ -387,7 +387,7 @@ Usage: centrs btest <client <router>|server> [flags]
 | Flag | Value | Description |
 | ---- | ----- | ----------- |
 | `--protocol` | &lt;udp\|tcp&gt; | (client) Transport. Default udp. |
-| `--direction` | &lt;receive\|transmit\|both&gt; | (client) Test direction. Default receive. |
+| `--direction` | &lt;receive\|rx\|transmit\|tx\|both&gt; | (client) rx means receive (default), tx means transmit. |
 | `--duration` | `<dur>` | Bound the run (e.g. 15s). Omit for open-ended (Ctrl-C). |
 | `--interval` | `<dur>` | Report cadence (20ms..5s). Default 1s. |
 | `--connection-count` | `<n>` | (client, TCP only) Parallel TCP data connections (1..255). |

@@ -110,6 +110,40 @@ describe("CDB service port keys: transport selection", () => {
 	});
 });
 
+describe("bare port in a saved target is WinBox's (#717)", () => {
+	for (const [via, port] of [
+		["rest-api", 80],
+		["ssh", 22],
+		["native-api", 8728],
+	] as const) {
+		test(`${via} ignores a saved :8291 but honors the caller's port`, () => {
+			const target = "192.0.2.10:8291";
+			expect(resolve("", via, { target }).port).toBe(port);
+			expect(resolve("", via, { host: target }).port).toBe(8291);
+			expect(resolveTarget({ targetInput: target }, NO_ENV, via).port).toBe(
+				8291,
+			);
+			expect(resolve("port=8291", via, { target }).port).toBe(8291);
+		});
+	}
+	test("the rule holds for every number, as WinBox's port can be moved", () => {
+		expect(resolve("", "rest-api", { target: "router:8080" }).port).toBe(80);
+		expect(resolve("", "rest-api", { target: "router:443" }).tls).toBe(false);
+		expect(resolve("", "ssh", { target: "router:2222" }).port).toBe(22);
+	});
+	test("a saved http(s):// address and the service keys name real ports", () => {
+		expect(
+			resolve("", "rest-api", { target: "https://router:8443" }).port,
+		).toBe(8443);
+		expect(
+			resolve("www-ssl-port=7443", "rest-api", { target: "router:8291" }).port,
+		).toBe(7443);
+		expect(
+			resolve("ssh-port=8291", "ssh", { target: "router:8291" }).port,
+		).toBe(8291);
+	});
+});
+
 describe("CDB service port keys: plain vs TLS", () => {
 	test("only the plain key stored → plain on that port", () => {
 		const rest = resolve("www-port=7080", "rest-api");
@@ -221,6 +255,46 @@ describe("CDB service port keys: precedence is unchanged", () => {
 			config: { CENTRS_PORT: "9000" },
 		});
 		expect(fallback.port).toBe(9000);
+	});
+});
+
+describe("legacy CDB port advice (#621)", () => {
+	for (const [via, port, target, key] of [
+		["rest-api", 8080, "router", "www-port"],
+		["rest-api", 8443, "https://router", "www-ssl-port"],
+		["native-api", 8728, "router", "api-port"],
+		["native-api", 8729, "router", "api-ssl-port"],
+		["ssh", 2222, "router", "ssh-port"],
+	] as const) {
+		test(`suggests ${key} only when legacy port wins`, () => {
+			const comment = `port=${port}`;
+			const { tips } = resolve(comment, via, { target });
+			expect(tips?.map((t) => t.code)).toEqual(["tip/legacy-cdb-port"]);
+			expect(tips?.[0]?.fix).toContain(`${key}=${port}`);
+			expect(resolve(comment, via, { target, port }).tips).toBeUndefined();
+			expect(
+				resolve(comment, via, { target, env: { CENTRS_PORT: String(port) } })
+					.tips,
+			).toBeUndefined();
+			expect(resolve(ALL, via, { target }).tips).toBeUndefined();
+		});
+	}
+	const implied = (via: RouterOsProtocol, port: number) =>
+		resolveTarget({ viaImplied: true }, NO_ENV, via, cdbWith(`port=${port}`))
+			.tips?.[0]?.fix;
+	test("with no via, an unknown port is not claimed for the native API", () => {
+		const fix = implied("native-api", 59999);
+		for (const key of ["api-port", "api-ssl-port", "www-port", "www-ssl-port"])
+			expect(fix).toContain(`${key}=59999`);
+		expect(implied("native-api", 8728)).toStartWith(
+			"Save it as api-port=8728.",
+		);
+		expect(implied("native-api", 8729)).toStartWith(
+			"Save it as api-ssl-port=8729.",
+		);
+	});
+	test("with no via, the plain REST key comes with via=rest-api", () => {
+		expect(implied("rest-api", 80)).toContain("www-port=80 with via=rest-api");
 	});
 });
 

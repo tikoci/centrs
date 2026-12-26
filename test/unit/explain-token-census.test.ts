@@ -572,15 +572,14 @@ describe("#325 — the token partition reaches inside `$[…]` and `[ … ]`", (
 		]);
 	});
 
-	test("an interior the resolver cannot locate keeps its bytes unclaimed", () => {
-		// A non-ASCII statement widens the resolution's spans to the statement,
-		// so the path fill's slice check refuses. Fail-closed: no `dir`/`cmd`
-		// lands on bytes the resolver could not locate.
-		const tokens = explainCommand(':put "ü$[/ip address print]"', {
-			tokens: true,
-		}).tokens;
-		expect(tokens?.some((t) => t.class === "dir" || t.class === "cmd")).toBe(
-			false,
-		);
+	test("a multibyte prefix leaves the interpolated path on the right bytes", () => {
+		const input = ':put "ü$[/ip address print]"';
+		const bytes = Buffer.from(input);
+		const tokens = explainCommand(input, { tokens: true }).tokens;
+		expect(
+			tokens
+				?.filter((t) => t.class === "dir" || t.class === "cmd")
+				.map((t) => bytes.subarray(t.start, t.end).toString()),
+		).toEqual(["/ip", "address", "print"]);
 	});
 });

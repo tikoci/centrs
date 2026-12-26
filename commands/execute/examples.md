@@ -8,7 +8,7 @@ If a line here is not exercised by a test, the test file is wrong; if a line
 passes only with `validate=false`, the **implementation** is wrong (see
 `docs/CONSTITUTION.md`).
 
-`$R` is `<host>:<rest-port>` resolved by quickchr. `$A` is `<host>` and
+`$R` is `http://<host>:<rest-port>` resolved by quickchr. `$A` is `<host>` and
 `$API_PORT` is the native API port (`chr.ports.api`). `$MAC` is the device MAC and
 `$MT_HOST`/`$MT_PORT` are the mac-telnet UDP delivery endpoint (the loopback L2
 bridge in CI). `$U` / `$P` are CHR credentials provided by the test harness.

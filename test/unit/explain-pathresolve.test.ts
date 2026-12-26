@@ -109,15 +109,16 @@ describe("#325 — `innerSpan` locates `inner`, in every bracket spelling", () =
 		}
 	});
 
-	test("a widened `Loc` widens `innerSpan` with `span`, so the slice check fails", () => {
-		// The fail-closed half: a non-ASCII statement cannot map interior offsets,
-		// so both spans widen to the statement and the slice no longer equals
-		// `inner`. A consumer must check — which is what `pathSpans` does, and
-		// why the tokens below stay unclaimed rather than landing on wrong bytes.
+	test("interpolated spans after multibyte text slice back to the source", () => {
 		const text = ':put "ü$[/ip address print]"';
+		const bytes = Buffer.from(text);
 		const r = resolveDocument(text).resolutions[0];
-		expect(r?.innerSpan).toEqual(r?.span as { start: number; end: number });
-		expect(text.slice(r?.innerSpan.start, r?.innerSpan.end)).not.toBe(r?.inner);
+		expect(bytes.subarray(r?.span.start, r?.span.end).toString()).toBe(
+			"$[/ip address print]",
+		);
+		expect(
+			bytes.subarray(r?.innerSpan.start, r?.innerSpan.end).toString(),
+		).toBe("/ip address print");
 	});
 });
 

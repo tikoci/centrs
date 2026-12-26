@@ -2,10 +2,7 @@
 import type { EnvelopeValidationMeta } from "./core/envelope.ts";
 import { parseQueries, queryErrorForFlag } from "./core/query.ts";
 import { CentrsError } from "./errors.ts";
-import {
-	createProtocolAdapter,
-	type ProtocolAdapter,
-} from "./protocols/adapter.ts";
+import type { ProtocolAdapter } from "./protocols/adapter.ts";
 import {
 	applyMaxResultsBudget,
 	buildRetrieveErrorEnvelope,
@@ -21,6 +18,7 @@ import {
 	stoppedBeforeGateAnswer,
 	validateRetrieveRead,
 } from "./retrieve.ts";
+import { openTransport } from "./transport-selection.ts";
 
 export interface RetrieveWaitOptions {
 	signal?: AbortSignal;
@@ -138,19 +136,11 @@ export async function retrieveWait(
 			const sentAt = performance.now();
 			attempts++;
 			try {
-				backend ??= createProtocolAdapter({
-					protocol: resolved.via.value,
-					host: resolved.target.host,
-					port: resolved.target.port,
-					tls: resolved.target.tls,
-					baseUrl: resolved.target.baseUrl,
-					username: resolved.auth.username,
-					password: resolved.auth.password,
+				backend ??= openTransport(resolved, {
 					timeoutMs: Math.max(
 						1,
 						Math.min(resolved.timeoutMs.value, Math.ceil(deadline - sentAt)),
 					),
-					insecure: resolved.insecure?.value,
 					signal: controller.signal,
 				});
 				prepared ??= await validateRetrieveRead(observationRequest, backend);

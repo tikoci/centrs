@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import {
 	analyzeEncryptedWinBoxCdb,
 	buildWinBoxCdbEntryRecord,
@@ -21,16 +21,9 @@ import {
 // cspell:ignore nosaved owne mygroup mycomment nopassword
 
 const fixtureRoot = new URL("../fixtures/winbox-cdb/", import.meta.url);
-// Workstation-local encrypted samples (saved from WinBox by hand, never
-// committed): the tests below gate on their presence with `test.if(present)`,
-// so a fresh clone skips them. They are supported in-flight output, not a
-// required fixture — no durable claim depends on them.
-const manualEncryptedRoot = new URL(
-	"../../.scratch/winbox-cdb-encrypted-manually/",
-	import.meta.url,
-);
-
-const manualEncryptedSamples = [
+// Frozen centrs encryptWinBoxCdb outputs from the two synthetic open fixtures
+// below (empty and 192.0.2.1). Never regenerate these during the test.
+const encryptedSamples = [
 	{
 		encrypted: "encrypted-min-123.cdb",
 		open: "min.cdb",
@@ -378,37 +371,20 @@ describe("WinBox CDB", () => {
 		);
 	});
 
-	for (const sample of manualEncryptedSamples) {
-		const present =
-			existsSync(new URL(sample.encrypted, manualEncryptedRoot)) &&
-			existsSync(new URL(sample.open, manualEncryptedRoot));
-		test.if(present)(
-			`decrypts the WinBox-saved sample ${sample.encrypted}`,
-			() => {
-				const encrypted = new Uint8Array(
-					readFileSync(new URL(sample.encrypted, manualEncryptedRoot)),
-				);
-				const plaintext = decryptWinBoxCdb(encrypted, sample.password);
-				expect(plaintext.slice(0, 4)).toEqual(
-					new Uint8Array([0x0d, 0xf0, 0x1d, 0xc0]),
-				);
-				const file = parseWinBoxCdb(plaintext);
-				expect(file.mode).toBe("open");
-			},
-		);
-		test.if(present)(
-			`re-encrypts the WinBox-saved sample ${sample.encrypted} byte-for-byte when the captured salt is reused`,
-			() => {
-				const encrypted = new Uint8Array(
-					readFileSync(new URL(sample.encrypted, manualEncryptedRoot)),
-				);
-				const plaintext = decryptWinBoxCdb(encrypted, sample.password);
-				const salt = encrypted.slice(4, 4 + WINBOX_CDB_ENCRYPTED_SALT_LENGTH);
-				expect(encryptWinBoxCdb(plaintext, sample.password, { salt })).toEqual(
-					encrypted,
-				);
-			},
-		);
+	for (const sample of encryptedSamples) {
+		test(`decrypts ${sample.encrypted} to its exact open fixture`, () => {
+			const encrypted = readFixture(sample.encrypted);
+			const plaintext = decryptWinBoxCdb(encrypted, sample.password);
+			expect(plaintext).toEqual(readFixture(sample.open));
+			expect(parseWinBoxCdb(plaintext).mode).toBe("open");
+		});
+		test(`reproduces ${sample.encrypted} with its original salt`, () => {
+			const encrypted = readFixture(sample.encrypted);
+			const salt = encrypted.slice(4, 4 + WINBOX_CDB_ENCRYPTED_SALT_LENGTH);
+			expect(
+				encryptWinBoxCdb(readFixture(sample.open), sample.password, { salt }),
+			).toEqual(encrypted);
+		});
 	}
 });
 

@@ -894,7 +894,7 @@ describe("retrieve CLI", () => {
 		}
 	});
 
-	test("defaults retrieve to REST when via is omitted", async () => {
+	test("an http:// target means REST when via is omitted", async () => {
 		const fetchMock = mockFetchSequence([
 			() =>
 				new Response(
@@ -916,7 +916,7 @@ describe("retrieve CLI", () => {
 		try {
 			const exitCode = await runCli([
 				"retrieve",
-				"router1",
+				"http://router1",
 				"/system/resource",
 				"--format",
 				"json",
@@ -936,7 +936,7 @@ describe("retrieve CLI", () => {
 			expect(payload.meta.via).toBe("rest-api");
 			expect(payload.meta.settings.via).toEqual({
 				kind: "default",
-				key: "via",
+				key: "via:target-url",
 			});
 		} finally {
 			consoleCapture.restore();

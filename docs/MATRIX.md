@@ -68,6 +68,10 @@ and implementation sequencing in the linked issues.
   #402 makes it literal: following is the `<menu>/listen` endpoint, every wire
   reply (`!empty` included) is a line, and what RouterOS will not report
   (filtered or projected change feeds) is a tip, not a rewrite.
+- `retrieve`, `api` and `execute` choose their transport in one module,
+  `src/transport-selection.ts` (#588): native-api first, rest-api when the API
+  service never answered. `test/integration/transport-selection.test.ts` covers
+  it on CHR; the decision table is in `test/unit/transport-selection.test.ts`.
 - `retrieve --follow` (#396) is the stateful follow over native-api: A1
   bootstrap, `synced`, live frames, and an `.id` sweep for removals RouterOS
   does not send. Single-target; `CHR-passed` by
@@ -176,7 +180,9 @@ maintainer adds it here.
    the default for `retrieve`, `api` and `execute`. Automatic selection falls
    back to the next available transport and reports each hop; a pinned `--via`
    still never falls back. Ports are stored per service, not as one `port=`.
-   Issues: #588, #620, #621, #622, #131.
+   Issues: #588, #620, #621, #622, #131. Done: the default and its fallback
+   (#588). Left: per-service env and config port keys (#620), the legacy
+   `port=` tip (#621) and `via` aliases (#131).
    [Protocol selection](CONSTITUTION.md#protocol-selection) changes in the
    same PR.
 2. **[Devices and onboarding](#devices-and-onboarding).** Port discovery
@@ -491,15 +497,6 @@ done or declined. A nit that needs more explanation is an issue.
 - `explain` offline: `/system/script/run staticUrl` reads as `ambiguous`
   "bare path, nothing follows", so a positional operand after `run` is taken
   for a path segment (seen in the #572 corpus census).
-- `explain` offline: a bracket is read as one command, so `[:len "a";
-  nosuchcmd]` passes; RouterOS parses each `;`-separated command in it
-  (`statement-separation/t10`), and each needs its own reading in the
-  bracket's context.
-- `explain` offline: brackets nested in `$(…)` (`"$([nosuchcmd])"`) or in a
-  scope body inside a bracket (`[:do { :put [nosuchcmd] }]`) are never
-  walked, so they pass with no reading. From the first top-level statement
-  whose text holds a `$(` on, brackets are recorded but never warned on: telling the group's code from its comments needs the comment-aware
-  scan that #695 adds.
 - `.github/instructions/`: trim Copilot-era verbosity when the TIKOCI-wide
   files are collected in `tikoci.github.io`.
 - Error fields: `docs/CONSTITUTION.md` → Error model specifies `message` and

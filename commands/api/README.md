@@ -85,6 +85,13 @@ the generated reference cannot carry:
 - `--raw-query` is emitted as-is; the caller owns the stack — e.g.
   `--raw-query type=ether --raw-query type=vlan --raw-query '#|'` (OR), or the
   has-property `--raw-query comment` / absence `--raw-query -comment` words.
+- The transport is native-api by default, falling back to rest-api only when the
+  API service never answered; a `via` from any tier is a pin (constitution:
+  Protocol selection). A port with no `via` means rest-api for 80 and 443 and
+  native-api otherwise, with no fallback; REST on another port needs
+  `--via rest-api`, an `http(s)://` target or `www-port=`/`www-ssl-port=` in the
+  CDB. A record with `www-ssl-port=` and no native port key means rest-api over
+  https. A write goes out on one transport, once.
 - `--via rest-api --stream` errors `transport/capability-unsupported`
   (REST's 60 s cap cannot follow).
 - `--format ndjson` prints every envelope as one compact line, one-shot or
@@ -210,7 +217,15 @@ prompt) → otherwise `usage/confirmation-required`. Consequences:
 
 Always rest-style JSON in the standard envelope (constitution: result envelope).
 Over native-api the records are re-mapped to the same rest-style shape, with string
-values (the binary API carries no JSON scalar types).
+values (the binary API carries no JSON scalar types):
+
+- A GET of a singleton menu (`system/identity`) is one object, not a one-row
+  array. A GET of an `*id` that does not exist is `routeros/no-such-item`.
+- PUT and PATCH return the whole row, as REST does. RouterOS's native `add` and
+  `set` do not send it, so centrs reads the row back by its `.id` in the same
+  session. If that read fails, the write still succeeded: PUT then returns only
+  `{".id"}` and PATCH `null`.
+- A command that replies with values and no row (`count-only`) is one object.
 
 `--raw` is the bare-passthrough escape hatch (the envelope-lossless rule is waived
 for it): success prints only the RouterOS body on stdout; a RouterOS error prints

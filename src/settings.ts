@@ -26,6 +26,7 @@ import type {
 import { buildTip } from "./core/envelope.ts";
 import { toYaml } from "./core/yaml.ts";
 import { mkdirPrivate } from "./data/private-dir.ts";
+import { closeAfter } from "./data/winbox-cdb-lock.ts";
 import { loadCdb, resolveDevicesSettings } from "./devices.ts";
 import {
 	CentrsError,
@@ -500,12 +501,10 @@ async function writeSettingsFileLines(
 	);
 	const handle = await open(tempPath, "w");
 	try {
-		await handle.write(content);
-		await handle.sync();
-	} finally {
-		await handle.close();
-	}
-	try {
+		await closeAfter(handle, async () => {
+			await handle.writeFile(content);
+			await handle.sync();
+		});
 		await rename(tempPath, path);
 	} catch (error) {
 		await unlink(tempPath).catch(() => undefined);

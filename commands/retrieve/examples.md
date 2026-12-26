@@ -6,7 +6,9 @@ booted by `@tikoci/quickchr`. If a line here is not exercised by a test, the
 test file is wrong; if a line passes only with `validate=false`, the
 **implementation** is wrong (see `docs/CONSTITUTION.md`).
 
-`$R` is `<host>:<rest-port>` resolved by quickchr.
+`$R` is `http://<host>:<rest-port>` resolved by quickchr. The `http://` is what
+selects rest-api: with no scheme and no `via`, a port other than 80 or 443 means
+native-api.
 `$U` / `$P` are CHR credentials provided by the test harness.
 Examples that assert envelope fields pass `--json`; plain text is the default
 for human CLI use.
@@ -502,15 +504,84 @@ centrs retrieve $A /tool/romon --attributes enabled,id --via native-api --port $
 (`quickchr list`). No `$R`/`$U`/`$P` — host/port/auth come from the live
 descriptor. Covered by `test/integration/quickchr-target.test.ts`.
 
-### Q1. `--quickchr <name>` resolves the VM's REST endpoint
+### Q1. `--quickchr <name>` resolves the VM's endpoint
 
 ```bash
 centrs retrieve --quickchr $NAME /system/resource --json
 ```
 
-Envelope: `ok: true`, `meta.via=rest-api` (normal default; quickchr does not
-change protocol selection), `meta.target.source.kind=provider`,
+Envelope: `ok: true`, `meta.via=native-api` (the normal default, with rest-api
+as its fallback on the descriptor's own endpoints; `--via rest-api` pins REST), `meta.target.source.kind=provider`,
 `meta.target.identity=$NAME`, no `recordIndex` (the CDB was never consulted).
+
+## Transport selection (#588)
+
+`$CDB` has one record for `$A` naming both services' ports:
+`api-port=$API_PORT www-port=$REST_PORT`. Covered by
+`test/integration/transport-selection.test.ts`; the full decision table is in
+`test/unit/transport-selection.test.ts`. The same rules hold for `api` and
+`execute`.
+
+### V1. native-api is the default
+
+```bash
+centrs retrieve $A /system/identity --cdb-file $CDB --json
+```
+
+Envelope: `ok: true`, `meta.via=native-api`, `meta.settings.via =
+{ kind: "default", key: "via" }`, no warnings. RouterOS logs one login.
+
+### V2. A disabled or address-restricted API service falls back to REST
+
+After `/ip/service/set api disabled=yes` (or `address=192.0.2.0/24`), the V1
+command is `ok: true` with `meta.via=rest-api` and `meta.settings.via =
+{ kind: "default", key: "via:fallback" }`. `warnings` has `transport/fallback`,
+whose `context` has `from: "native-api"`, `to: "rest-api"` and
+`reason: "connection-closed"`.
+
+### V3. A pin never falls back
+
+```bash
+centrs retrieve $A /system/identity --via native-api --cdb-file $CDB --json
+CENTRS_VIA=native-api centrs retrieve $A /system/identity --cdb-file $CDB --json
+```
+
+With the API service disabled: exit 1, `transport/connection-closed`,
+`meta.via=native-api`, no `transport/fallback`. A CDB `via=native-api` does the
+same.
+
+### V4. A given port never falls back
+
+```bash
+centrs retrieve $A:$REST_PORT /system/identity --username $U --password $P --json
+centrs retrieve $A:$REST_PORT /system/identity --via rest-api --username $U --password $P --json
+```
+
+`$REST_PORT` is not 80 or 443, so the first means native-api. It exits 1, and
+the remediation names `--via rest-api`. The second is `ok: true`.
+
+### V5. An answer from the router never falls back
+
+```bash
+centrs retrieve $A /system/identity --cdb-file $CDB --username $U --password wrong --json
+centrs retrieve $A /system/identity --cdb-file $CDB --username $NO_API --password $PW --json
+```
+
+Both exit 1 with `transport/auth-failed` and `meta.via=native-api`. `$NO_API` is
+in a group with `policy=read,rest-api`; its remediation names `--via rest-api`,
+which works for such a user from RouterOS 7.26beta3 on.
+
+### V6. TLS does not fall back to plaintext
+
+```bash
+centrs api $A system/identity --cdb-file $CDB --insecure --json
+```
+
+`$CDB` names `api-ssl-port=` and `www-ssl-port=`, and only `www-ssl` has a
+certificate (a self-signed one). The command falls back to REST over https.
+Without `--insecure` it fails with REST's own `transport/tls-certificate`, and
+the `transport/fallback` warning stays. With `www-port=` instead, that plaintext port is not used: REST is
+tried over https on 443, and the error's `context.attempts` lists both.
 
 ## Follow (`--follow`, #396)
 

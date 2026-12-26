@@ -45,6 +45,9 @@
  *         - after a continuation COMMENT line the reach is spent: the next
  *           blank line ENDS the statement (where directly after the `\` it
  *           would not), while ordinary content simply continues it;
+ *         - `\` before a space, tab or lone CR is escaped whitespace, and the
+ *           line break after it continues the statement just the same: `\ ` +
+ *           newline + `# c` is a continuation comment (CHR 7.25.3, #695);
  *         - a continuation never moves statement-leading position. `do={\` +
  *           newline + `:local x 1` still reads `:local` as the head, and an
  *           indented `#` is a comment there (lead) but content mid-statement.
@@ -74,27 +77,35 @@
  */
 
 import {
+	breaksLine,
+	type Continuation,
+	escapedSpaceLength,
+	type SourceSpan,
+	startsArrayCommentLine,
+} from "./code-scan.ts";
+import {
 	analyzeCoordinates,
 	type CoordinateAnalysis,
 	coordinateDefects,
 	runAtByte,
 } from "./coordinates.ts";
 import { type Defect, defectAt, mergeDefects } from "./defects.ts";
-import {
-	MAX_STRING_FRAME_DEPTH,
-	scanQuotedString as scanQuotedStringShared,
-} from "./quoted-string.ts";
 import { runNamesCommand } from "./run-tokens.ts";
 import {
 	braceStartsStatements,
 	canRetainStatementIndex,
 	hashStartsHardError,
 	isIndexedStatementStart,
+	maskDocument,
 	matchingBraceEnd,
 	menuBlockPath,
+	scanQuotedString,
+	scanSubstitution,
 	scopeNameFromMasked,
-	startsArrayCommentLine,
 } from "./scope-brace.ts";
+
+export type { Continuation, QuotedStringScan } from "./code-scan.ts";
+export { scanQuotedString } from "./scope-brace.ts";
 
 /** One top-level statement located in analyzed-byte space. */
 export interface Segment {
@@ -120,7 +131,7 @@ export interface Segment {
 export interface SegmentResult {
 	segments: Segment[];
 	/** comment spans (analyzed-byte offsets), dropped from the statement stream. */
-	comments: { start: number; end: number }[];
+	comments: SourceSpan[];
 	/**
 	 * The input was pure ASCII, so an analyzed-byte offset into it is also a JS
 	 * string index — the test a caller needs before it may treat the spans above
@@ -146,89 +157,6 @@ export interface SegmentResult {
 
 const isSpace = (c: string): boolean => c === " " || c === "\t" || c === "\r";
 
-/** Where a double-quoted string ends, and whether it was closed at all. */
-export interface QuotedStringScan {
-	/** index just past the closing `"`, or `text.length` when unterminated. */
-	end: number;
-	closed: boolean;
-}
-
-/**
- * Find the end of the double-quoted string that opens at `open` (H3).
- *
- * The one shared string skip for every structural scan in `explain`. A string is
- * NOT opaque up to the next `"`: a `$[…]` or `$(…)` substitution inside it is
- * CODE, and that code may open strings of its own —
- * `:local a "$[[:parse "(\"x\")"]]"` is ONE string on the device (CHR 7.23.2
- * `/console/inspect request=highlight` classes the following `#` line `comment`
- * and both `$a` occurrences `variable-local`). A scanner that stops at the first
- * nested `"` flips its quote phase and reads every later comment as string
- * content; on the frozen 913-script corpus that hid 2,184 device-`comment` bytes
- * across 7 files, and cost `symbols.ts` 3.1 points of precision before it grew
- * the frame model this function now shares (#198/#199).
- *
- * Frames mirror `symbols.ts`: a `"` frame is string phase (`\` escapes the next
- * character, `$[`/`$(` push a code frame), anything else is code phase (`"`
- * opens a nested string, brackets nest, a mismatched close is content rather
- * than a close — the same line `segment.ts` and `symbols.ts` take elsewhere).
- * Iterative, so deeply nested input cannot overflow the stack. Escapes and
- * comments inside the substitution are NOT interpreted here: the whole string,
- * substitutions included, stays opaque to the caller — only its END moves.
- *
- * Frame depth is capped for the same reason `MAX_CONTAINER_DEPTH` is: `explain`
- * accepts untrusted editor/MCP input. Past `MAX_STRING_FRAME_DEPTH` the scan
- * stops and reports the string UNCLOSED — fail-closed, the direction every
- * caller already handles (`unterminated-string` → `structuralDefect` →
- * `unresolved`). Only an input that opens that many frames without closing them
- * can reach it, which is malformed by construction; sequential substitutions
- * (`"$[a]$[b]…"`) pop and never accumulate.
- */
-export function scanQuotedString(
-	text: string,
-	open: number,
-	limit: number = text.length,
-): QuotedStringScan {
-	return scanQuotedStringWithin(text, open, limit, MAX_STRING_FRAME_DEPTH);
-}
-
-function scanQuotedStringWithin(
-	text: string,
-	open: number,
-	limit: number,
-	frameBudget: number,
-): QuotedStringScan {
-	return scanQuotedStringShared(
-		text,
-		open,
-		limit,
-		(source, bracket, end, frameDepth) =>
-			scanStringInterpolationWithin(
-				source,
-				bracket,
-				end,
-				frameBudget - frameDepth,
-			).end,
-		frameBudget,
-	);
-}
-
-/**
- * How far a H5 `\<newline>` continuation still reaches (#215, CHR 7.23.3).
- *
- *   "none"    — no continuation pending.
- *   "escape"  — inside the `\<newline>` run itself. Blank and whitespace-only
- *               lines stay inside it (the device classes them `escaped`).
- *   "comment" — the run was ended by a continuation COMMENT line, which does
- *               not end the pending statement but does spend the run's reach:
- *               a following blank line now terminates.
- *
- * `Continuation` and the `lineStart` flag beside it are the vocabulary the
- * three parallel walkers (`maskComments`, `scanAscii`, `symbols.ts`) share, so
- * a change to the rule can be made in the same shape in each. #199 was two of
- * them drifting apart; this state is where the third one can.
- */
-export type Continuation = "none" | "escape" | "comment";
-
 /**
  * Blank out RouterOS comments so a later delimiter re-scan cannot be fooled by
  * `#` text (a `}` or `[` inside a comment is not a real delimiter). A `#` starts
@@ -236,7 +164,8 @@ export type Continuation = "none" | "escape" | "comment";
  * line a continuation carried into (H5). Statement-leading is contextual:
  * scope/stored-script braces admit it, array/group expressions do not. Any
  * intervening space or tab makes a continuation-line `#` content unless the
- * surrounding statement context is still empty. Comments are opaque inside
+ * surrounding statement context is still empty; escaped whitespace (`\ `) keeps
+ * it empty, as plain whitespace does (#701). Comments are opaque inside
  * strings. Comment characters become spaces; length and every non-comment
  * offset are preserved, so indices stay valid against the original and callers
  * can slice the original for content. Idempotent.
@@ -253,7 +182,7 @@ export function maskComments(original: string): string {
 		adoptMask(original, cached);
 		return cached;
 	}
-	const masked = maskUncached(original);
+	const masked = maskDocument(original);
 	if (cacheMask(original, masked)) adoptMask(original, masked);
 	return masked;
 }
@@ -349,64 +278,25 @@ export function documentRange(
 }
 
 /**
- * Locate one `$[…]` body's closing bracket using its own comment context.
+ * Read one `$[…]` or `$(…)` substitution with its own comment context.
  *
- * The document mask deliberately leaves an enclosing string opaque. Once `$[`
- * enters code, statement-leading comments are real again, so brackets inside
- * them cannot close or extend the substitution. The returned range starts at
- * `open` and retains that local mask for the readers of the body.
+ * The document mask deliberately leaves an enclosing string opaque. Once the
+ * substitution enters code, comments are real again, so brackets inside them
+ * cannot close or extend it. `open` is its `[` or `(`; the returned range is
+ * the substitution alone, starting at `open`, so neither this scan nor the
+ * readers behind it touch the rest of the string (#696).
  */
 export function scanStringInterpolation(
 	text: string,
 	open: number,
 	limit: number = text.length,
-): { end: number; range: MaskedRange } {
-	return scanStringInterpolationWithin(
-		text,
-		open,
-		limit,
-		MAX_STRING_FRAME_DEPTH - 1,
-	);
-}
-
-function scanStringInterpolationWithin(
-	text: string,
-	open: number,
-	limit: number,
-	frameBudget: number,
-): { end: number; range: MaskedRange } {
-	const local = text.slice(open, limit);
-	// Masking must find each code-level string boundary comment-aware. Reuse
-	// those answers below instead of recursively scanning the same strings again.
-	const quotedEnds = new Map<number, number>();
-	const range: MaskedRange = {
-		text: local,
-		masked: maskUncached(local, frameBudget, quotedEnds),
-		start: 0,
-		end: local.length,
+): { end: number; closed: boolean; range: MaskedRange } {
+	const { end, closed, source, masked } = scanSubstitution(text, open, limit);
+	return {
+		end,
+		closed,
+		range: { text: source, masked, start: 0, end: source.length },
 	};
-	if (frameBudget < 1) return { end: limit, range };
-	const frames: string[] = ["["];
-	for (let i = 1; i < range.end; i++) {
-		const c = range.masked[i];
-		if (c === '"') {
-			const quotedEnd = quotedEnds.get(i);
-			if (quotedEnd === undefined) return { end: limit, range };
-			i = quotedEnd - 1;
-			continue;
-		}
-		if (c === "[" || c === "(" || c === "{") {
-			if (frames.length >= frameBudget) return { end: limit, range };
-			frames.push(c);
-			continue;
-		}
-		if (c !== "]" && c !== ")" && c !== "}") continue;
-		const want = c === "]" ? "[" : c === ")" ? "(" : "{";
-		if (frames.at(-1) !== want) continue;
-		frames.pop();
-		if (frames.length === 0) return { end: open + i, range };
-	}
-	return { end: limit, range };
 }
 
 /**
@@ -461,124 +351,6 @@ export function rangeMask(range: MaskedRange): string {
  */
 export function maskOf(range: MaskedRange | undefined): string | undefined {
 	return range === undefined ? undefined : rangeMask(range);
-}
-
-/**
- * The mask itself. Pure, so the memo above cannot change an answer — only how
- * often it is computed.
- *
- * The walk asks for the mask of the SAME statement several times over: the
- * structural-defect scan, the scope-block scan and the bracket scan each take
- * one, and the bare-directive test takes another over the trimmed spelling.
- * Each of those re-ran this scan AND, through `braceStartsStatements`, the
- * statement index behind it — and a statement's text carries its whole nested
- * subtree, so the repetition was paid once per enclosing level (#322).
- */
-function maskUncached(
-	original: string,
-	frameBudget: number = MAX_STRING_FRAME_DEPTH,
-	quotedEnds?: Map<number, number>,
-): string {
-	// Masked output is built from whole slices, and only once a comment is
-	// actually found: comment-free input is returned as the SAME string object.
-	// `split("")` allocated one string per character of every call — 16 walks
-	// over a 64 KiB document made a million of them — where a document's comment
-	// runs are a handful of slices (#313).
-	let pieces: string[] | undefined;
-	let copied = 0;
-	const contexts: { char: "{" | "[" | "("; statements: boolean }[] = [];
-	let atLead = true;
-	let cont: Continuation = "none";
-	let contLineStart = false;
-	for (let i = 0; i < original.length; i++) {
-		const c = original[i];
-		const inCont = cont !== "none";
-		const contComment = c === "#" && inCont && contLineStart;
-		if (inCont && !contComment) {
-			if (c === " " || c === "\t" || c === "\r") {
-				contLineStart = false;
-			} else if (c === "\n" && cont === "escape") {
-				contLineStart = true;
-				continue; // a blank line inside the `\` run is still the run
-			} else {
-				// Real content, or the blank line that spends a comment run's reach.
-				cont = "none";
-				contLineStart = false;
-			}
-		}
-		if (c === '"') {
-			atLead = false;
-			const end = scanQuotedStringWithin(
-				original,
-				i,
-				original.length,
-				frameBudget - contexts.length,
-			).end;
-			quotedEnds?.set(i, end);
-			i = end - 1;
-			continue; // i rests on the closing quote (or past end)
-		}
-		// H4 is unchanged and H5 only ADDS the immediate-line-start case: an
-		// indented `#` is a comment when the statement is still empty (`do={\` +
-		// newline + `  # c`) and content when it is not (`:put a\` + newline +
-		// `  # x`, which the device classes `error`) — exactly what `atLead` says.
-		if (
-			c === "#" &&
-			(atLead ||
-				contComment ||
-				startsArrayCommentLine(original, i, contexts.at(-1)))
-		) {
-			const commentStart = i;
-			while (i < original.length && original[i] !== "\n") i++;
-			if (pieces === undefined) pieces = [];
-			pieces.push(
-				original.slice(copied, commentStart),
-				" ".repeat(i - commentStart),
-			);
-			copied = i;
-			if (contComment) {
-				// The comment line does not end the statement: step over its newline
-				// (the loop's i++) with the continuation still pending.
-				cont = "comment";
-				contLineStart = true;
-				continue;
-			}
-			i--; // let the loop advance onto the newline (or end)
-			continue;
-		}
-		if (
-			c === "\\" &&
-			(original[i + 1] === "\n" ||
-				(original[i + 1] === "\r" && original[i + 2] === "\n"))
-		) {
-			// H5 leaves `atLead` alone: `do={\` + newline + `:local x 1` still reads
-			// `:local` as the statement head on the device.
-			cont = "escape";
-			contLineStart = true;
-			i += original[i + 1] === "\r" ? 2 : 1;
-			continue;
-		}
-		if (c === "{" || c === "[" || c === "(") {
-			const enclosing = contexts.at(-1)?.statements ?? true;
-			const statements =
-				c === "[" ||
-				(c === "{" && enclosing && braceStartsStatements(original, i));
-			contexts.push({ char: c, statements });
-			// A bracket is a nested statement context too: `[# c\n:put 1]` starts
-			// with a real comment, while `[:put #value]` consumes the lead on `:put`
-			// and keeps the hash as that command's value.
-			atLead = statements;
-		} else if (c === "}" || c === "]" || c === ")") {
-			const want = c === "}" ? "{" : c === "]" ? "[" : "(";
-			if (contexts[contexts.length - 1]?.char === want) contexts.pop();
-			atLead = false;
-		} else if (c === ";" || c === "\n") {
-			atLead = contexts.at(-1)?.statements ?? true;
-		} else if (c !== " " && c !== "\t" && c !== "\r") atLead = false;
-	}
-	if (pieces === undefined) return original;
-	pieces.push(original.slice(copied));
-	return pieces.join("");
 }
 
 /**
@@ -906,7 +678,7 @@ function scanAscii(
 	opaqueChildScopes = false,
 ): {
 	segments: RawSegment[];
-	comments: { start: number; end: number }[];
+	comments: SourceSpan[];
 	defects: Defect[];
 	discardFrom?: number;
 } {
@@ -916,7 +688,7 @@ function scanAscii(
 	const indexed = range?.text ?? ascii;
 	const structural = range?.masked ?? ascii;
 	const floor = range?.start ?? 0;
-	const comments: { start: number; end: number }[] = [];
+	const comments: SourceSpan[] = [];
 	const defects: Defect[] = [];
 	const overDepth: number[] = [];
 	let discardFrom: number | undefined;
@@ -1130,14 +902,19 @@ function scanAscii(
 				f.contLineStart = true;
 				i = nl === -1 ? end : end + 1;
 			} else {
+				// A statement-leading comment is what the run carried into; nothing is
+				// pending for it to carry further.
+				f.cont = "none";
 				i = end;
 			}
 			continue;
 		}
 
 		if (inCont) {
-			if (c === " " || c === "\t" || c === "\r") {
+			if (c === " " || c === "\t") {
 				f.contLineStart = false;
+			} else if (c === "\r") {
+				f.contLineStart = f.cont === "escape";
 			} else if (c === "\n" && f.cont === "escape") {
 				// A blank line inside the `\` run is still the run: no flush.
 				f.contLineStart = true;
@@ -1214,18 +991,16 @@ function scanAscii(
 			continue;
 		}
 
-		// H5 — line continuation.
-		if (
-			c === "\\" &&
-			(ascii[i + 1] === "\n" ||
-				(ascii[i + 1] === "\r" && ascii[i + 2] === "\n"))
-		) {
+		// H5 — line continuation, padded or not. `\` before any whitespace is
+		// whitespace, and the run it opens reaches past the next line break.
+		const escaped = escapedSpaceLength(ascii, i);
+		if (escaped > 0) {
 			// `atLead` deliberately survives: `do={\` + newline + `:local x 1` still
-			// reads `:local` as the statement head on the device (#215).
-			ensureStmt(f, i);
+			// reads `:local` as the statement head on the device (#215). Nor is the
+			// escape a first byte: `\ /system/identity/set` lowers as the command.
 			f.cont = "escape";
-			f.contLineStart = true;
-			i += ascii[i + 1] === "\r" ? 3 : 2;
+			f.contLineStart = breaksLine(ascii[i + 1]);
+			i += escaped;
 			continue;
 		}
 

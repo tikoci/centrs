@@ -132,7 +132,8 @@ export const apiCommand: CliCommandMetadata = {
 		{
 			flag: "--via",
 			valueName: "<rest-api|native-api>",
-			description: "Pin the transport; no silent downgrade. Default rest-api.",
+			description:
+				"Pin the transport, with no fallback. Default native-api, falling back to rest-api when the API service cannot be reached (never with `--stream` or `/listen`); an `http(s)://` target or port 80/443 means rest-api, and any other given port native-api with no fallback.",
 		},
 		...selectionCommandOptions,
 		{

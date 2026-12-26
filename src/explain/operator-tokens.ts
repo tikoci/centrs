@@ -54,7 +54,7 @@
 
 import type { ExplainToken } from "../explain.ts";
 import { loweredSpellings, routerosOperators } from "./operators.ts";
-import { scanQuotedString } from "./quoted-string.ts";
+import { scanQuotedString } from "./scope-brace.ts";
 
 const WORD_OPERATORS = new Set(["and", "or", "in", "any"]);
 /**

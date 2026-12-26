@@ -338,3 +338,21 @@ describe("help surface (#625)", () => {
 		).toBe("help");
 	});
 });
+
+test("btest client normalizes direction aliases and rejects unknown values", () => {
+	for (const [direction, expected] of [
+		["tx", "transmit"],
+		["rx", "receive"],
+		["both", "both"],
+	] as const) {
+		expect(
+			parseClientArgs(["router", "--direction", direction]).request.direction,
+		).toBe(expected);
+		expect(
+			parseClientArgs(["router", `--direction=${direction}`]).request.direction,
+		).toBe(expected);
+	}
+	expect(() => parseClientArgs(["router", "--direction", "trx"])).toThrow(
+		"--direction",
+	);
+});

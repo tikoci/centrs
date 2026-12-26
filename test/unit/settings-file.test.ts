@@ -1,4 +1,5 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
+import * as fsPromises from "node:fs/promises";
 import { mkdir, mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -194,4 +195,69 @@ describe("settingsReset file mechanics", () => {
 			expect(contents).toBe("CENTRS_FORMAT=json\n");
 		});
 	});
+});
+
+describe("settings file publication", () => {
+	for (const fault of [
+		"short write",
+		"write",
+		"write and close",
+		"sync",
+		"close",
+	]) {
+		test(fault, async () => {
+			await withTempDir(async (dir) => {
+				const env = { XDG_CONFIG_HOME: dir };
+				const path = centrsEnvPath(dir);
+				await settingsSet({ attr: "format", value: "text", env });
+				const open = fsPromises.open;
+				const spy = spyOn(fsPromises, "open").mockImplementation(
+					async (...args) => {
+						const handle = await open(...args);
+						if (!String(args[0]).startsWith(`${path}.tmp.`)) return handle;
+						const write = handle.write.bind(handle);
+						const close = handle.close.bind(handle);
+						if (fault === "short write") {
+							handle.write = (async (text: string) =>
+								write(text.slice(0, -1))) as typeof handle.write;
+						} else if (fault.startsWith("write")) {
+							const fail = async () => {
+								throw new Error("write failed");
+							};
+							handle.write = fail;
+							handle.writeFile = fail;
+						}
+						if (fault === "sync")
+							handle.sync = async () => {
+								throw new Error("sync failed");
+							};
+						if (fault.endsWith("close"))
+							handle.close = async () => {
+								await close();
+								throw new Error("close failed");
+							};
+						return handle;
+					},
+				);
+				try {
+					const update = settingsSet({ attr: "format", value: "json", env });
+					if (fault === "short write") {
+						await update;
+						expect(await readFile(path, "utf8")).toBe("CENTRS_FORMAT=json\n");
+					} else {
+						await expect(update).rejects.toThrow(
+							fault.startsWith("write") ? "write failed" : `${fault} failed`,
+						);
+						expect(await readFile(path, "utf8")).toBe("CENTRS_FORMAT=text\n");
+					}
+				} finally {
+					spy.mockRestore();
+				}
+				expect((await fsPromises.readdir(join(dir, "tikoci"))).sort()).toEqual([
+					"centrs.env",
+					"centrs.env.bak",
+				]);
+			});
+		});
+	}
 });

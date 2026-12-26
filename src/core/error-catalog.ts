@@ -697,6 +697,16 @@ export const errorCatalog: readonly ErrorCatalogEntry[] = [
 			"Insecure mode is on, so TLS certificates and SSH host keys are not verified (warning).",
 	},
 	{
+		code: "transport/fallback",
+		summary:
+			"native-api could not be reached, so rest-api was tried instead (warning).",
+	},
+	{
+		code: "transport/fallback-skipped",
+		summary:
+			"native-api could not be reached, and rest-api was not tried for the reason given (warning).",
+	},
+	{
 		code: "transport/provider-trust",
 		summary:
 			"Peer verification is relaxed for a named-live-provider endpoint (a quickchr VM's self-signed TLS cert / ephemeral SSH host key), trusted by the provider's loopback-forward voucher.",

@@ -1550,7 +1550,7 @@ function buildSuccessEnvelope(
 		ok: true,
 		data,
 		warnings,
-		tips: [],
+		tips: resolved.target.tips ?? [],
 		meta: metaFromResolved(
 			resolved,
 			operationData,
@@ -1673,7 +1673,10 @@ export function buildTransferErrorEnvelopeFromResolved(
 		ok: false,
 		error: serializeCentrsError(centrsError),
 		warnings: [...resolved.warnings],
-		tips: transferErrorTips(resolved, centrsError),
+		tips: [
+			...(resolved.target.tips ?? []),
+			...transferErrorTips(resolved, centrsError),
+		],
 		// Which probe ran before the failure is unknown here, so no `result`.
 		meta: metaFromResolved(
 			resolved,

@@ -153,6 +153,7 @@ function processTerminalIo(): TerminalIo {
 	let resizeListener: (() => void) | undefined;
 	return {
 		isInteractive,
+		onTips: (tips) => console.error(formatTipsText(tips)),
 		size() {
 			return { rows: stdout.rows ?? 9999, cols: stdout.columns ?? 512 };
 		},

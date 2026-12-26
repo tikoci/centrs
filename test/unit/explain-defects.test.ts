@@ -374,11 +374,7 @@ describe("Regions recover what the note channel loses", () => {
 		expect(defect?.end).toBeGreaterThan(defect?.start as number);
 	});
 
-	test("over-depth widens to the statement when offsets cannot be mapped", () => {
-		// The `Loc.base = -1` path. A statement's `text` is the ORIGINAL substring,
-		// so an index into it is an analyzed-byte offset only while the statement
-		// is pure ASCII. The ASCII twin gets a narrow region; the non-ASCII one
-		// widens to its statement rather than pointing at a wrong byte.
+	test("over-depth points to the same bracket bytes after multibyte text", () => {
 		const brackets = `${"[find ".repeat(260)}x${"]".repeat(260)}`;
 		const ascii = `/ip route remove numbers=${brackets}`;
 		const nonAscii = `/ip route remove comment="ä" numbers=${brackets}`;
@@ -389,16 +385,12 @@ describe("Regions recover what the note channel loses", () => {
 		expect(narrow?.start).toBeGreaterThan(0);
 		expect(narrow?.end).toBeLessThan(ascii.length);
 
-		const [widened] = resolveDocument(nonAscii).defects.filter(
+		const [mapped] = resolveDocument(nonAscii).defects.filter(
 			(d) => d.code === "over-depth",
 		);
-		const span = resolveStatements(nonAscii).statements[0]?.span;
-		expect(span).toBeDefined();
-		expect(widened).toEqual({
-			code: "over-depth",
-			start: span?.start as number,
-			end: span?.end as number,
-		});
+		expect(
+			Buffer.from(nonAscii).subarray(mapped?.start, mapped?.end).toString(),
+		).toBe(ascii.slice(narrow?.start, narrow?.end));
 	});
 
 	test("a bounded-out empty body never yields a zero-width region", () => {

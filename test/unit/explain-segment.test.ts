@@ -5,7 +5,6 @@ import {
 	byteToPosition,
 } from "../../src/explain/coordinates.ts";
 import { type Defect, hasStructuralDefect } from "../../src/explain/defects.ts";
-import { scanQuotedString as scanQuotedStringShared } from "../../src/explain/quoted-string.ts";
 import * as scopeBrace from "../../src/explain/scope-brace.ts";
 import {
 	countExecutableStatements,
@@ -469,34 +468,30 @@ describe("scanQuotedString — substitution frames inside a string", () => {
 		return { text: watch(text), reads: () => reads };
 	};
 
-	test("shared string frame work stays bounded as hostile input grows (#494)", () => {
+	test("string frame work stays bounded as hostile input grows (#494, #696)", () => {
 		for (const count of [50_000, 500_000, 1_000_000]) {
 			const hostile = `"${"$[".repeat(count)}`;
-			// Fewer than four indexed reads per allowed frame, independent of
-			// input size. Removing the depth guard exceeds this budget.
-			const watched = withReadBudget(hostile, 1_024);
-			expect(scanQuotedStringShared(watched.text, 0)).toEqual({
-				end: hostile.length,
-				closed: false,
-			});
-			expect(watched.reads()).toBeGreaterThan(0);
-			expect(watched.reads()).toBeLessThanOrEqual(1_024);
-		}
-	});
-
-	test("comment-aware string scanning uses at most one input pass beyond capped frame work (#494)", () => {
-		for (const count of [50_000, 500_000, 1_000_000]) {
-			const hostile = `"${"$[".repeat(count)}`;
-			// The segmenter's $[…] callback masks the input before scanning its
-			// frames. That pass is linear, not constant work or a 250 ms promise.
-			const budget = hostile.length + 1_024;
-			const watched = withReadBudget(hostile, budget);
+			// A constant, whatever the input size: the scan reads forward from the
+			// quote and gives up at the frame cap. Removing the depth guard, or
+			// masking the text behind the string first, exceeds this budget.
+			const watched = withReadBudget(hostile, 8_192);
 			expect(scanQuotedString(watched.text, 0)).toEqual({
 				end: hostile.length,
 				closed: false,
 			});
 			expect(watched.reads()).toBeGreaterThan(0);
-			expect(watched.reads()).toBeLessThanOrEqual(budget);
+		}
+	});
+
+	test("a string scan reads nothing behind its closing quote (#696)", () => {
+		// Each string of a document used to re-mask everything after it.
+		const head = '"a$[:len "b"]$(1 + 2)"';
+		for (const tail of [0, 1_000_000]) {
+			const watched = withReadBudget(head + " x".repeat(tail), 1_024);
+			expect(scanQuotedString(watched.text, 0)).toEqual({
+				end: head.length,
+				closed: true,
+			});
 		}
 	});
 

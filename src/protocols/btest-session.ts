@@ -848,6 +848,7 @@ function pace(ms: number | null): Promise<void> {
 // ── Data engines ──────────────────────────────────────────────────────────────
 
 interface RunContext {
+	peerRxBytes?: number;
 	channel: BtestControlChannel;
 	udp?: BtestUdpSocket;
 	command: BtestCommand;
@@ -1142,17 +1143,14 @@ async function udpTxLoop(
 	const udp = ctx.udp as BtestUdpSocket;
 	const { counters } = ctx;
 	let seq = 0;
-	let interval = calcSendIntervalMs(counters.txSpeed, ctx.txSize);
+	// Bound the initial probe even before a peer sends its first status.
+	let interval: number | null =
+		calcSendIntervalMs(counters.txSpeed, ctx.txSize) ?? 1;
 	// A bandwidth test emits a huge number of datagrams, so a fresh allocation per
-	// packet is pure GC pressure. Rotate through a small ring of pre-allocated
-	// buffers instead, writing only the 4-byte BE seq each send. node:dgram must
-	// not see a buffer mutated while an earlier send is still queued, but pace()
-	// yields the event loop every iteration (sleep, or setImmediate when
-	// unlimited), so a slot's prior send has flushed long before we cycle back to
-	// it. The first allocation also runs encodeUdpPacket's size guard (≥ 4 bytes).
-	// Keep 8 slots so each buffer is only reused after multiple pace() yields;
-	// this gives node:dgram ample time to flush queued sends before a slot cycles.
-	const RING = 8;
+	// packet is pure GC pressure. Keep two batches of buffers: a slot is
+	// never rewritten until the previous batch has yielded to node:dgram.
+	const maxBatch = 4;
+	const RING = maxBatch * 2;
 	const ring = Array.from({ length: RING }, (_, i) => {
 		const buf =
 			i === 0
@@ -1164,6 +1162,7 @@ async function udpTxLoop(
 			view: new DataView(buf.buffer, buf.byteOffset, buf.byteLength),
 		};
 	});
+	let credit = 0;
 	let slot = 0;
 	while (counters.running) {
 		const cell = ring[slot] as (typeof ring)[number];
@@ -1180,7 +1179,22 @@ async function udpTxLoop(
 		counters.addTx(ctx.txSize);
 		if (counters.txSpeedChanged) {
 			counters.txSpeedChanged = false;
+			credit = 0;
 			interval = calcSendIntervalMs(counters.txSpeed, ctx.txSize);
+		}
+		// Sub-millisecond sleeps round to a timer tick. Spend elapsed time
+		// as packet credit, carrying fractions but never a backlog (#652).
+		if (interval !== null && interval < 1 && ctx.txSpeed === 0) {
+			if (credit >= 1) {
+				credit--;
+				continue;
+			}
+			const lastTick = performance.now();
+			await sleep(1);
+			credit =
+				Math.min(maxBatch, credit + (performance.now() - lastTick) / interval) -
+				1;
+			continue;
 		}
 		await pace(interval);
 	}
@@ -1213,6 +1227,15 @@ async function udpStatusExchange(
 ): Promise<void> {
 	const { counters } = ctx;
 
+	// RouterOS probes at about 20 packets/s after empty feedback (#172).
+	// A silent peer must not leave the sender at its previous rate forever.
+	const probeBps = ctx.txSize * 8 * 20;
+	let lastFeedback = performance.now();
+	const setRate = (bps: number) => {
+		counters.txSpeed = ctx.txSpeed > 0 ? Math.min(ctx.txSpeed, bps) : bps;
+		counters.txSpeedChanged = true;
+	};
+
 	const reader = (async () => {
 		while (counters.running) {
 			const frame = await readExactOrStop(ctx, BTEST_STATUS_MSG_SIZE);
@@ -1223,9 +1246,14 @@ async function udpStatusExchange(
 			if (frame[0] !== BTEST_STATUS_MSG_TYPE) continue;
 			const status = decodeStatus(frame);
 			counters.remoteCpu = status.cpuLoad;
-			if (status.bytesReceived > 0 && dirs.shouldTx) {
-				counters.txSpeed = speedFeedbackBps(status.bytesReceived);
-				counters.txSpeedChanged = true;
+			if (dirs.shouldTx) {
+				lastFeedback = performance.now();
+				setRate(
+					status.bytesReceived > 0
+						? speedFeedbackBps(status.bytesReceived)
+						: probeBps,
+				);
+				ctx.peerRxBytes = (ctx.peerRxBytes ?? 0) + status.bytesReceived;
 			}
 		}
 	})();
@@ -1234,6 +1262,12 @@ async function udpStatusExchange(
 	while (counters.running) {
 		await sleep(ctx.statusIntervalMs);
 		if (!counters.running) break;
+		if (
+			dirs.shouldTx &&
+			performance.now() - lastFeedback >= 2 * ctx.statusIntervalMs
+		) {
+			setRate(probeBps);
+		}
 		seq += 1;
 		const rx = counters.swapRx();
 		const tx = counters.swapTx();
@@ -1299,6 +1333,8 @@ export interface BtestClientSessionOptions {
 }
 
 export interface BtestRunSummary {
+	/** Bytes acknowledged in UDP status frames, distinct from locally sent bytes. */
+	peerRxBytes?: number;
 	protocol: BtestProtocol;
 	direction: BtestDirection;
 	authKind: BtestAuthKind;
@@ -1497,6 +1533,8 @@ export async function runBtestClientSession(
 		stopReason,
 		activeConnections: 1 + secondaryChannels.length,
 	};
+	if (options.protocol === "udp" && dirs.shouldTx)
+		summary.peerRxBytes = ctx.peerRxBytes ?? 0;
 	if (negotiated.username !== undefined) summary.username = negotiated.username;
 	if (negotiated.serverUdpPort !== undefined)
 		summary.serverUdpPort = negotiated.serverUdpPort;
@@ -1561,6 +1599,18 @@ export async function handleBtestServerConnection(
 			: {}),
 	};
 	const negotiated = await serverHandshake(channel, handshakeOptions);
+	// The zero token already tells RouterOS we cannot accept secondary joins.
+	// Report the same refusal locally before counting any data session (#653).
+	if (
+		negotiated.command.protocol === "tcp" &&
+		negotiated.command.tcpConnectionCount > 1
+	) {
+		throw new CentrsError({
+			code: "transport/capability-unsupported",
+			summary: `The btest server cannot accept ${negotiated.command.tcpConnectionCount} TCP connections. Set connection-count=1 on the client.`,
+			remediation: "Run the RouterOS bandwidth test with connection-count=1.",
+		});
+	}
 
 	const counters = new BandwidthCounters();
 	counters.txSpeed = negotiated.command.remoteTxSpeed;

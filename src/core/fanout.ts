@@ -11,7 +11,11 @@
  * and counting.
  */
 
-import { CentrsError, serializeCentrsError } from "../errors.ts";
+import {
+	CentrsError,
+	serializeCentrsError,
+	terminalSafeLine,
+} from "../errors.ts";
 import type { RouterOsProtocol } from "../protocols/index.ts";
 import type {
 	CentrsEnvelope,
@@ -136,28 +140,45 @@ export function sentWriteWarnings(
 ): Warning[] {
 	if (!write || !trace?.dispatched) return [];
 	if (!(error instanceof CentrsError)) return [];
+	const code = sentAttemptCode(error);
 	if (error.context?.["partialRunPossible"] === true) {
 		// The transport says statements before the failure may have run: SSH
 		// runs a script as one prompt, statement by statement, and stops at
 		// the failing one, so earlier statements or loop iterations applied
 		// (#576).
-	} else if (error.code === "routeros/permission-denied") {
+	} else if (code === "routeros/permission-denied") {
 		if (!multiStatement) return [];
-	} else if (DROPPED_REPLY_CODES.includes(error.code)) {
+	} else if (DROPPED_REPLY_CODES.includes(code)) {
 		// The router stopped answering; it did not refuse the command.
 	} else if (
-		!error.code.startsWith("transport/") ||
-		NOT_SENT_TRANSPORT_CODES.includes(error.code)
+		!code.startsWith("transport/") ||
+		NOT_SENT_TRANSPORT_CODES.includes(code)
 	) {
 		return [];
 	}
 	return [
 		{
 			code: "transport/write-outcome-unknown",
-			message: `The write was sent before it failed with ${error.code}, so it may have run on the router. centrs does not retry a write it has sent; check the router's state before running it again.`,
-			context: { cause: error.code },
+			message: `The write was sent before it failed with ${code}, so it may have run on the router. centrs does not retry a write it has sent; check the router's state before running it again.`,
+			context: { cause: code },
 		},
 	];
+}
+
+/**
+ * The code of the attempt that could have sent the command. When transport
+ * selection tried two transports the error leads with the first, which never
+ * got that far, and lists both in `context.attempts`.
+ */
+function sentAttemptCode(error: CentrsError): string {
+	const attempts = error.context?.["attempts"];
+	const last: unknown = Array.isArray(attempts) ? attempts.at(-1) : undefined;
+	return typeof last === "object" &&
+		last !== null &&
+		"code" in last &&
+		typeof last.code === "string"
+		? last.code
+		: error.code;
 }
 
 /** A fan-out retry veto: never replay a write whose request was sent (#448). */
@@ -325,6 +346,21 @@ export function fanoutExitCode(envelope: {
 		return 1;
 	}
 	return 2;
+}
+
+/**
+ * One target's transport-selection warnings, as indented report lines. The text
+ * report otherwise prints outer warnings only, and a target that changed
+ * transport must say so.
+ */
+export function targetTransportLines(target: {
+	warnings: readonly Warning[];
+}): string[] {
+	return target.warnings
+		.filter((warning) => warning.code.startsWith("transport/fallback"))
+		.map((warning) =>
+			terminalSafeLine(`        warning [${warning.code}]: ${warning.message}`),
+		);
 }
 
 /** Collapse per-target `via` to one value, or `null` when targets disagree. */

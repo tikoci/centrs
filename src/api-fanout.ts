@@ -51,6 +51,7 @@ import {
 	resolveFanoutConcurrency,
 	runFanout,
 	summarizeFanout,
+	targetTransportLines,
 } from "./core/fanout.ts";
 import { toYaml } from "./core/yaml.ts";
 import {
@@ -73,6 +74,7 @@ import {
 	type SelectionResolveInput,
 	type TargetSelection,
 } from "./resolver/index.ts";
+import { fanoutTransport } from "./transport-selection.ts";
 
 /** Compact description of the selector that produced the fan-out. */
 export interface ApiSelectionSummary {
@@ -133,29 +135,6 @@ function summarizeSelection(selection: TargetSelection): ApiSelectionSummary {
 		positionals: selection.positionals.map((value) => redactTargetInput(value)),
 		quickchr: selection.quickchr,
 	};
-}
-
-/** Representative transport for the concurrency default (pinned > native member > rest). */
-function fanoutVia(
-	request: ApiRequest,
-	env: Record<string, string | undefined>,
-	expansion: SelectionExpansion,
-): RouterOsProtocol {
-	// Deliberately CLI/env only, not `config` — see the note above this
-	// function's caller.
-	const pinned = request.via ?? env["CENTRS_VIA"];
-	if (
-		pinned !== undefined &&
-		plannedProtocols.includes(pinned as RouterOsProtocol)
-	) {
-		return pinned as RouterOsProtocol;
-	}
-	const anyNative = expansion.targets.some(
-		(member) =>
-			member.kind === "cdb" &&
-			member.resolution.overrides.via?.value === "native-api",
-	);
-	return anyNative ? "native-api" : "rest-api";
 }
 
 function memberTargetMeta(member: SelectionMember): {
@@ -223,10 +202,8 @@ export async function apiFanout(
 	// A globally-pinned `--via` / `CENTRS_VIA` outranks every per-target CDB
 	// override (explicit/env > comment-kv in `resolveStringSetting`), so an invalid
 	// one fails every target identically. Reject it ONCE up front as an outer error,
-	// matching single-target `resolveApiProtocol`, instead of N per-target failures.
-	// Deliberately CLI/env only, not `config` — see the identical note in
-	// `retrieve-fanout.ts`'s `resolveFanoutConcurrencyProtocol`: a `centrs.env`
-	// default is the weakest tier and must not be treated as a hard pin.
+	// matching single-target `selectApiTransport`, instead of N per-target failures.
+	// Deliberately CLI/env only, not `config`: a member's CDB `via=` outranks it.
 	const pinnedVia = request.via ?? env["CENTRS_VIA"];
 	if (pinnedVia !== undefined) {
 		assertApiProtocolSupported(pinnedVia);
@@ -245,7 +222,12 @@ export async function apiFanout(
 		config,
 	);
 
-	const via = fanoutVia(request, env, expansion);
+	const via = fanoutTransport({
+		request,
+		env,
+		config,
+		members: expansion.targets,
+	});
 	const concurrency = resolveFanoutConcurrency(options.concurrency, via);
 
 	if (expansion.empty) {
@@ -503,6 +485,7 @@ export function renderApiFanoutEnvelope(
 				);
 			}
 		}
+		lines.push(...targetTransportLines(target));
 	}
 	for (const warning of envelope.warnings) {
 		lines.push(`warning [${warning.code}]: ${warning.message}`);

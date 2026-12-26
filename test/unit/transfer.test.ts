@@ -494,6 +494,19 @@ describe("resolveTransferRequest takes the CDB record's via= (#591)", () => {
 	const request = (overrides: Partial<TransferRequest> = {}) =>
 		baseRequest({ host: undefined, port: undefined, ...overrides });
 
+	for (const [via, port] of [
+		["ssh", 22],
+		["rest-api", 80],
+	] as const) {
+		test(`transfer over ${via} ignores the saved WinBox port`, async () => {
+			const resolved = await resolveTransferRequest(request(), HERMETIC_ENV, {
+				cdbResolution: { ...record(via), target: "192.0.2.10:8291" },
+			});
+			expect(resolved.method).toBe(via === "ssh" ? "sftp" : "rest");
+			expect(resolved.target.port).toBe(port);
+		});
+	}
+
 	test("a via=ssh record selects sftp with the record as the source", async () => {
 		const resolved = await resolveTransferRequest(request(), HERMETIC_ENV, {
 			cdbResolution: record("ssh"),

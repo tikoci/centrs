@@ -110,6 +110,7 @@ function router(
 	const request: RetrieveRequest = {
 		targetInput: "127.0.0.1",
 		port: server.port,
+		via: "rest-api",
 		username: "admin",
 		password: "",
 		path: "/ip/address",

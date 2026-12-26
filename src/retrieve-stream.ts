@@ -34,7 +34,10 @@ export function streamEnvelope(
 		ok: true,
 		data,
 		warnings: [],
-		tips,
+		tips:
+			stream.kind === "synced"
+				? tips
+				: [...(resolved.target.tips ?? []), ...tips],
 		meta: metaFromResolved(resolved, validation, {
 			kind: "data",
 			objectCount: data === null ? 0 : Array.isArray(data) ? data.length : 1,

@@ -32,8 +32,8 @@
 		}
 	},
 	"offline": {
-		"pass": 604,
-		"warn": 81,
+		"pass": 605,
+		"warn": 80,
 		"fail": 190
 	},
 	"device": {

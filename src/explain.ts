@@ -148,7 +148,6 @@ import { operatorSpans } from "./explain/operator-tokens.ts";
 import { pastedPromptTips } from "./explain/pasted-prompt.ts";
 import { type PathTokenCandidate, pathSpans } from "./explain/path-tokens.ts";
 import {
-	isPastStringGroup,
 	isWholeBracket,
 	type Resolution,
 	rangeForResolution,
@@ -156,6 +155,7 @@ import {
 	resolveStatements,
 } from "./explain/pathresolve.ts";
 import { walkStringEscapes } from "./explain/quoted-string.ts";
+import { commentsInStrings } from "./explain/scope-brace.ts";
 import {
 	documentRange,
 	type MaskedRange,
@@ -1570,13 +1570,21 @@ export function explainCommand(
 	// fill further down. Walking separately for each would let the diagnostics
 	// and the token stream disagree about which bytes are an escape.
 	//
+	// A string's own substitution code has comments too, and a quote in one is
+	// no string (#695); the segmenter's list has only the document's.
+	//
 	// The third argument only decides whether the valid spans are RETAINED, not
 	// whether they are validated, so gating it on the token facet cannot change
 	// a diagnostic — it just stops a caller who never asked for `data.tokens`
 	// from paying for a span object per escape.
+	const nestedComments = commentsInStrings(analyzed);
 	const stringEscapes = walkStringEscapes(
 		analyzed,
-		segmented.comments,
+		nestedComments.length === 0
+			? segmented.comments
+			: [...segmented.comments, ...nestedComments].sort(
+					(a, b) => a.start - b.start,
+				),
 		options.tokens === true,
 	);
 
@@ -1618,7 +1626,7 @@ export function explainCommand(
 	// pass). A pasted prompt is still rejected by the device; its syntax
 	// diagnostic comes from elsewhere, not from this bracket.
 	const bracketReadings = brackets.resolutions.map((r) => ({
-		read: !bracketHasNoCommand(r) && !isPastStringGroup(r),
+		read: !bracketHasNoCommand(r),
 		subcommand: subcommandOf(r),
 	}));
 	const subcommands = bracketReadings.map(({ subcommand }) => subcommand);
@@ -1861,19 +1869,23 @@ export function explainCommand(
 			...brackets.resolutions.flatMap((resolution) => {
 				if (resolution.unresolved !== undefined || resolution.path === null)
 					return [];
+				const command = resolution.inner.slice(
+					resolution.command.start,
+					resolution.command.end,
+				);
 				return [
 					{
-						text: resolution.inner,
-						// `innerSpan`, never `span ± 1`: `span` covers `[…]` for a bare
+						text: command,
+						// `commandSpan`, never `span ± 1`: `span` covers `[…]` for a bare
 						// substitution but `$[…]` for an interpolated one, so the
 						// arithmetic was one byte early inside a string and `pathSpans`
 						// dropped every such candidate on its text check — leaving a
 						// resolved command to the string fill (#325).
-						span: resolution.innerSpan,
+						span: resolution.commandSpan,
 						split: resolveVerb(
-							resolution.inner,
+							command,
 							resolution.context,
-							rangeForResolution(resolution) ?? documentRange(resolution.inner),
+							rangeForResolution(resolution) ?? documentRange(command),
 						),
 						ev: EV.paths,
 					},

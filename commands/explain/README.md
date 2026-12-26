@@ -143,7 +143,12 @@ today's path/verb/args split and script-vs-structured gate:
   `unknown`** for any verb it cannot confirm, with a **hard requirement of zero
   false negatives on statically obvious writes** and `unknown` reported
   separately from `false`. Dynamic execution (`:parse`, stored scripts,
-  variable/function invocation) is `unknown` by construction.
+  variable/function invocation) is `unknown` by construction. So is a document
+  with code offline does not read (#714): a bracket's commands after its first,
+  a scope or bare block inside a bracket, or code behind a lone CR. A write
+  recognized elsewhere in the document still gives `true`. `false`
+  also requires that no curated write verb stands in command position anywhere
+  outside comments, whatever the walks made of the code around it.
 - **Heuristics owned and labeled.** Offline conclusions are canonicalizer
   facts (provenance `canonicalizer`, basis `heuristic`/`derived`) — never
   presented as device or schema truth.
@@ -1058,7 +1063,9 @@ comment, a literal hash value, and a hard error at the exact byte.
 | -------- | -------------- | ------------ |
 | Statement-leading at the document root, after a real statement separator, in a `do`/`else`/`foreach do` body, or immediately inside a `[…]` command substitution | `comment` through newline | Mask it and preserve byte offsets. A command first consumes that lead, so `[:put #test]` keeps `#test` as the value. |
 | First non-space content inside a stored-script brace such as `on-event={ # c` | `comment` | Treat exact `source`/`script` and `on-*`-named brace values as comment-bearing script bodies; a suffix such as `myScript` is not one. |
-| Immediate line start after `\` + newline | `comment`; the pending statement survives | Mask it in both argument views; the continuation-reach rules remain H5/#215. |
+| Immediate line start after `\` + newline, also with blanks before the newline (`\ ⏎`, `\⇥⏎`) or a lone CR for it | `comment`; the pending statement survives | Mask it in both argument views; the continuation-reach rules remain H5/#215. An indented `#` there, and one on the backslash's own line (`(1 + \ # )`), stay errors (#695). |
+| First code after `\` + space, tab, CR or LF where a statement starts (`[\ # ]⏎:len 1]`, `do={\ # }⏎…}`) | `comment` through newline | The escape is whitespace, so the `#` still opens the statement (#701). |
+| Inside a `$[…]` or `$(…)` of a string (`"$([⏎# ])" [bad] "⏎:len 1])"`) | as the same code outside a string | Read the string and its comments in one forward scan (`src/explain/code-scan.ts`), so a `"`, `]` or `)` in such a comment closes nothing (#695, #701). |
 | Inside an array (`{#test}`, `{1;#test}`, `{a=1;#b=2}`) or parenthesized expression (`(1,#test)`), except at column 0 inside an array (next row) | hard `error` at `#`; `:parse` reports `syntax error` | Do not mask it or emit an array value hint; semantic resolution stops there. |
 | At column 0 of its own line inside an array, at any depth and in argument values (`:local z {a=1;⏎# c⏎b=2}`, `{a={⏎# c⏎1}}`, `({⏎# c⏎1})`, `:foreach i in={1;⏎# c⏎2} do=…`), including after `\r⏎` and a `\`-continued line (#503) | `comment` through newline; `:parse` drops it (`value=a=1;b=2`) and `highlight` has no `error` on CHR 7.24.5 and 7.22.1 | Mask it with `startsArrayCommentLine`, which every walker asks with its innermost frame. It ends nothing: the array's statement carries on. An indented `#` (space or tab), one after `{`, a value or `;` on the same line, and one at column 0 directly inside `( … )` stay errors. A comment-only array (`{⏎# c⏎}`) is rejected only because an empty array is (#511). |
 | A scope-named brace (`do=`/`else=`/`command=`/`script=`/`source=`/`on-*=`) nested inside an array (`:local z {do={ # c⏎:put 1}}`, `:local z {script={ # c⏎…}}`, `:local z { { # c…}}`) — and likewise a bare `{` or `/menu {` inside an array | hard `error` at `#`; `/console/inspect` request `highlight` classes that byte `error` on CHR 7.23.3 (grounded in #249 on the four `#249` rows plus `bare {`/`source`/`on-event` corners) | A brace bears statements only when its enclosing context already does — `enclosing && braceStartsStatements(…)` on each walker's stack (`contexts`/`delimStack`/`frames`/`stack`). Inside an array the name is an array key and its `{…}` is a nested array. A `[…]` substitution nested in that array does re-enter a statement context, so `[:do { # c…}]` stays a real comment and a bare `{` under a bracket does too. |
@@ -1067,6 +1074,13 @@ comment, a literal hash value, and a hard error at the exact byte.
 | Inside a quoted run | string content | Keep it as content. |
 | After a closing scope brace (`} # c`) | hard `error` at `#` | Do not mask it. |
 | After a complete fixed-arity scripting directive (`:local x 2 #`, `:set x 3 #`, `:put 2 #`) | hard `error` at `#`; `:parse` reports `expected end of command` | Emit `explain/canonicalizer/invalid-hash` at the first such byte and fail closed after it. A hash in the still-open value slot (`:local x #test`, `:set x #test`, `:put #test`) remains content. |
+
+The rows for #695 and #701, the empty statements a bracket may hold
+(`[/ip/address/print;]`, `[;/ip/address/print]`, #700) and their rejected
+controls are pinned row by row in `test/fixtures/explain/comment-scan.json`,
+identical on CHR 7.25.3 and 7.24.8.
+`test/integration/explain-comment-scan.test.ts` holds the device to that
+fixture, and `test/unit/explain-comment-scan.test.ts` holds offline to it.
 
 An otherwise unrecognized `name={…}` is structurally an expression/array, not
 a stored-script body. Whether the target command's schema accepts an array at
@@ -2121,8 +2135,8 @@ And the grounded complement — asked, and refused:
   `corpus` by `bun run explain:token-census:readme` and gated against it by
   `bun run explain:token-census:readme:check`; the fixture itself is gated
   against a fresh corpus run by `bun run explain:token-census:check`. Of
-  1,426,731 analyzed bytes, 1,022,786 are classified (71.69%), the remaining
-  403,945 are `unclassified`. The census emits 241,282 tokens (avg 254.5 per
+  1,426,731 analyzed bytes, 1,023,256 are classified (71.72%), the remaining
+  403,475 are `unclassified`. The census emits 241,607 tokens (avg 254.9 per
   script). Every byte belongs to exactly one token — sorted by `start`, no
   gaps, no overlaps, `join(slice) === input` — and the `class` field is the
   vocabulary #264 B5 settled. Each B2 fill should move the classified
@@ -2311,10 +2325,10 @@ generated from `test/fixtures/explain/highlight-agreement.json` by
 `bun run explain:highlight-agreement:readme:check`, and the fixture itself is
 gated against a fresh measurement by
 `test/unit/explain-highlight-agreement.test.ts`. Of 81,143 bytes at 7.24.5,
-27,538 are bytes **both** sides decided a syntax class for, and 99.99% of
-those agree (dev 99.99%, holdout 100.00%). Set `comment` aside — it is 63.66%
+27,542 are bytes **both** sides decided a syntax class for, and 99.99% of
+those agree (dev 99.99%, holdout 100.00%). Set `comment` aside — it is 63.65%
 of that decided region and mostly the corpus's harness-injected `# Source:`
-banner (#203) — and the remaining 10,008 bytes agree 99.98%. The device stops
+banner (#203) — and the remaining 10,012 bytes agree 99.98%. The device stops
 classifying at its one-byte `error`: 34 of 67 scripts carry one, and the
 38,278 bytes from there on are not a judgment about anything. The oracle
 itself moves between captures: 34 stop at 7.24.5 and 39 stop at 7.23.8 and 34
@@ -2330,21 +2344,21 @@ percentage describes this slice.
 | `variable-global` | `variable-global` | 582 | 0 | 0 | 100.00% |
 | `variable-auto` | `variable-auto` | 93 | 0 | 0 | 100.00% |
 | `variable-parameter` | `variable-parameter` | 456 | 0 | 0 | 100.00% |
-| `dir` | `dir` | 1,701 | 0 | 0 | 100.00% |
-| `cmd` | `cmd` | 2,224 | 0 | 0 | 100.00% |
+| `dir` | `dir` | 1,702 | 0 | 0 | 100.00% |
+| `cmd` | `cmd` | 2,227 | 0 | 0 | 100.00% |
 | `arg` | `arg`, `arg-dot`, `arg-scope` | 2,167 | 0 | 0 | 100.00% |
 | `arg-sep` | `syntax-meta` | 368 | 0 | 0 | 100.00% |
 | `operator` | `syntax-meta` | 240 | 2 | 0 | 99.17% |
 | `brace` | `syntax-meta` | 210 | 0 | 0 | 100.00% |
-| `string` | *abstains* | 0 | 0 | 573 | — |
+| `string` | *abstains* | 0 | 0 | 569 | — |
 | `escaped` | `escaped` | 418 | 0 | 0 | 100.00% |
 | `value` | *abstains* | 0 | 0 | 135 | — |
 
 | outcome | bytes @7.24.5 | bytes @7.23.8 | bytes @7.25rc2 | bytes @7.26beta1 |
 | ------- | ----: | ----: | ----: | ----: |
-| agree — both decided, projection accepts | 27,536 | 27,173 | 27,536 | 27,536 |
+| agree — both decided, projection accepts | 27,540 | 27,177 | 27,540 | 27,540 |
 | disagree — both decided, projection rejects | 2 | 2 | 2 | 2 |
-| unprojected — no declared projection covers the pair | 708 | 705 | 708 | 708 |
+| unprojected — no declared projection covers the pair | 704 | 701 | 704 | 704 |
 | offline-silent — device decided, centrs abstained | 4,288 | 4,187 | 4,288 | 4,288 |
 | non-syntax — the device answered something syntax cannot decide | 731 | 662 | 721 | 721 |
 | device-silent — centrs decided, device said `none` | 5,676 | 5,606 | 5,676 | 5,676 |
@@ -2368,7 +2382,7 @@ why it dominates the category.
 
 | applicability @7.24.5 | bytes | leading cells |
 | ---------------------------- | ----: | ------------- |
-| offline-decidable | 32,043 | `comment` → `comment` 17,395, `unclassified` → `syntax-meta` 3,002, `cmd` → `cmd` 2,158 |
+| offline-decidable | 32,043 | `comment` → `comment` 17,395, `unclassified` → `syntax-meta` 3,002, `cmd` → `cmd` 2,161 |
 | schema-dependent | 307 | `arg` → `obj-inactive` 307 |
 | state-dependent | 94 | `dir` → `obj-inactive` 49, `unclassified` → `obj-dynamic` 20, `cmd` → `obj-inactive` 18 |
 | version-dependent | 707 | `comment` → `comment` 135, `unclassified` → `obj-inactive` 124, `unclassified` → `syntax-meta` 88 |
@@ -2384,8 +2398,6 @@ and a byte offset into the stream the device saw.
 | disagree | `operator` → `arg` | `"in"` | 1 | `forum/amm0/topic-169456-having-the-where-filter-in-scripting-signifantly-increases-the-execution-time-an/post-0006-snippet-01.rsc` @615 |
 | unprojected | `string` → `syntax-meta` | `"\""` | 326 | `eworm/ppp-on-up.rsc` @435 |
 | unprojected | `value` → `syntax-meta` | `"\""` | 84 | `forum/amm0/topic-153357-using-wifiwave2-to-bridge-two-audience-wirelessly-thoughts-4-address-mode/post-0001-snippet-01.rsc` @1436 |
-| unprojected | `string` → `cmd` | `"len"` | 1 | `forum/amm0/topic-155978-zerotier-on-mikrotik-a-rosetta-stone-v7-1-1/post-0001-snippet-01.rsc` @1794 |
-| unprojected | `string` → `dir` | `":"` | 1 | `forum/amm0/topic-155978-zerotier-on-mikrotik-a-rosetta-stone-v7-1-1/post-0001-snippet-01.rsc` @1793 |
 <!-- END GENERATED highlight-agreement -->
 <!-- cspell:enable -->
 
@@ -2417,12 +2429,9 @@ resolves to `cmd` or `dir` came back as one opaque `string` run even though
 `structure.subcommands` had already resolved that same span. Those cells have
 largely emptied (`string` → `cmd` 42 → 3, `string` → `dir` 19 → 1, with the
 same fix recovering padded bare brackets `[ … ]` from `offline-silent`), and
-the two residues left are stated rather than fixed:
+to none since #695 reads a bracket in a parenthesized `$(…)`. The residue left
+is stated rather than fixed:
 
-- `$(…)` — a **parenthesized** interpolation carrying a bracket, as in
-  `apikey-len=$([:len $apikey])`. Only `$[` is scanned inside a string, so the
-  inner command is not resolved there in the first place; this is a parser
-  reach, not a fill-order question (4 bytes on the slice).
 - a bare-word **argument** inside a substitution — `as-value` in
   `:put "$[/ip address print as-value]"`. The path fill claims the path and
   verb; the argument fill reads `statements[].arguments`, and a substitution is

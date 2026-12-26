@@ -20,7 +20,9 @@ verified by RouterOS's own verifier**, and a wrong-password reject. TCP
 multi-connection (`connection-count > 1`) data fan-out is implemented for
 unauthenticated tests (the client joins the negotiated extra connections; the join
 format is grounded against RouterOS 7.23.1); authenticated sessions stay
-single-stream. See
+single-stream. When centrs is the **server**, use `connection-count=1` on
+the RouterOS TCP client. The server refuses parallel joins and reports the
+required option in its session warnings (#653). See
 `docs/MATRIX.md` → Components (the `btest` rows) for the cell states — that is the
 only status surface. v1 scope: **both** modes (client + server), **EC-SRP5 +
 unauthenticated** auth, **TCP and UDP** tests. Legacy pre-6.43 double-MD5 is out of
@@ -40,7 +42,7 @@ never a downgrade target, and no other command rides it.
 ## Synopsis
 
 ```text
-centrs btest client <router> [--protocol udp|tcp] [--direction receive|transmit|both] \
+centrs btest client <router> [--protocol udp|tcp] [--direction receive|rx|transmit|tx|both] \
                     [--duration 15s] [--interval 1s] [--connection-count N] \
                     [--local-udp-tx-size N] [--remote-udp-tx-size N] \
                     [--local-tx-speed bps] [--remote-tx-speed bps] [--random-data] \
@@ -61,7 +63,8 @@ centrs btest server [--authenticate[=false]] [--user U] [--password P] \
   only `--bind` (a server safety control) and the shared `--format`.
 - **Client** connects to a RouterOS bandwidth server (or a `btest.exe`/centrs
   server), authenticates if required, runs the test in the requested direction,
-  and streams live throughput reports plus a final summary.
+  and streams live throughput reports plus a final summary. The CLI accepts
+  `tx` for `transmit` and `rx` for `receive`. Reports use the full names.
 - **Server** listens on TCP/UDP port 2000, answers the handshake, performs the
   EC-SRP5 server role when `authenticate=yes`, runs the requested test, and
   streams session events. It runs in the foreground until `--duration` elapses or
@@ -126,6 +129,13 @@ so the client demuxes them out of its receive loop by their structural marker �
 without that feedback the client's TX saturates the link and starves
 server→client RX. RouterOS clears the CPU high bit the centrs client sets, so the
 marker matches on the two reserved zero bytes, not the high bit.
+
+UDP starts with at most one packet per millisecond at the default speed.
+After an empty receive status or two silent reporting intervals, the sender
+probes at about 20 packets per second, subject to the configured speed limit.
+Positive feedback restores adaptive pacing. For UDP uploads, the JSON and
+YAML client summary includes `data.peerRxBytes`, the sum of peer-reported
+interval bytes. The last partial interval can go unreported.
 
 ### Authentication (EC-SRP5)
 
@@ -230,6 +240,8 @@ Decided with the user. Both cells have direct gated `CHR-passed` evidence:
   receive/both**. The UDP server→client return needs no UDP forward: it rides the
   guest→host SLIRP gateway (`10.0.2.2:clientUdpPort`, the same path the server cell
   uses), which works because the client socket is left unconnected (#86, #88).
+  For uploads the test forwards a matching UDP port range to the guest and
+  requires positive peer feedback as well as local reception (#172).
 
 The fast/deterministic backstop under both is **centrs client ↔ centrs server
 loopback** (`127.0.0.1`, injected sockets) covering the full client↔server matrix,
@@ -246,8 +258,7 @@ every connection (`activeConnections: 4`). The *throughput increase* multiple
 streams give is a WAN/latency property and is not observable over the near-zero-
 latency SLIRP loopback, so the gate asserts the fan-out, not a higher number (the
 per-connection drive is asserted deterministically by the loopback unit test).
-**UDP client receive/both is now CHR-gated too** — the server→client return rides
-the guest→host SLIRP gateway, no UDP forward needed (#88). The remaining fan-out
+The remaining fan-out
 edge is **authenticated** multi-connection (capturing the EC-SRP5 post-auth token),
 still single-stream.
 
@@ -257,11 +268,6 @@ still single-stream.
   `api --stream`'s NDJSON-stream-of-envelopes contract yet; v1 streams `text` /
   `csv` and returns a single summary envelope for `json` / `yaml`. Revisit a
   streaming-JSON shape — ideally shared with `api --stream` — once it has settled.
-- **UDP client receive/both is gated (#88).** The client cell
-  (`test/integration/btest-client.test.ts`) lands real UDP server→client throughput:
-  the return rides the guest→host SLIRP gateway (`10.0.2.2:clientUdpPort`), needing
-  no UDP forward and no quickchr change — it works because the client socket is left
-  unconnected (#86).
 - **Only the server-cell host→guest UDP direction stays unproven.** The server cell
   gates UDP *transmit* (guest→host, which SLIRP NATs cleanly); the reverse (centrs
   server → CHR client, host→guest) would need a UDP hostfwd for the data ports, so it

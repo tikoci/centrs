@@ -14,9 +14,10 @@ no section of its own.
 
 ## 0.2.0 — next
 
-The minor bump marks the coming transport-default change (native-api first,
-with availability-aware fallback; not in these previews yet). Preview builds
-publish `0.2.0-next.<run_number>` to `@next`; `@latest` stays on 0.1.10.
+The minor bump marks the transport-default change: `retrieve` and `api` now use
+native-api first, as `execute` did, and all three fall back to rest-api when the
+API service cannot be reached. Preview builds publish `0.2.0-next.<run_number>`
+to `@next`; `@latest` stays on 0.1.10.
 
 ### Added
 
@@ -35,6 +36,64 @@ publish `0.2.0-next.<run_number>` to `@next`; `@latest` stays on 0.1.10.
   refuses the keys and the `centrs.env` loader drops them.
 
 ### Changed
+
+- **native-api is the default transport of `retrieve` and `api`**, as it was of
+  `execute`, and all three fall back to rest-api (#588). The fallback happens
+  only when the API service never answered: refused, unreachable, no connection
+  in 3 seconds, or closed before the first reply. It is decided before any
+  command is sent, so a write goes out once, and it is reported as a
+  `transport/fallback` warning with `meta.via: "rest-api"`. A wrong password, a
+  missing `api` policy, a bad certificate or a DNS failure does not fall back,
+  and TLS never falls back to plaintext. An `http(s)://` target still means REST.
+  - **Breaking: a REST port given without `via`.** A port with no `via` now means
+    REST only for 80 and 443; any other number means the native API, with no
+    fallback. If `retrieve` or `api` reached REST on another port through
+    `--port`, `CENTRS_PORT`, `host:port` or a CDB `port=`, set `via=rest-api`
+    (or `--via rest-api`), or name the port in the CDB with `www-port=` /
+    `www-ssl-port=`. The error's remediation says so.
+  - A user whose group has `rest-api` but not `api` gets
+    `transport/auth-failed` by default; pin `via=rest-api` for that login.
+  - **A record with `www-ssl-port=` and no `api-port=`, `api-ssl-port=` or
+    `via=`** means REST over HTTPS, with no fallback, so its login is never sent
+    to the plaintext API service. `execute` used the native API for such a
+    record and now uses HTTPS too. A record that also has `api-port=` logs in to
+    that plaintext port first; to keep it encrypted, set `via=rest-api` or
+    `api-ssl-port=`. `--follow`, `--stream` and `/listen` exist only on the
+    native API and still use it.
+  - `via` from any tier (flag, `CENTRS_VIA`, `centrs.env`, CDB `via=`) is a pin
+    and never falls back.
+  - Fan-out runs 4 targets at a time by default, not 8, unless every target uses
+    rest-api. `--concurrency` still sets it.
+- **`api` over native-api answers like REST** (#588), pinned or not: a singleton
+  GET is an object, PUT and PATCH return the whole row (read back by `.id` in
+  the same session), a value-only reply such as `count-only` is an object, and a
+  GET of a missing `*id` is `routeros/no-such-item`.
+- **A `CENTRS_HOST` in `centrs.env` no longer outranks the target.** `api`,
+  `execute` and the other commands sent a CDB record's saved login to the
+  configured host when both were set. It is now used only when a call names no
+  target. `CENTRS_HOST` in the environment still outranks the target.
+- **Breaking: a bare port in a saved address is WinBox's** (#717). With a CDB
+  record saved as `192.0.2.10:8291`, REST, SSH and SFTP dialed 8291 and could
+  not work. They now ignore the port of every such address, as the native API
+  did, and use the service's own key or default port. If a record's address
+  carries a REST or SSH port, such as `192.0.2.10:8080`, save it as `www-port=`,
+  `www-ssl-port=` or `ssh-port=` instead. An `http(s)://host:port` address, and
+  a port you type in `--host`, `--port` or an unsaved target, still count.
+- **Per-service ports in the environment and `centrs.env`** (#620):
+  `CENTRS_WWW_PORT`, `CENTRS_WWW_SSL_PORT`, `CENTRS_API_PORT`,
+  `CENTRS_API_SSL_PORT` and `CENTRS_SSH_PORT`, also through `centrs settings`.
+  They mean what the CDB keys mean. In its own tier a service key outranks
+  `CENTRS_PORT`, and naming only `CENTRS_WWW_SSL_PORT` keeps `retrieve`, `api`
+  and `execute` on HTTPS.
+- **A tip when a record's legacy `port=` is used** (#621). It names the
+  per-service key to save instead (`tip/legacy-cdb-port`), or all four REST and
+  native API keys when no `via` or well-known number says which service it is.
+- A port typed in `--host` or the target outranks the CDB record's port keys and
+  a configured `CENTRS_PORT`, which used to win.
+- `retrieve` honors `CENTRS_HOST` and `CENTRS_PORT` from `centrs.env`; it used to
+  ignore them.
+- `api-ssl` with no certificate is `transport/connection-closed`, naming the
+  missing certificate, not `transport/tls-certificate`.
 
 - **A read no longer creates the default CDB** (#690). With no file at
   `~/.config/tikoci/winbox.cdb`, `devices list`, target resolution and every
@@ -140,6 +199,25 @@ publish `0.2.0-next.<run_number>` to `@next`; `@latest` stays on 0.1.10.
   `discover` envelope or `MndpNeighbor` must move to the new fields.
 
 ### Fixed
+
+- **`explain` no longer misses a write behind a comment that holds a `]`**
+  (#701). In `:put "$[\ # ]⏎/system/identity/set name=x]"` the comment's `]`
+  closed the bracket, so a script that writes got `containsWrite: false`.
+  Strings, `$[…]`, `$(…)` and comments are now read in one forward scan, which
+  also fixes these:
+  - A quote or delimiter in a comment inside a string's `$(…)` no longer fails
+    a script RouterOS accepts, and a bracket in `$(…)` is read, counted for
+    writes and warned on like any other (#695). `\` + blanks + newline
+    continues a statement, as `\` + newline does, so `:put \ ⏎1` is one
+    command.
+  - `[/ip/address/print;]` and `[;/ip/address/print]` read as
+    `/ip/address/print` and no longer warn (#700).
+  - 8,000 `$[…]` in one string take about 0.2 s, not over 30 s (#696), and
+    nested scopes are not read again at each level (#702).
+  - `containsWrite` is `unknown`, not `false`, when a script holds code offline
+    does not read yet: a second command or a `{ … }` inside a bracket, or code
+    behind a lone CR (#714). It is also never `false` while a write verb stands
+    where a command can start.
 
 - **A CDB on a USB stick or SMB share can be written** (#698). FAT and exFAT
   (and some SMB shares) have no hard links, and every CDB write needed one:

@@ -153,6 +153,8 @@ export interface BtestReportRecord {
 }
 
 export interface BtestClientData {
+	/** UDP upload bytes reported by the peer. */
+	peerRxBytes?: number;
 	protocol: BtestProtocol;
 	direction: BtestDirection;
 	authKind: BtestAuthKind;
@@ -373,6 +375,8 @@ export async function btestClient(
 			stopReason: summary.stopReason,
 			activeConnections: summary.activeConnections,
 		};
+		if (summary.peerRxBytes !== undefined)
+			data.peerRxBytes = summary.peerRxBytes;
 		if (summary.username !== undefined) data.user = summary.username;
 		if (summary.serverUdpPort !== undefined)
 			data.serverUdpPort = summary.serverUdpPort;

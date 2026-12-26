@@ -1,0 +1,894 @@
+{
+	"$comment": "Device answers for comments and escaped whitespace inside `[…]`, `$[…]` and `$(…)` (#695, #701) and for the empty statements around a bracket's command (#700): src/explain/code-scan.ts, src/explain/pathresolve.ts. `:parse` on the escaped input over REST, so `$` is not substituted and nothing is evaluated. Every row is identical on CHR 7.25.3 (stable) and 7.24.8 (long-term); `parse` is a rejection's diagnostic and `il` an acceptance's IL, whitespace-collapsed. `verdict` and `containsWrite` are the offline reading; the one rejected row that is not `fail` is a known gap. The `unread` rows hold code offline never reads (a later command or a scope in a bracket, code behind a lone CR): a write there is `unknown`, never `false`. test/unit/explain-comment-scan.test.ts holds offline to it and test/integration/explain-comment-scan.test.ts holds the device to it.",
+	"versions": ["7.25.3", "7.24.8"],
+	"rows": [
+		{
+			"issue": "#701",
+			"input": ":put [# ] note\n/system/identity/set name=x]",
+			"device": "accept",
+			"il": "(evl /putmessage=(evl (evl /system/identity/setname=x)))",
+			"verdict": "pass",
+			"containsWrite": true
+		},
+		{
+			"issue": "#701",
+			"input": ":put [ # ] note\n/system/identity/set name=x]",
+			"device": "accept",
+			"il": "(evl /putmessage=(evl (evl /system/identity/setname=x)))",
+			"verdict": "pass",
+			"containsWrite": true
+		},
+		{
+			"issue": "#701",
+			"input": ":put [\n# ] note\n/system/identity/set name=x]",
+			"device": "accept",
+			"il": "(evl /putmessage=(evl / (evl /system/identity/setname=x)))",
+			"verdict": "pass",
+			"containsWrite": true
+		},
+		{
+			"issue": "#701",
+			"input": ":put [\\ # ] note\n/system/identity/set name=x]",
+			"device": "accept",
+			"il": "(evl /putmessage=(evl (evl /system/identity/setname=x)))",
+			"verdict": "pass",
+			"containsWrite": true
+		},
+		{
+			"issue": "#701",
+			"input": ":put [\\\t# ] note\n/system/identity/set name=x]",
+			"device": "accept",
+			"il": "(evl /putmessage=(evl (evl /system/identity/setname=x)))",
+			"verdict": "pass",
+			"containsWrite": true
+		},
+		{
+			"issue": "#701",
+			"input": ":put [\\\n# ] note\n/system/identity/set name=x]",
+			"device": "accept",
+			"il": "(evl /putmessage=(evl (evl /system/identity/setname=x)))",
+			"verdict": "pass",
+			"containsWrite": true
+		},
+		{
+			"issue": "#701",
+			"input": ":put [\\ \n# ] note\n/system/identity/set name=x]",
+			"device": "accept",
+			"il": "(evl /putmessage=(evl (evl /system/identity/setname=x)))",
+			"verdict": "pass",
+			"containsWrite": true
+		},
+		{
+			"issue": "#701",
+			"input": ":put [# $[example] }\n/system/identity/set name=x]",
+			"device": "accept",
+			"il": "(evl /putmessage=(evl (evl /system/identity/setname=x)))",
+			"verdict": "pass",
+			"containsWrite": true
+		},
+		{
+			"issue": "#701",
+			"input": ":put [# \" ]\n/system/identity/set name=x]",
+			"device": "accept",
+			"il": "(evl /putmessage=(evl (evl /system/identity/setname=x)))",
+			"verdict": "pass",
+			"containsWrite": true
+		},
+		{
+			"issue": "#701",
+			"input": ":put [# ]\r\n/system/identity/set name=x]",
+			"device": "accept",
+			"il": "(evl /putmessage=(evl (evl /system/identity/setname=x)))",
+			"verdict": "pass",
+			"containsWrite": true
+		},
+		{
+			"issue": "#701",
+			"input": ":put [/system/identity/set name=x;# ]\n]",
+			"device": "accept",
+			"il": "(evl /putmessage=(evl (evl /system/identity/setname=x) /))",
+			"verdict": "pass",
+			"containsWrite": true
+		},
+		{
+			"issue": "#701",
+			"input": ":put [/system/identity/set name=x \\\n# ]\n]",
+			"device": "accept",
+			"il": "(evl /putmessage=(evl (evl /system/identity/setname=x)))",
+			"verdict": "pass",
+			"containsWrite": true
+		},
+		{
+			"issue": "#701",
+			"input": ":put [:len 1 # ]\n]",
+			"device": "reject",
+			"parse": "expected end of command (line 1 column 14)",
+			"verdict": "warn",
+			"containsWrite": false
+		},
+		{
+			"issue": "#701",
+			"input": ":put \"$[# ] note\n/system/identity/set name=x]\"",
+			"device": "accept",
+			"il": "(evl /putmessage=(evl (evl /system/identity/setname=x)))",
+			"verdict": "pass",
+			"containsWrite": true
+		},
+		{
+			"issue": "#701",
+			"input": ":put \"$[ # ] note\n/system/identity/set name=x]\"",
+			"device": "accept",
+			"il": "(evl /putmessage=(evl (evl /system/identity/setname=x)))",
+			"verdict": "pass",
+			"containsWrite": true
+		},
+		{
+			"issue": "#701",
+			"input": ":put \"$[\n# ] note\n/system/identity/set name=x]\"",
+			"device": "accept",
+			"il": "(evl /putmessage=(evl / (evl /system/identity/setname=x)))",
+			"verdict": "pass",
+			"containsWrite": true
+		},
+		{
+			"issue": "#701",
+			"input": ":put \"$[\\ # ] note\n/system/identity/set name=x]\"",
+			"device": "accept",
+			"il": "(evl /putmessage=(evl (evl /system/identity/setname=x)))",
+			"verdict": "pass",
+			"containsWrite": true
+		},
+		{
+			"issue": "#701",
+			"input": ":put \"$[\\\t# ] note\n/system/identity/set name=x]\"",
+			"device": "accept",
+			"il": "(evl /putmessage=(evl (evl /system/identity/setname=x)))",
+			"verdict": "pass",
+			"containsWrite": true
+		},
+		{
+			"issue": "#701",
+			"input": ":put \"$[\\\n# ] note\n/system/identity/set name=x]\"",
+			"device": "accept",
+			"il": "(evl /putmessage=(evl (evl /system/identity/setname=x)))",
+			"verdict": "pass",
+			"containsWrite": true
+		},
+		{
+			"issue": "#701",
+			"input": ":put \"$[\\ \n# ] note\n/system/identity/set name=x]\"",
+			"device": "accept",
+			"il": "(evl /putmessage=(evl (evl /system/identity/setname=x)))",
+			"verdict": "pass",
+			"containsWrite": true
+		},
+		{
+			"issue": "#701",
+			"input": ":put \"$[# $[example] }\n/system/identity/set name=x]\"",
+			"device": "accept",
+			"il": "(evl /putmessage=(evl (evl /system/identity/setname=x)))",
+			"verdict": "pass",
+			"containsWrite": true
+		},
+		{
+			"issue": "#701",
+			"input": ":put \"$[# \" ]\n/system/identity/set name=x]\"",
+			"device": "accept",
+			"il": "(evl /putmessage=(evl (evl /system/identity/setname=x)))",
+			"verdict": "pass",
+			"containsWrite": true
+		},
+		{
+			"issue": "#701",
+			"input": ":put \"$[# ]\r\n/system/identity/set name=x]\"",
+			"device": "accept",
+			"il": "(evl /putmessage=(evl (evl /system/identity/setname=x)))",
+			"verdict": "pass",
+			"containsWrite": true
+		},
+		{
+			"issue": "#701",
+			"input": ":put \"$[/system/identity/set name=x;# ]\n]\"",
+			"device": "accept",
+			"il": "(evl /putmessage=(evl (evl /system/identity/setname=x) /))",
+			"verdict": "pass",
+			"containsWrite": true
+		},
+		{
+			"issue": "#701",
+			"input": ":put \"$[/system/identity/set name=x \\\n# ]\n]\"",
+			"device": "accept",
+			"il": "(evl /putmessage=(evl (evl /system/identity/setname=x)))",
+			"verdict": "pass",
+			"containsWrite": true
+		},
+		{
+			"issue": "#701",
+			"input": ":put \"$[:len 1 # ]\n]\"",
+			"device": "reject",
+			"parse": "expected end of command (line 1 column 16)",
+			"verdict": "fail",
+			"containsWrite": false
+		},
+		{
+			"issue": "#700",
+			"input": ":put [/ip/address/print;]",
+			"device": "accept",
+			"il": "(evl /putmessage=(evl (evl /ip/address/print)))",
+			"verdict": "pass",
+			"containsWrite": false
+		},
+		{
+			"issue": "#700",
+			"input": ":put [/ip/address/print ;]",
+			"device": "accept",
+			"il": "(evl /putmessage=(evl (evl /ip/address/print)))",
+			"verdict": "pass",
+			"containsWrite": false
+		},
+		{
+			"issue": "#700",
+			"input": ":put [/ip/address/print; ]",
+			"device": "accept",
+			"il": "(evl /putmessage=(evl (evl /ip/address/print) /))",
+			"verdict": "pass",
+			"containsWrite": false
+		},
+		{
+			"issue": "#700",
+			"input": ":put [/ip/address/print;;]",
+			"device": "accept",
+			"il": "(evl /putmessage=(evl (evl /ip/address/print) /))",
+			"verdict": "pass",
+			"containsWrite": false
+		},
+		{
+			"issue": "#700",
+			"input": ":put [/ip/address/print \\\n;]",
+			"device": "accept",
+			"il": "(evl /putmessage=(evl (evl /ip/address/print)))",
+			"verdict": "pass",
+			"containsWrite": false
+		},
+		{
+			"issue": "#700",
+			"input": ":put [;/ip/address/print]",
+			"device": "accept",
+			"il": "(evl /putmessage=(evl / (evl /ip/address/print)))",
+			"verdict": "pass",
+			"containsWrite": false
+		},
+		{
+			"issue": "#700",
+			"input": ":put [; /ip/address/print]",
+			"device": "accept",
+			"il": "(evl /putmessage=(evl / (evl /ip/address/print)))",
+			"verdict": "pass",
+			"containsWrite": false
+		},
+		{
+			"issue": "#700",
+			"input": ":put [/ip/address/print;# c\n]",
+			"device": "accept",
+			"il": "(evl /putmessage=(evl (evl /ip/address/print) /))",
+			"verdict": "pass",
+			"containsWrite": false
+		},
+		{
+			"issue": "#700",
+			"input": ":put [/ip/address;]",
+			"device": "accept",
+			"il": "(evl /putmessage=(evl /ip/address/))",
+			"verdict": "pass",
+			"containsWrite": "unknown"
+		},
+		{
+			"issue": "#700",
+			"input": ":put [/system/identity/set name=x;]",
+			"device": "accept",
+			"il": "(evl /putmessage=(evl (evl /system/identity/setname=x)))",
+			"verdict": "pass",
+			"containsWrite": true
+		},
+		{
+			"issue": "#700",
+			"input": ":put [;/system/identity/set name=x]",
+			"device": "accept",
+			"il": "(evl /putmessage=(evl / (evl /system/identity/setname=x)))",
+			"verdict": "pass",
+			"containsWrite": true
+		},
+		{
+			"issue": "#700",
+			"input": ":put \"$[/ip/address/print;]\"",
+			"device": "accept",
+			"il": "(evl /putmessage=(evl (evl /ip/address/print)))",
+			"verdict": "pass",
+			"containsWrite": false
+		},
+		{
+			"issue": "#700",
+			"input": ":put \"$[/ip/address/print ;]\"",
+			"device": "accept",
+			"il": "(evl /putmessage=(evl (evl /ip/address/print)))",
+			"verdict": "pass",
+			"containsWrite": false
+		},
+		{
+			"issue": "#700",
+			"input": ":put \"$[/ip/address/print; ]\"",
+			"device": "accept",
+			"il": "(evl /putmessage=(evl (evl /ip/address/print) /))",
+			"verdict": "pass",
+			"containsWrite": false
+		},
+		{
+			"issue": "#700",
+			"input": ":put \"$[/ip/address/print;;]\"",
+			"device": "accept",
+			"il": "(evl /putmessage=(evl (evl /ip/address/print) /))",
+			"verdict": "pass",
+			"containsWrite": false
+		},
+		{
+			"issue": "#700",
+			"input": ":put \"$[/ip/address/print \\\n;]\"",
+			"device": "accept",
+			"il": "(evl /putmessage=(evl (evl /ip/address/print)))",
+			"verdict": "pass",
+			"containsWrite": false
+		},
+		{
+			"issue": "#700",
+			"input": ":put \"$[;/ip/address/print]\"",
+			"device": "accept",
+			"il": "(evl /putmessage=(evl / (evl /ip/address/print)))",
+			"verdict": "pass",
+			"containsWrite": false
+		},
+		{
+			"issue": "#700",
+			"input": ":put \"$[; /ip/address/print]\"",
+			"device": "accept",
+			"il": "(evl /putmessage=(evl / (evl /ip/address/print)))",
+			"verdict": "pass",
+			"containsWrite": false
+		},
+		{
+			"issue": "#700",
+			"input": ":put \"$[/ip/address/print;# c\n]\"",
+			"device": "accept",
+			"il": "(evl /putmessage=(evl (evl /ip/address/print) /))",
+			"verdict": "pass",
+			"containsWrite": false
+		},
+		{
+			"issue": "#700",
+			"input": ":put \"$[/ip/address;]\"",
+			"device": "accept",
+			"il": "(evl /putmessage=(evl /ip/address/))",
+			"verdict": "pass",
+			"containsWrite": "unknown"
+		},
+		{
+			"issue": "#700",
+			"input": ":put \"$[/system/identity/set name=x;]\"",
+			"device": "accept",
+			"il": "(evl /putmessage=(evl (evl /system/identity/setname=x)))",
+			"verdict": "pass",
+			"containsWrite": true
+		},
+		{
+			"issue": "#700",
+			"input": ":put \"$[;/system/identity/set name=x]\"",
+			"device": "accept",
+			"il": "(evl /putmessage=(evl / (evl /system/identity/setname=x)))",
+			"verdict": "pass",
+			"containsWrite": true
+		},
+		{
+			"issue": "#695",
+			"input": ":put \"$([\n# ])\" [bad] \"\n:len 1])\"",
+			"device": "accept",
+			"il": "(evl /putmessage=(evl / (evl /lenvalue=1)))",
+			"verdict": "pass",
+			"containsWrite": false
+		},
+		{
+			"issue": "#695",
+			"input": ":put \"$([\n# \"\n:len \"$[/ip/address/remove [find]]\"\n# \"\n])\"",
+			"device": "accept",
+			"il": "(evl /putmessage=(evl / (evl /lenvalue=(evl (evl /ip/address/removenumbers=(evl (evl /ip/address/find)))))))",
+			"verdict": "pass",
+			"containsWrite": true
+		},
+		{
+			"issue": "#695",
+			"input": ":put \"$([\n# ]) $[bad]\n:len \"a\"])\"",
+			"device": "accept",
+			"il": "(evl /putmessage=(evl / (evl /lenvalue=a)))",
+			"verdict": "pass",
+			"containsWrite": false
+		},
+		{
+			"issue": "#695",
+			"input": ":put \"$([\n# \"$[bad]\n:len \"a\"])\"",
+			"device": "accept",
+			"il": "(evl /putmessage=(evl / (evl /lenvalue=a)))",
+			"verdict": "pass",
+			"containsWrite": false
+		},
+		{
+			"issue": "#695",
+			"input": ":put \"$([\n# ]) $[bad]\n:len 1])\"",
+			"device": "accept",
+			"il": "(evl /putmessage=(evl / (evl /lenvalue=1)))",
+			"verdict": "pass",
+			"containsWrite": false
+		},
+		{
+			"issue": "#695",
+			"input": ":put { \"$(1 + \\\n# )\" }; :put [bad]; :put { \"\n2)\" }",
+			"device": "accept",
+			"il": "(evl /putmessage=(+ 1 2))",
+			"verdict": "pass",
+			"containsWrite": false
+		},
+		{
+			"issue": "#695",
+			"input": ":put \"$([/tool/netwatch/add host=127.0.0.1 down={\n # }]) $[bad]\n                                                                                                                                                                                                                                                                    :beep }])\"",
+			"device": "accept",
+			"il": "(evl /putmessage=(evl (evl /tool/netwatch/adddown-script= # }]) $[bad] :beep ;host=127.0.0.1)))",
+			"verdict": "pass",
+			"containsWrite": true
+		},
+		{
+			"issue": "#695",
+			"input": ":put \"$(1 + \\ \n# ) $[bad]\n2)\"",
+			"device": "accept",
+			"il": "(evl /putmessage=(+ 1 2))",
+			"verdict": "pass",
+			"containsWrite": false
+		},
+		{
+			"issue": "#695",
+			"input": ":put \"$(1 + \\\n# )\"\n2)\"",
+			"device": "accept",
+			"il": "(evl /putmessage=(+ 1 2))",
+			"verdict": "pass",
+			"containsWrite": false
+		},
+		{
+			"issue": "#695",
+			"input": ":put \"$(1 + \\\t\n# )\n2)\"",
+			"device": "accept",
+			"il": "(evl /putmessage=(+ 1 2))",
+			"verdict": "pass",
+			"containsWrite": false
+		},
+		{
+			"issue": "#695",
+			"input": ":put \"$(1 + \\ \r\n# )\r\n2)\"",
+			"device": "accept",
+			"il": "(evl /putmessage=(+ 1 2))",
+			"verdict": "pass",
+			"containsWrite": false
+		},
+		{
+			"issue": "#695",
+			"input": ":put \"$(1 + \\ \n\n# )\n2)\"",
+			"device": "accept",
+			"il": "(evl /putmessage=(+ 1 2))",
+			"verdict": "pass",
+			"containsWrite": false
+		},
+		{
+			"issue": "#695",
+			"input": ":put \"$(1 + \\\r# )\n2)\"",
+			"device": "accept",
+			"il": "(evl /putmessage=(+ 1 2))",
+			"verdict": "pass",
+			"containsWrite": false
+		},
+		{
+			"issue": "#695",
+			"input": ":put (1 + \\ \n# )\n2)",
+			"device": "accept",
+			"il": "(evl /putmessage=(+ 1 2))",
+			"verdict": "pass",
+			"containsWrite": false
+		},
+		{
+			"issue": "#695",
+			"input": ":put \\ \n  1",
+			"device": "accept",
+			"il": "(evl /putmessage=1)",
+			"verdict": "pass",
+			"containsWrite": false
+		},
+		{
+			"issue": "#695",
+			"input": "/system/identity/set \\ \n# c\nname=x",
+			"device": "accept",
+			"il": "(evl /system/identity/setname=x)",
+			"verdict": "pass",
+			"containsWrite": true
+		},
+		{
+			"issue": "#695",
+			"input": ":put \"$([/system/identity/set name=x])\"",
+			"device": "accept",
+			"il": "(evl /putmessage=(evl (evl /system/identity/setname=x)))",
+			"verdict": "pass",
+			"containsWrite": true
+		},
+		{
+			"issue": "#695",
+			"input": ":put \"$([\n# ])\"\n/system/identity/set name=x])\"",
+			"device": "accept",
+			"il": "(evl /putmessage=(evl / (evl /system/identity/setname=x)))",
+			"verdict": "pass",
+			"containsWrite": true
+		},
+		{
+			"issue": "#695",
+			"input": "/tool/netwatch/add host=127.0.0.1 down={\\\n:beep }",
+			"device": "accept",
+			"il": "(evl /tool/netwatch/adddown-script=\\ :beep ;host=127.0.0.1)",
+			"verdict": "warn",
+			"containsWrite": true
+		},
+		{
+			"issue": "#695",
+			"input": "/tool/netwatch/add host=127.0.0.1 down={\\ # }\n:beep }",
+			"device": "accept",
+			"il": "(evl /tool/netwatch/adddown-script=\\ # } :beep ;host=127.0.0.1)",
+			"verdict": "warn",
+			"containsWrite": true
+		},
+		{
+			"issue": "#695",
+			"input": ":put \"$(1 + \n# )\n2)\"",
+			"device": "reject",
+			"parse": "syntax error (line 1 column 13)",
+			"verdict": "fail",
+			"containsWrite": false
+		},
+		{
+			"issue": "#695",
+			"input": ":put \"$(1 + \\ # )\n2)\"",
+			"device": "reject",
+			"parse": "syntax error (line 1 column 15)",
+			"verdict": "fail",
+			"containsWrite": false
+		},
+		{
+			"issue": "#695",
+			"input": ":put \"$(1 + \\ \n # )\n2)\"",
+			"device": "reject",
+			"parse": "syntax error (line 2 column 2)",
+			"verdict": "fail",
+			"containsWrite": false
+		},
+		{
+			"issue": "#695",
+			"input": ":put \"$(\n# )\n1)\"",
+			"device": "reject",
+			"parse": "syntax error (line 1 column 9)",
+			"verdict": "fail",
+			"containsWrite": false
+		},
+		{
+			"issue": "#695",
+			"input": ":put \"$(1 + \\\n# )\n\n# )\n2)\"",
+			"device": "reject",
+			"parse": "syntax error (line 3 column 1)",
+			"verdict": "fail",
+			"containsWrite": false
+		},
+		{
+			"issue": "#695",
+			"input": ":put \"$([:len 1 # ]\n])\"",
+			"device": "reject",
+			"parse": "expected end of command (line 1 column 17)",
+			"verdict": "fail",
+			"containsWrite": false
+		},
+		{
+			"issue": "#695",
+			"input": ":put (1 + \\\n\\ # )\n2)",
+			"device": "reject",
+			"parse": "syntax error (line 2 column 3)",
+			"verdict": "fail",
+			"containsWrite": "unknown"
+		},
+		{
+			"issue": "unread",
+			"input": ":put [/system/identity/print;/system/identity/set name=x]",
+			"device": "accept",
+			"il": "(evl /putmessage=(evl (evl /system/identity/print) (evl /system/identity/setname=x)))",
+			"verdict": "pass",
+			"containsWrite": "unknown"
+		},
+		{
+			"issue": "unread",
+			"input": ":put \"$[/system/identity/print;/system/identity/set name=x]\"",
+			"device": "accept",
+			"il": "(evl /putmessage=(evl (evl /system/identity/print) (evl /system/identity/setname=x)))",
+			"verdict": "pass",
+			"containsWrite": "unknown"
+		},
+		{
+			"issue": "unread",
+			"input": ":put [/system/identity/print ; /system/identity/set name=x]",
+			"device": "accept",
+			"il": "(evl /putmessage=(evl (evl /system/identity/print) (evl /system/identity/setname=x)))",
+			"verdict": "pass",
+			"containsWrite": "unknown"
+		},
+		{
+			"issue": "unread",
+			"input": ":put [\\ :do { :put [/system/identity/set name=x] }]",
+			"device": "accept",
+			"il": "(evl /putmessage=(evl (evl /docommand=;(evl (evl /putmessage=(evl (evl /system/identity/setname=x)))))))",
+			"verdict": "pass",
+			"containsWrite": "unknown"
+		},
+		{
+			"issue": "unread",
+			"input": ":put [:do { /system/identity/set name=x }]",
+			"device": "accept",
+			"il": "(evl /putmessage=(evl (evl /docommand=;(evl (evl /system/identity/setname=x)))))",
+			"verdict": "pass",
+			"containsWrite": "unknown"
+		},
+		{
+			"issue": "unread",
+			"input": ":put \"$[:do { /system/identity/set name=x }]\"",
+			"device": "accept",
+			"il": "(evl /putmessage=(evl (evl /docommand=;(evl (evl /system/identity/setname=x)))))",
+			"verdict": "pass",
+			"containsWrite": "unknown"
+		},
+		{
+			"issue": "unread",
+			"input": "\\ #x\r;/system/identity/set name=x",
+			"device": "accept",
+			"il": "/;(evl /system/identity/setname=x)",
+			"verdict": "pass",
+			"containsWrite": "unknown"
+		},
+		{
+			"issue": "unread",
+			"input": "# note\r/system/identity/set name=x",
+			"device": "accept",
+			"il": "(evl /system/identity/setname=x)",
+			"verdict": "pass",
+			"containsWrite": "unknown"
+		},
+		{
+			"issue": "unread",
+			"input": ":put 1\r/system/identity/set name=x",
+			"device": "accept",
+			"il": "(evl /putmessage=1);(evl /system/identity/setname=x)",
+			"verdict": "pass",
+			"containsWrite": "unknown"
+		},
+		{
+			"issue": "unread",
+			"input": ":put 1\r\n:put 2",
+			"device": "accept",
+			"il": "(evl /putmessage=1);(evl /putmessage=2)",
+			"verdict": "pass",
+			"containsWrite": false
+		},
+		{
+			"issue": "unread",
+			"input": ":put 1\r\r\n:put 2",
+			"device": "accept",
+			"il": "(evl /putmessage=1);(evl /putmessage=2)",
+			"verdict": "pass",
+			"containsWrite": false
+		},
+		{
+			"issue": "unread",
+			"input": ":put [:put 1\\\n#\n\n/system/identity/set name=x]",
+			"device": "accept",
+			"il": "(evl /putmessage=(evl (evl /putmessage=1) (evl /system/identity/setname=x)))",
+			"verdict": "pass",
+			"containsWrite": "unknown"
+		},
+		{
+			"issue": "unread",
+			"input": ":put \"$([:put 1\\\n# \"\n\n/system/identity/set name=x])\"",
+			"device": "accept",
+			"il": "(evl /putmessage=(evl (evl /putmessage=1) (evl /system/identity/setname=x)))",
+			"verdict": "pass",
+			"containsWrite": "unknown"
+		},
+		{
+			"issue": "unread",
+			"input": ":put [:put 1\n/system/identity/set name=x]",
+			"device": "accept",
+			"il": "(evl /putmessage=(evl (evl /putmessage=1) (evl /system/identity/setname=x)))",
+			"verdict": "pass",
+			"containsWrite": "unknown"
+		},
+		{
+			"issue": "unread",
+			"input": ":put [{ /system/identity/set name=x }]",
+			"device": "accept",
+			"il": "(evl /putmessage=(evl (evl (evl /system/identity/setname=x))))",
+			"verdict": "pass",
+			"containsWrite": "unknown"
+		},
+		{
+			"issue": "unread",
+			"input": ":put [:len \\\n# a\n# b\n \"a\"]",
+			"device": "accept",
+			"il": "(evl /putmessage=(evl (evl /lenvalue=a)))",
+			"verdict": "pass",
+			"containsWrite": false
+		},
+		{
+			"issue": "unread",
+			"input": ":do \\ \n{/system/identity/set name=x}",
+			"device": "accept",
+			"il": "(evl /docommand=;(evl (evl /system/identity/setname=x)))",
+			"verdict": "pass",
+			"containsWrite": "unknown"
+		},
+		{
+			"issue": "unread",
+			"input": ":do \\\n{/system/identity/set name=x}",
+			"device": "accept",
+			"il": "(evl /docommand=;(evl (evl /system/identity/setname=x)))",
+			"verdict": "pass",
+			"containsWrite": "unknown"
+		},
+		{
+			"issue": "unread",
+			"input": ":if (true) do=\\ \n{/system/identity/set name=x}",
+			"device": "accept",
+			"il": "(evl /ifcondition=true;do=;(evl (evl /system/identity/setname=x)))",
+			"verdict": "pass",
+			"containsWrite": "unknown"
+		},
+		{
+			"issue": "unread",
+			"input": ":if (true) do={:put 1} else=\\\t\r\n{/system/identity/set name=x}",
+			"device": "accept",
+			"il": "(evl /ifcondition=true;do=;(evl (evl /putmessage=1));else=;(evl (evl /system/identity/setname=x)))",
+			"verdict": "pass",
+			"containsWrite": "unknown"
+		},
+		{
+			"issue": "unread",
+			"input": ":do {:put 1} on-error=\\ \n{/system/identity/set name=x}",
+			"device": "accept",
+			"il": "(evl /docommand=;(evl (evl /putmessage=1));on-error=;(evl (evl /system/identity/setname=x)))",
+			"verdict": "pass",
+			"containsWrite": "unknown"
+		},
+		{
+			"issue": "unread",
+			"input": ":\\ \n #}\nput \n/system/identity/set name=x",
+			"device": "accept",
+			"il": "(evl /put);(evl /system/identity/setname=x)",
+			"verdict": "warn",
+			"containsWrite": "unknown"
+		},
+		{
+			"issue": "unread",
+			"input": ":put 1 }\n/system/identity/set name=x",
+			"device": "accept",
+			"il": "(evl /putmessage=1)",
+			"verdict": "warn",
+			"containsWrite": false
+		},
+		{
+			"issue": "unread",
+			"input": ":do \\ \n{put 1; /system/reboot}",
+			"device": "accept",
+			"il": "(evl /docommand=;(evl (evl /putmessage=1) (evl /system/reboot)))",
+			"verdict": "pass",
+			"containsWrite": "unknown"
+		},
+		{
+			"issue": "unread",
+			"input": ":if (true) do=\\ \n{\n  $f\n  /system/reboot\n}",
+			"device": "accept",
+			"il": "(evl /ifcondition=true;do=;(evl / (<%% $f (> $f)) (evl /system/reboot)))",
+			"verdict": "pass",
+			"containsWrite": "unknown"
+		},
+		{
+			"issue": "unread",
+			"input": ":do {:put 1} on-error=\\\n{ system reboot }",
+			"device": "accept",
+			"il": "(evl /docommand=;(evl (evl /putmessage=1));on-error=;(evl (evl /system/reboot)))",
+			"verdict": "pass",
+			"containsWrite": "unknown"
+		},
+		{
+			"issue": "unread",
+			"input": "/system\n:do \\ \n{reboot}",
+			"device": "accept",
+			"il": "/system/;(evl /docommand=;(evl (evl /system/reboot)))",
+			"verdict": "pass",
+			"containsWrite": "unknown"
+		},
+		{
+			"issue": "unread",
+			"input": ":import\\ \nx",
+			"device": "accept",
+			"il": "(evl /importfile-name=x)",
+			"verdict": "warn",
+			"containsWrite": "unknown"
+		},
+		{
+			"issue": "unread",
+			"input": "system\\ \nreboot",
+			"device": "accept",
+			"il": "(evl /system/reboot)",
+			"verdict": "warn",
+			"containsWrite": "unknown"
+		},
+		{
+			"issue": "unread",
+			"input": ":do {ip\\ \naddress a address=1.1.1.1/8}",
+			"device": "accept",
+			"il": "(evl /docommand=;(evl (evl /ip/address/addaddress=1.1.1.1;8)))",
+			"verdict": "warn",
+			"containsWrite": "unknown"
+		},
+		{
+			"issue": "unread",
+			"input": "/interface\n6to4 add name=x",
+			"device": "accept",
+			"il": "/interface/;(evl /interface/6to4/addname=x)",
+			"verdict": "warn",
+			"containsWrite": "unknown"
+		},
+		{
+			"issue": "unread",
+			"input": "/ip/address/print where disabled=no \\\n  comment ~ \"x\"",
+			"device": "accept",
+			"il": "(evl /ip/address/printwhere=$address;$network;$netmask;$broadcast;$interface;$actual-interface;$vrf;$invalid;$dynamic;$slave;$disabled;$comment;$.id;$.nextid;$.dead;$.about;( (= $disabled false) (~ $comment x));5)",
+			"verdict": "pass",
+			"containsWrite": false
+		},
+		{
+			"issue": "#695",
+			"input": "/tool/netwatch/add host=127.0.0.1 down={beep\n # (\n}; :put 1",
+			"device": "accept",
+			"il": "(evl /tool/netwatch/adddown-script=beep # ( ;host=127.0.0.1);(evl /putmessage=1)",
+			"verdict": "warn",
+			"containsWrite": true
+		},
+		{
+			"issue": "#695",
+			"input": "/tool/netwatch/add host=127.0.0.1 down={beep\n\t# close ) and (\n} up={beep}; :put 1",
+			"device": "accept",
+			"il": "(evl /tool/netwatch/adddown-script=beep # close ) and ( ;host=127.0.0.1;up-script=beep);(evl /putmessage=1)",
+			"verdict": "warn",
+			"containsWrite": true
+		},
+		{
+			"issue": "#695",
+			"input": "/tool/netwatch/add host=127.0.0.1 down={if (true) do={beep; # (\n}\n}; :put 1",
+			"device": "accept",
+			"il": "(evl /tool/netwatch/adddown-script=if (true) do={beep; # ( } ;host=127.0.0.1);(evl /putmessage=1)",
+			"verdict": "warn",
+			"containsWrite": true
+		},
+		{
+			"issue": "#695",
+			"input": "/tool/netwatch/add host=127.0.0.1 down={put a#b}; :put 1",
+			"device": "accept",
+			"il": "(evl /tool/netwatch/adddown-script=put a#b;host=127.0.0.1);(evl /putmessage=1)",
+			"verdict": "warn",
+			"containsWrite": true
+		}
+	]
+}

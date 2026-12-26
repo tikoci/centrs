@@ -103,6 +103,8 @@
 
 import { type ScopeBlock, scopeBlocksIn } from "./blocks.ts";
 import { commandVerbIndex } from "./catalog.ts";
+import { breaksLine, escapedSpaceLength } from "./code-scan.ts";
+import { analyzeCoordinates } from "./coordinates.ts";
 import {
 	type Defect,
 	isPositionalFact,
@@ -122,7 +124,6 @@ import {
 	maskComments,
 	nestedRange,
 	rangeAt,
-	rangeMask,
 	type SegmentResult,
 	scanQuotedString,
 	scanStringInterpolation,
@@ -498,9 +499,7 @@ export interface Resolution {
 	/** Feature class, for per-class reporting. */
 	klass: string;
 	/**
-	 * The `[…]` in DOCUMENT analyzed-byte space, closing bracket included. Widens
-	 * to the enclosing statement where interior offsets cannot be mapped — see
-	 * `Loc`.
+	 * The `[…]` in DOCUMENT analyzed-byte space, closing bracket included.
 	 */
 	span: Span;
 	/**
@@ -514,38 +513,22 @@ export interface Resolution {
 	 * `span.start + 1` therefore read one byte early on every interpolated
 	 * substitution and, finding the text did not match, silently dropped the
 	 * resolution — which is how a `$[…]` inside a string lost its path tokens to
-	 * the string fill (#325). Widens with `span` when interior offsets cannot be
-	 * mapped, so a consumer must still check the slice against `inner`.
+	 * the string fill (#325).
 	 */
 	innerSpan: Span;
+	/**
+	 * The one command of {@link inner} this resolution reads, as offsets into
+	 * it: the first, without its `;` (`firstCommand`). The whole of `inner`
+	 * when nothing separates.
+	 */
+	command: Span;
+	/** Where {@link command} sits in document bytes. */
+	commandSpan: Span;
 }
 
 const resolutionRanges = new WeakMap<Resolution, MaskedRange>();
 
-/**
- * Resolutions in or after a top-level statement whose text holds a `$(…)`
- * group (#680).
- */
-const pastStringGroup = new WeakSet<Resolution>();
-
-/**
- * Documents (by their `out` list) where a top-level statement's raw text holds
- * `$(`. Any `$(` counts, in a string or not: over-silencing is the safe side.
- */
-const stringGroupSeen = new WeakSet<Resolution[]>();
-
-/**
- * Whether Q3 found this resolution in or after a top-level statement whose
- * text holds a `$(…)` group. It is recorded, but is no basis for a warning.
- * A `$(…)` group is code with comments of its own, and the shared quote
- * scanner does not mask them, so from that statement on it can misplace a
- * string boundary and expose comment or string text as code (#695).
- */
-export function isPastStringGroup(resolution: Resolution): boolean {
-	return pastStringGroup.has(resolution);
-}
-
-/** The exact masked view used to read one resolution's inner text. */
+/** The exact masked view used to read one resolution's command. */
 export function rangeForResolution(
 	resolution: Resolution,
 ): MaskedRange | undefined {
@@ -603,6 +586,16 @@ export interface DocumentAnalysis {
 	 * in `defects.ts` is that test.
 	 */
 	defects: Defect[];
+	/**
+	 * Code no walk reads, as masked text: a bracket's commands after its first,
+	 * a scope body or bare block inside a bracket, a value that starts like a
+	 * command, and what follows a lone CR or a `:` split from its directive.
+	 * RouterOS can run all of it (CHR 7.25.3), so a claim about the whole document
+	 * must abstain while this is not empty.
+	 */
+	unread: string[];
+	/** The analyzed document with its comments blanked. */
+	masked: string;
 }
 
 /** Q4 result: per-statement resolutions plus structural / over-depth defects. */
@@ -618,35 +611,38 @@ export interface Span {
 	end: number;
 }
 
-/**
- * Where the text a walker is scanning sits in the DOCUMENT.
- *
- * `base` is the document analyzed-byte offset that index 0 of that text maps to,
- * or -1 when the mapping is unavailable. It goes to -1 for exactly one reason:
- * a statement's `text` is the ORIGINAL substring (UTF-16 code units), so an
- * index into it is an analyzed-byte offset only while the statement is pure
- * ASCII. Once -1 it stays -1 for everything nested inside.
- *
- * The check for that is a length comparison, and it is exact rather than a
- * heuristic: every non-ASCII code point has a UTF-8 length strictly greater than
- * its UTF-16 length (2>1, 3>1, 4>2), so the two lengths agree if and only if
- * every character is ASCII.
- *
- * `fallback` is the enclosing statement's span, used when `base` is -1. Widening
- * a defect to its statement is the fail-closed choice in the Q14 sense: a region
- * that is too WIDE still points the reader at real text, while one computed from
- * a mismatched index space points confidently at the wrong byte.
- */
+/** The document byte offset of the scanned text and its enclosing statement. */
 interface Loc {
 	base: number;
 	fallback: Span;
+	/** Absolute bytes indexed by UTF-16 boundary, omitted for ASCII. */
+	bytes?: Uint32Array;
 }
 
-/** A `[start, end)` of the scanned text, in document space. */
+function statementLoc(text: string, span: Span): Loc {
+	const loc: Loc = { base: span.start, fallback: span };
+	if (span.end - span.start !== text.length) {
+		// Nested brackets visit boundaries out of order. Map once per statement
+		// rather than encoding a prefix for every bracket (#693).
+		const bytes = new Uint32Array(text.length + 1);
+		for (const run of analyzeCoordinates(text).runs) {
+			bytes.fill(
+				span.start + run.byteStart,
+				run.utf16Start,
+				run.utf16Start + run.utf16Len,
+			);
+		}
+		bytes[text.length] = span.end;
+		loc.bytes = bytes;
+	}
+	return loc;
+}
+
 function spanIn(loc: Loc, start: number, end: number): Span {
-	return loc.base < 0
-		? { start: loc.fallback.start, end: loc.fallback.end }
-		: { start: loc.base + start, end: loc.base + end };
+	return {
+		start: loc.bytes?.[start] ?? loc.base + start,
+		end: loc.bytes?.[end] ?? loc.base + end,
+	};
 }
 
 /**
@@ -664,22 +660,10 @@ function regionIn(loc: Loc, start: number, end: number): Span {
 
 /** Move `loc` to a nested text beginning at index `start` of the current one. */
 function nest(loc: Loc, start: number, fallback: Span): Loc {
-	return { base: loc.base < 0 ? -1 : loc.base + start, fallback };
-}
-
-/** Carry `defects` (offsets into the scanned text) into document space. */
-function attribute(defects: readonly Defect[], loc: Loc): Defect[] {
-	if (loc.base >= 0) return rebaseDefects(defects, loc.base);
-	return defects.map((d) =>
-		d.detail === undefined
-			? { code: d.code, start: loc.fallback.start, end: loc.fallback.end }
-			: {
-					code: d.code,
-					start: loc.fallback.start,
-					end: loc.fallback.end,
-					detail: d.detail,
-				},
-	);
+	const base = loc.bytes?.[start] ?? loc.base + start;
+	return loc.bytes
+		? { base, fallback, bytes: loc.bytes.subarray(start) }
+		: { base, fallback };
 }
 
 /** One statement to walk, already located in document space. */
@@ -708,18 +692,12 @@ function locate(
 	parent: MaskedRange | null,
 ): { units: Located[]; defects: Defect[] } {
 	const units = segmented.segments.map((s) => {
-		const span = spanIn(loc, s.start, s.end);
-		// `s.start`/`s.end` are analyzed bytes of THIS text; `s.text` is the
-		// original substring. Interior indices into `s.text` are analyzed-byte
-		// offsets only when the two lengths agree (see `Loc`).
-		const asciiOnly = s.end - s.start === s.text.length;
+		// Segmentation already returns bytes, including inside a nested scope.
+		const span = { start: loc.base + s.start, end: loc.base + s.end };
 		return {
 			text: s.text,
 			span,
-			loc:
-				loc.base < 0 || !asciiOnly
-					? { base: -1, fallback: span }
-					: { base: loc.base + s.start, fallback: span },
+			loc: statementLoc(s.text, span),
 			// A statement is a range of its parent whenever the parent offered one
 			// AND the text just segmented was pure ASCII — the only case in which
 			// `s.start`/`s.end`, which are analyzed BYTES, are also JS string
@@ -741,7 +719,7 @@ function locate(
 	// leading within the body — contradicting `coordinateDefects`' own contract.
 	// The entry points seed these once from the root `SegmentResult`.
 	const structural = segmented.defects.filter((d) => !isPositionalFact(d.code));
-	return { units, defects: attribute(structural, loc) };
+	return { units, defects: rebaseDefects(structural, loc.base) };
 }
 
 /**
@@ -786,10 +764,52 @@ export function resolveDocument(text: string): DocumentAnalysis {
 	// substring's coordinate space.
 	const defects: Defect[] = [...segmented.defects];
 	const resolutions: Resolution[] = [];
-	const top = locate(segmented, DOCUMENT_LOC, rootRange(text, segmented));
+	const root = rootRange(text, segmented);
+	const top = locate(segmented, DOCUMENT_LOC, root);
 	defects.push(...top.defects);
+	const unread = afterLoneCr(text);
+	// A `:` split from its directive by a continuation: RouterOS still takes a
+	// comment there (`:\ ⏎ #}⏎put …`), the scan does not, and the rest of the
+	// document can be misread from that point (#714).
+	const split = /(?:^|[\s;{[]):\\\s/.exec(text);
+	if (split !== null) unread.push(text.slice(split.index));
+	unreadCode.set(resolutions, unread);
 	walk(top.units, "/", resolutions, 0, defects, true, { next: 0 });
-	return { resolutions, defects: mergeDefects(defects) };
+	return {
+		resolutions,
+		defects: mergeDefects(defects),
+		unread,
+		masked: root?.masked ?? maskComments(text),
+	};
+}
+
+/** The {@link DocumentAnalysis.unread} list a bracket walk adds to, by its `out`. */
+const unreadCode = new WeakMap<Resolution[], string[]>();
+
+/** Record `code` as unread unless it is only separators, blanks and `\` joins. */
+function noteUnread(out: Resolution[], code: string): void {
+	if (/\\(?!\s)|[^\s;\\]/.test(code)) unreadCode.get(out)?.push(code);
+}
+
+/**
+ * The document from its first lone CR that has code behind it on the line.
+ *
+ * RouterOS ends a line, a comment included, at a lone CR (`# c\r/ip/address/…`
+ * runs the command). The segmenter breaks lines at LF, so that code is read as
+ * part of the line before it. A CR that only pads a line end hides nothing,
+ * and neither does one a `\` joins, which `code-scan.ts` reads; behind a `#`
+ * that `\` may be comment text, so it does not count there.
+ */
+function afterLoneCr(text: string): string[] {
+	let line = 0;
+	for (let i = text.indexOf("\r"); i >= 0; i = text.indexOf("\r", i)) {
+		const lead = text.slice(line, i);
+		const joined = lead.endsWith("\\") && !lead.includes("#");
+		while (i < text.length && /[ \t\r]/.test(text[i] as string)) i++;
+		if (!joined && i < text.length && text[i] !== "\n") return [text.slice(i)];
+		line = i;
+	}
+	return [];
 }
 
 function walk(
@@ -807,12 +827,7 @@ function walk(
 		// Count navigation and unreadable statements too, exactly as the Q4 walk
 		// does. Brackets in one unit (including nested brackets) share its owner.
 		const owner = statements.next++;
-		const unitStart = out.length;
 		const { text, loc, range } = unit;
-		// Read off the raw statement, not the bracket scan: that scan skips
-		// literal and scope bodies with no bracket in view, and a misread string
-		// boundary is exactly what can hide one (#680, #695).
-		if (blockDepth === 0 && text.includes("$(")) stringGroupSeen.add(out);
 		// R4 — a menu-navigation statement moves the document context.
 		const nav = menuNavPath(text, ctx, range);
 		if (nav !== null) {
@@ -874,10 +889,6 @@ function walk(
 				statements,
 			);
 		}
-		// From the top-level statement where a string `$(…)` group appears on,
-		// nothing is a basis for a warning (see `isPastStringGroup`).
-		if (blockDepth === 0 && stringGroupSeen.has(out))
-			for (const r of out.slice(unitStart)) pastStringGroup.add(r);
 	}
 }
 
@@ -1324,6 +1335,7 @@ function collectBrackets(
 	loc: Loc,
 	owner: number,
 	inLiteral = false,
+	inGroup = false,
 ): void {
 	const { masked, start: lo, end: hi } = range;
 	// Bound the recursion (bracket nesting AND literal-brace descent) so
@@ -1334,8 +1346,11 @@ function collectBrackets(
 		defects.push({ code: "over-depth", ...regionIn(loc, 0, hi - lo) });
 		return;
 	}
+	let atHead = true;
 	for (let i = lo; i < hi; i++) {
 		const c = masked[i];
+		if (atHead && c !== "{" && c !== ";" && c !== "\\" && !isAsciiWhitespace(c))
+			atHead = false;
 		if (c === '"') {
 			// A string is opaque EXCEPT for `$[ … ]` interpolation, a real command
 			// substitution: `:put "$[:pick $ip 0 $n]"` lowers with `/pick` inside
@@ -1360,6 +1375,20 @@ function collectBrackets(
 			// brackets only; scope bodies are walked by walk().
 			const end = matchDelim(masked, i, "{", "}", hi);
 			const isScope = !inLiteral && scopeNameFromMasked(masked, i, lo) !== null;
+			// `walk` reads the scopes of a statement, never those inside a bracket,
+			// where a `{` heading the command is a bare block (`[{ … }]`).
+			const inBracket = depth > 0 && !inLiteral && !inGroup;
+			if ((isScope && (depth > 0 || inGroup)) || (inBracket && atHead))
+				noteUnread(out, masked.slice(i + 1, end));
+			// A `{` behind a `\`, or a value that starts like a command, may be a
+			// scope whose slot name was not recognized (`:do \ ⏎{ … }`, `d={ … }`,
+			// #714).
+			else if (
+				!isScope &&
+				(followsBackslash(masked, i, lo) ||
+					/^[\s;\\]*[/:]/.test(masked.slice(i + 1, end)))
+			)
+				noteUnread(out, masked.slice(i + 1, end));
 			if (!isScope && hasBracketOrBrace(masked, i + 1, end))
 				collectBrackets(
 					rangeAt(range, i + 1, end),
@@ -1381,16 +1410,31 @@ function collectBrackets(
 		// whitespace trim shifts it further right.
 		const innerAt = trimmedStart(masked, i + 1, end);
 		const innerEnd = trimmedEnd(masked, innerAt, end);
-		const inner = masked.slice(innerAt, innerEnd);
+		const command = firstCommand(masked, innerAt, innerEnd);
+		noteUnread(out, masked.slice(laterCommands(range, command), innerEnd));
 		// The span covers the whole `[…]`, closing bracket included.
 		const resolution: Resolution = {
 			owner,
-			...resolveInner(inner, ctx, depth, contextCertain),
+			...resolveInner(
+				masked.slice(command.start, command.end),
+				ctx,
+				depth,
+				contextCertain,
+			),
+			inner: masked.slice(innerAt, innerEnd),
 			span: spanIn(loc, i - lo, Math.min(end + 1, hi) - lo),
 			innerSpan: spanIn(loc, innerAt - lo, innerEnd - lo),
+			command: {
+				start: command.start - innerAt,
+				end: command.end - innerAt,
+			},
+			commandSpan: spanIn(loc, command.start - lo, command.end - lo),
 		};
 		out.push(resolution);
-		resolutionRanges.set(resolution, rangeAt(range, innerAt, innerEnd));
+		resolutionRanges.set(
+			resolution,
+			rangeAt(range, command.start, command.end),
+		);
 		// R6 — nested brackets inherit from this one's resolution.
 		const nestedCtx = resolution.path ?? ctx;
 		collectBrackets(
@@ -1438,9 +1482,7 @@ function trimmedStart(text: string, start: number, end: number): number {
  * padded continuation (`\ <newline>`) is the pair and then the newline.
  */
 function continuationEnd(text: string, i: number, end: number): number {
-	return text[i] === "\\" && i + 1 < end && isAsciiWhitespace(text[i + 1])
-		? i + 2
-		: i;
+	return i + 1 < end && escapedSpaceLength(text, i) > 0 ? i + 2 : i;
 }
 
 /**
@@ -1459,6 +1501,71 @@ function trimmedEnd(text: string, start: number, end: number): number {
 		if (run % 2 === 1) i--;
 	}
 	return i;
+}
+
+/**
+ * The first command in a trimmed bracket body `[start, end)` of a mask.
+ *
+ * A `;` ends a command even when it touches the last word, and one in front of
+ * the command is an empty statement: `[/ip/address/print;]`,
+ * `[/ip/address/print;;]` and `[;/ip/address/print]` all lower to
+ * `/ip/address/print` (CHR 7.25.3, #700). Only the first command is read; the
+ * brackets of every one of them are still collected. Empty for a body of
+ * separators alone (`[;]`).
+ */
+function firstCommand(masked: string, start: number, end: number): Span {
+	let head = start;
+	while (head < end && masked[head] === ";")
+		head = trimmedStart(masked, head + 1, end);
+	let depth = 0;
+	for (let i = head; i < end; i++) {
+		const c = masked[i];
+		if (c === '"') i = stringEnd(masked, i, end);
+		else if (c === "[" || c === "(" || c === "{") depth++;
+		else if (c === "]" || c === ")" || c === "}") depth--;
+		else if (c === ";" && depth === 0)
+			return { start: head, end: trimmedEnd(masked, head, i) };
+	}
+	return { start: head, end };
+}
+
+/**
+ * Where the commands after `command` start in a bracket body: its end, or the
+ * first line break inside it that no `\` joins. A newline separates commands in
+ * a bracket as a `;` does (`[:put 1⏎/system/identity/set …]` runs the `set`, CHR
+ * 7.25.3), but the reading of the first command does not stop at one.
+ */
+function laterCommands(range: MaskedRange, command: Span): number {
+	const { text, masked } = range;
+	let depth = 0;
+	for (let i = command.start; i < command.end; i++) {
+		const c = masked[i];
+		if (c === '"') i = stringEnd(masked, i, command.end);
+		else if (c === "[" || c === "(" || c === "{") depth++;
+		else if (c === "]" || c === ")" || c === "}") depth--;
+		else if (c === "\n" && depth === 0) return i;
+		else {
+			const escaped = escapedSpaceLength(masked, i);
+			if (escaped === 0) continue;
+			i += escaped - 1;
+			// Blank lines stay inside the `\` run, and so does a padded break. A
+			// comment line spends that reach: the next blank line ends the command.
+			let breaks = Number.NEGATIVE_INFINITY;
+			while (i + 1 < command.end && isAsciiWhitespace(masked[i + 1])) {
+				i++;
+				if (masked[i] === "\n" && ++breaks === 2) return i;
+				if (masked[i] !== text[i]) breaks = 0;
+			}
+		}
+	}
+	return command.end;
+}
+
+/** Whether the last non-blank character of `[start, at)` is a backslash. */
+function followsBackslash(text: string, at: number, start: number): boolean {
+	let i = at;
+	while (i > start && isAsciiWhitespace(text[i - 1])) i--;
+	return i > start && text[i - 1] === "\\";
 }
 
 /** Whether `[start, end)` holds a `[` or a `{` — the literal-descent test. */
@@ -1486,10 +1593,13 @@ function stringEnd(
 }
 
 /**
- * `$[ … ]` command substitutions inside the string body `[lo, hi)`.
+ * `$[ … ]` command substitutions inside the string body `[lo, hi)`, and the
+ * brackets of its `$( … )` groups.
  *
  * As {@link collectBrackets}: offsets are absolute into the document mask and
- * `loc` is anchored at `lo`.
+ * `loc` is anchored at `lo`. Both spellings are code with comments of their
+ * own, so each is read through its own mask (`scanStringInterpolation`), which
+ * covers that substitution and nothing behind it (#695, #696).
  */
 function scanInterpolations(
 	range: MaskedRange,
@@ -1502,9 +1612,6 @@ function scanInterpolations(
 	owner: number,
 ): void {
 	const { text, start: lo, end: hi } = range;
-	// A `$(…)` group is code with comments of its own that nothing here masks.
-	// Its substitutions are recorded as before, and `walk` marks the statement
-	// that holds it so none of it is warned on (`isPastStringGroup`, #680).
 	for (let i = lo; i < hi - 1; i++) {
 		// `\$[` is literal text: the escape spends the `$` (CHR, the execute
 		// canonicalizer contract), so skip the escaped character whatever it is.
@@ -1512,37 +1619,71 @@ function scanInterpolations(
 			i++;
 			continue;
 		}
-		if (text[i] !== "$" || text[i + 1] !== "[") continue;
-		const scanned = scanStringInterpolation(text, i + 1, hi);
-		const end = scanned.end;
+		const opener = text[i + 1];
+		if (text[i] !== "$" || (opener !== "[" && opener !== "(")) continue;
+		// Offsets into `scanned.range` are local, anchored at the opener.
+		const base = i + 1;
+		const {
+			end,
+			closed,
+			range: local,
+		} = scanStringInterpolation(text, base, hi);
+		if (opener === "(") {
+			// An expression, not a command: it takes no path of its own, and a
+			// bracket in it inherits what the string would (R2/R3).
+			if (closed)
+				collectBrackets(
+					rangeAt(local, 1, end - base),
+					ctx,
+					depth,
+					out,
+					defects,
+					contextCertain,
+					nest(loc, base + 1 - lo, loc.fallback),
+					owner,
+					false,
+					true,
+				);
+			i = end;
+			continue;
+		}
 		// Trim on the comment-masked view, as `collectBrackets` does: a leading
 		// `# comment` line is whitespace there, so a continuation after it is
-		// skipped and `inner` starts at the real command head (#680). The mask is
-		// local to the substitution, anchored at `i + 1`.
-		const local = scanned.range.masked;
-		const innerAt = i + 1 + trimmedStart(local, 1, end - (i + 1));
-		const innerEnd =
-			i + 1 + trimmedEnd(local, innerAt - (i + 1), end - (i + 1));
-		const inner = text.slice(innerAt, innerEnd);
-		const innerRange = rangeAt(
-			scanned.range,
-			innerAt - (i + 1),
-			innerEnd - (i + 1),
+		// skipped and `inner` starts at the real command head (#680).
+		const innerAt = trimmedStart(local.masked, 1, end - base);
+		const innerEnd = trimmedEnd(local.masked, innerAt, end - base);
+		const inner = local.text.slice(innerAt, innerEnd);
+		const command = firstCommand(local.masked, innerAt, innerEnd);
+		noteUnread(
+			out,
+			local.masked.slice(laterCommands(local, command), innerEnd),
 		);
-		const maskedInner = rangeMask(innerRange);
+		const maskedCommand = local.masked.slice(command.start, command.end);
 		// Span the `$[…]` from its sigil through the closing bracket; `innerSpan`
 		// is the two-byte-in start that difference makes non-derivable.
 		const resolution: Resolution = {
 			owner,
-			...resolveInner(maskedInner, ctx, depth, contextCertain),
+			...resolveInner(maskedCommand, ctx, depth, contextCertain),
 			inner,
 			span: spanIn(loc, i - lo, Math.min(end + 1, hi) - lo),
-			innerSpan: spanIn(loc, innerAt - lo, innerEnd - lo),
+			innerSpan: spanIn(loc, base + innerAt - lo, base + innerEnd - lo),
+			command: {
+				start: command.start - innerAt,
+				end: command.end - innerAt,
+			},
+			commandSpan: spanIn(
+				loc,
+				base + command.start - lo,
+				base + command.end - lo,
+			),
 		};
 		out.push(resolution);
-		resolutionRanges.set(resolution, innerRange);
+		resolutionRanges.set(
+			resolution,
+			rangeAt(local, command.start, command.end),
+		);
 		collectBrackets(
-			innerRange,
+			rangeAt(local, innerAt, innerEnd),
 			resolution.path ?? ctx,
 			depth + 1,
 			out,
@@ -1550,10 +1691,10 @@ function scanInterpolations(
 			// The masked body, not the raw `inner`: a comment line inside it must
 			// not hide a variable path segment from the R6 test (#680).
 			nestedCertainty(
-				{ path: resolution.path, inner: maskedInner },
+				{ path: resolution.path, inner: maskedCommand },
 				contextCertain,
 			),
-			nest(loc, innerAt - lo, loc.fallback),
+			nest(loc, base + innerAt - lo, loc.fallback),
 			owner,
 		);
 		i = end;
@@ -1608,7 +1749,10 @@ function resolveInner(
 	ctx: string,
 	depth: number,
 	contextCertain: boolean,
-): Omit<Resolution, "span" | "innerSpan" | "owner"> {
+): Omit<
+	Resolution,
+	"span" | "innerSpan" | "command" | "commandSpan" | "owner"
+> {
 	// Trimmed first: a `$[…]` body's leading `# comment` masks to whitespace, and
 	// that must not hide an absolute head (#680).
 	const absolute = trimAsciiStart(inner).startsWith("/");
@@ -1722,24 +1866,45 @@ function classify(inner: string, absolute: boolean, depth: number): string {
 
 /**
  * Whether a statement's code is exactly one `[…]`: its first `[` closes at its
- * last code character. Read on the comment mask, so a `]` in a trailing
- * continuation comment (`[bad] arg=1 \\<newline># ]`) is not that close (#680).
+ * last code character. The bracket is read through its own comment mask and
+ * what follows it as a continuation run, so a `]` in a trailing continuation
+ * comment (`[bad] arg=1 \\<newline># ]`) is not that close (#680).
+ *
+ * It costs the statement's lead and that bracket, never the statement: a scope
+ * statement's text holds every statement nested in it, so masking the whole of
+ * it here was paid again at each depth (#702).
  */
 export function isWholeBracket(text: string): boolean {
-	const masked = maskComments(text);
-	// Whitespace and `\<newline>` continuations around the code are not code.
-	const start = trimmedStart(masked, 0, masked.length);
-	let end = masked.length;
-	// Everything after a trailing `\` is whitespace here, so it is a dangling
-	// continuation; the splitter may already have trimmed its newline at the
-	// end of input.
-	while (
-		end > start &&
-		(isAsciiWhitespace(masked[end - 1]) || masked[end - 1] === "\\")
-	)
-		end--;
-	if (masked[start] !== "[" || masked[end - 1] !== "]") return false;
-	return matchDelim(masked, start, "[", "]", end) === end - 1;
+	const start = trimmedStart(text, 0, text.length);
+	if (text[start] !== "[") return false;
+	const { end, closed } = scanStringInterpolation(text, start);
+	return closed && isBlankRun(text, end + 1);
+}
+
+/**
+ * Whether only whitespace, continuations and continuation comments remain from
+ * `from` on. A trailing `\` is a dangling continuation: the splitter may
+ * already have trimmed its newline at the end of input.
+ */
+function isBlankRun(text: string, from: number): boolean {
+	let continued = false;
+	let lineStart = false;
+	let i = from;
+	while (i < text.length) {
+		const c = text[i];
+		const escaped = escapedSpaceLength(text, i);
+		if (escaped > 0) {
+			continued = true;
+			lineStart = breaksLine(text[i + 1]);
+			i += escaped;
+		} else if (isAsciiWhitespace(c)) {
+			lineStart = continued && breaksLine(c);
+			i++;
+		} else if (c === "#" && lineStart) {
+			while (i < text.length && text[i] !== "\n") i++;
+		} else return c === "\\" && i === text.length - 1;
+	}
+	return true;
 }
 
 function matchDelim(

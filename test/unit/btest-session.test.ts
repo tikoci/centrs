@@ -15,6 +15,7 @@
 
 import { describe, expect, test } from "bun:test";
 import { type AddressInfo, connect, createServer } from "node:net";
+import * as wire from "../../src/protocols/btest.ts";
 import {
 	applyEmbeddedStatus,
 	BandwidthCounters,
@@ -535,6 +536,44 @@ describe("btest loopback data engine", () => {
 	});
 });
 
+test("positive UDP feedback can pace more than one packet per millisecond (#652)", async () => {
+	const pair = await connectedPair();
+	let packets = 0;
+	try {
+		const handshake = serverHandshake(pair.server, { authenticate: false });
+		const session = runBtestClientSession({
+			host: "127.0.0.1",
+			protocol: "udp",
+			direction: "transmit",
+			txSize: 1000,
+			durationMs: 650,
+			statusIntervalMs: 1000,
+			connect: async () => pair.client,
+			createUdpSocket: () => ({
+				bind: async (port) => port,
+				connect: async () => {},
+				close() {},
+				onMessage() {},
+				send() {
+					packets++;
+				},
+			}),
+		});
+		await handshake;
+		await pair.server.write(wire.encodeStatus(1, 4_000_000, 0));
+		await Bun.sleep(100);
+		const start = performance.now();
+		const before = packets;
+		await Bun.sleep(350);
+		const rate = ((packets - before) * 1000) / (performance.now() - start);
+		await session;
+		expect(rate).toBeGreaterThan(1200);
+		expect(rate).toBeLessThanOrEqual(6500);
+	} finally {
+		pair.close();
+	}
+});
+
 describe("btest TCP multi-connection fan-out (client, #87)", () => {
 	const hex = (b: Uint8Array): string =>
 		[...b].map((x) => x.toString(16).padStart(2, "0")).join(" ");
@@ -650,4 +689,58 @@ describe("btest TCP multi-connection fan-out (client, #87)", () => {
 			server.close();
 		}
 	});
+});
+
+describe("UDP both without receive feedback (#172)", () => {
+	for (const zero of [true, false]) {
+		test(
+			zero ? "zero status backs off" : "missing status backs off",
+			async () => {
+				const pair = await connectedPair();
+				let sent = 0;
+				let received = 0;
+				try {
+					const server = serverHandshake(pair.server, { authenticate: false });
+					const client = runBtestClientSession({
+						host: "127.0.0.1",
+						protocol: "udp",
+						direction: "both",
+						txSize: 1000,
+						durationMs: 400,
+						statusIntervalMs: 50,
+						connect: async () => pair.client,
+						createUdpSocket: () => ({
+							bind: async (port) => port,
+							connect: async () => {},
+							close() {},
+							send(bytes) {
+								if (bytes.length) sent++;
+							},
+							onMessage(deliver) {
+								for (let i = 0; i < 5; i++) {
+									setTimeout(
+										() => {
+											deliver(wire.encodeUdpPacket(i, 1000));
+											received++;
+										},
+										50 + i * 40,
+									);
+								}
+							},
+						}),
+					});
+					await server;
+					if (zero) await pair.server.write(wire.encodeStatus(1, 0, 0));
+					const result = await client;
+					expect(result.totalRxBytes).toBe(5000);
+					expect(result.peerRxBytes).toBe(0);
+					expect(received).toBe(5);
+					expect(sent).toBeGreaterThan(1);
+					expect(sent).toBeLessThan(150);
+				} finally {
+					pair.close();
+				}
+			},
+		);
+	}
 });

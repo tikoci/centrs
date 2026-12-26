@@ -165,17 +165,17 @@ describe("interpolation enters its own comment context (#333 review)", () => {
 		}
 	});
 
-	test("Unicode keeps conservative enclosing spans while comments remain opaque", () => {
+	test("Unicode keeps precise bracket spans while comments remain opaque", () => {
 		const input = ':put "α😀 $[# [find]\n:put [/ip/route/print]]"';
 		const result = resolveDocument(input);
 		expect(result.resolutions).toHaveLength(2);
 		expect(result.resolutions[1]?.inner).toBe("/ip/route/print");
-		for (const resolution of result.resolutions) {
-			expect(resolution.span).toEqual({
-				start: 0,
-				end: new TextEncoder().encode(input).length,
-			});
-		}
+		const bytes = Buffer.from(input);
+		expect(
+			result.resolutions.map(({ span }) =>
+				bytes.subarray(span.start, span.end).toString(),
+			),
+		).toEqual(["$[# [find]\n:put [/ip/route/print]]", "[/ip/route/print]"]);
 		expect(result.defects.map((d) => d.code)).toEqual(["non-ascii"]);
 	});
 });

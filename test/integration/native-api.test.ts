@@ -2,13 +2,18 @@ import { describe, expect, test } from "bun:test";
 import { CentrsError } from "../../src/errors.ts";
 import {
 	connectNativeApi,
+	type NativeApiCommand,
 	readAttribute,
 } from "../../src/protocols/native-api.ts";
 import {
 	exampleIds,
+	integrationChrSelection,
 	isChrIntegrationEnabled,
+	JSON_REPLIES_SINCE,
+	prefetchedChrVersion,
 	readEnv,
 	recordIntegrationEvidence,
+	routerOsAtLeast,
 	splitQuickChrAuth,
 	startIntegrationChr,
 	withBootReadyRetry,
@@ -83,6 +88,111 @@ describeFast("native API against CHR", () => {
 			await chr.destroy();
 		}
 	}, 300_000);
+
+	const selection = integrationChrSelection();
+	const version = selection.version ?? prefetchedChrVersion(selection, {});
+	test.skipIf(
+		Boolean(version && !routerOsAtLeast(version, JSON_REPLIES_SINCE)),
+	)(
+		`plain attributes agree with .json replies (RouterOS >= ${JSON_REPLIES_SINCE}, #684)`,
+		async () => {
+			const { chr, env } = await startIntegrationChr({});
+			try {
+				expect(await chr.waitForBoot(180_000)).toBe(true);
+				if (!routerOsAtLeast(chr.state.version, JSON_REPLIES_SINCE)) {
+					console.log(
+						`Skipping .json replies on ${chr.state.version}, requires ${JSON_REPLIES_SINCE}`,
+					);
+					return;
+				}
+				const auth = splitQuickChrAuth(
+					readEnv(env, "QUICKCHR_AUTH") ?? "admin:",
+				);
+				const { session } = await withBootReadyRetry(() =>
+					connectNativeApi({
+						host: "127.0.0.1",
+						port: chr.ports.api,
+						username: auth.username,
+						password: auth.password,
+					}),
+				);
+				try {
+					// Project stable fields only. Durations and live counters differ across reads.
+					const compare = async (
+						request: NativeApiCommand,
+						singleton = false,
+					) => {
+						const plain = await session.talk(request);
+						const encoded = await session.talk({
+							...request,
+							attributes: {
+								".json": "",
+								".json.options": "no-string-conversion",
+							},
+						});
+						expect(encoded).toHaveLength(1);
+						const decoded = JSON.parse(encoded[0]?.attributes[".json"] ?? "");
+						expect(Array.isArray(decoded)).toBe(!singleton);
+						const rows: Record<string, unknown>[] = singleton
+							? [decoded]
+							: decoded;
+						expect(plain.map((reply) => reply.attributes)).toEqual(
+							rows.map((row) =>
+								Object.fromEntries(
+									Object.entries(row).map(([key, value]) => [
+										key,
+										Array.isArray(value) ? value.join(",") : String(value),
+									]),
+								),
+							),
+						);
+						return plain;
+					};
+					const groups = await compare({
+						command: "/user/group/print",
+						proplist: ["name", "policy"],
+					});
+					expect(
+						groups.some((r) => r.attributes["policy"]?.includes("!write")),
+					).toBe(true);
+					const command = "/ip/firewall/address-list/print";
+					const comment = 'a "quoted" \\ back\tslash';
+					await session.talk({
+						command: "/ip/firewall/address-list/add",
+						attributes: { list: "007", address: "192.0.2.1", comment },
+					});
+					const entries = await compare({ command, queries: ["?list=007"] });
+					expect(entries).toHaveLength(1);
+					expect(entries[0]?.attributes["comment"]).toBe(comment);
+					expect(
+						entries[0]?.words.filter((word) => word.startsWith("=dynamic=")),
+					).toHaveLength(2);
+					expect(
+						await compare({ command, queries: ["?list=absent"] }),
+					).toHaveLength(0);
+					const interfaces = await compare({
+						command: "/interface/print",
+						proplist: ["name", "mtu", "mac-address", "running", "disabled"],
+					});
+					expect(interfaces.length).toBeGreaterThan(0);
+					expect(
+						await compare(
+							{
+								command: "/system/resource/print",
+								proplist: ["version", "board-name", "cpu-count"],
+							},
+							true,
+						),
+					).toHaveLength(1);
+				} finally {
+					session.close();
+				}
+			} finally {
+				await chr.destroy();
+			}
+		},
+		300_000,
+	);
 
 	test("keeps RouterOS's !fatal reason on /quit (bare word, #659)", async () => {
 		const started = await startIntegrationChr({}, { reuse: true });

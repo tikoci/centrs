@@ -8,8 +8,10 @@ where the wait stopped; the summary says which.
 
 - The host is unreachable or drops packets silently (a firewall `drop`, no
   route), so connecting never completes.
-- A login that never completes, for example a mismatched service or a router
-  under heavy load.
+- A login that never completes, for example a mismatched service, a slow RADIUS
+  server, a router under heavy load, or a firewall behind a port forward that
+  accepts the connection itself. `context.phase` is `login`. centrs does not
+  move to rest-api then; `--via rest-api` does.
 - A command that runs longer than `--timeout`. Over SSH the summary says the
   command may still be running, keeps the output printed before the cutoff in
   `context.partialOutput`, and `context.sessionReached` says whether the

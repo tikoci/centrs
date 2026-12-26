@@ -75,7 +75,7 @@ export const selectionCommandOptions: readonly CliCommandOption[] = [
 		flag: "--concurrency",
 		valueName: "<n>",
 		description:
-			"Max in-flight targets during fan-out (transport-aware default: rest-api 8, native-api 4).",
+			"Max in-flight targets during fan-out (default 8 for `transfer`, for a pinned `via` other than native-api, or when every target uses rest-api; else 4).",
 	},
 ];
 

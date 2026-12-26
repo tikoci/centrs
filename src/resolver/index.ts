@@ -146,4 +146,5 @@ export {
 	resolveAuth,
 	resolveTarget,
 	type TargetResolveInput,
+	typedPort,
 } from "./target.ts";

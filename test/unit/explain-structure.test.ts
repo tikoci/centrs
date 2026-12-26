@@ -20,8 +20,7 @@ function checkOwnership(input: string): void {
 	);
 	expect(ids.size).toBe(statements.length);
 	expect(result.structure.statementCount).toBe(statements.length);
-	// Unicode can widen a descendant's span to its parent's. Such spans cannot
-	// distinguish siblings; compare containment only where source text agrees.
+	// Compare containment where the byte span agrees with the source text.
 	const precise = new Set(
 		statements
 			.filter(
@@ -152,7 +151,7 @@ test("menu containers retain their existing published statements without invente
 	checkOwnership(input);
 });
 
-test("Unicode-widened sibling spans retain traversal ownership instead of becoming a chain", () => {
+test("Unicode siblings have distinct byte spans and retain traversal ownership", () => {
 	const input =
 		':if (true) do={ :put "é"; :put [/system/resource/get uptime] }; :put 3';
 	const { structure } = explainCommand(input);
@@ -162,7 +161,8 @@ test("Unicode-widened sibling spans retain traversal ownership instead of becomi
 		"s0",
 		undefined,
 	]);
-	expect(structure.statements[1]?.span).toEqual(structure.statements[2]?.span);
+	expect(structure.statements[1]?.span).toEqual({ start: 16, end: 25 });
+	expect(structure.statements[2]?.span).toEqual({ start: 27, end: 61 });
 	expect(structure.statements.map((s) => s.block)).toEqual([
 		undefined,
 		0,
@@ -498,8 +498,6 @@ test("write analysis reads the same masked `$[…]` body (#680)", () => {
 });
 
 test("a parenthesized expression keeps its own warning on a non-ASCII line (#680)", () => {
-	// Display spans widen to the statement here (#693); the duplicate check is
-	// by source, so the expression is not mistaken for its bracket.
 	for (const input of ['( "é" . [bad] )', '( "e" . [bad] )']) {
 		const messages = explainCommand(input)
 			.diagnostics.filter((d) => d.severity === "warning")
@@ -525,20 +523,21 @@ test("a `$[` in a comment inside `$(…)` code is not a substitution (#680)", ()
 		expect(result.verdict).toBe("pass");
 		expect(result.diagnostics).toEqual([]);
 	}
-	// From the top-level statement holding a string `$(` on, no bracket is
-	// warned on: the quote scanner can misplace a string boundary there (#695).
-	// A bracket in an EARLIER statement still warns.
-	for (const input of [
-		':put "$(1) $[nosuchcmd]"',
-		':put "$[nosuchcmd] $(1)"',
-		':put "$(1)"\n:put [nosuchcmd]',
-	])
-		expect(explainCommand(input).diagnostics).toEqual([]);
-	expect(
-		explainCommand(':put [nosuchcmd]\n:put "$(1)"').diagnostics.map(
-			(d) => d.span,
-		),
-	).toEqual([{ start: 5, end: 16 }]);
+});
+
+test("a string `$(…)` does not silence the brackets around it (#695)", () => {
+	// #680 recorded these without warning, because a comment in `$(…)` could
+	// misplace a string boundary. The scan reads those comments now.
+	for (const [input, span] of [
+		[':put "$(1) $[nosuchcmd]"', { start: 11, end: 23 }],
+		[':put "$[nosuchcmd] $(1)"', { start: 6, end: 18 }],
+		[':put "$(1)"\n:put [nosuchcmd]', { start: 17, end: 28 }],
+		[':put [nosuchcmd]\n:put "$(1)"', { start: 5, end: 16 }],
+		[':put "$([nosuchcmd])"', { start: 8, end: 19 }],
+	] as const)
+		expect(
+			explainCommand(input).diagnostics.map((d) => [d.message, d.span]),
+		).toEqual([["bare-word head is not a known verb", span]]);
 });
 
 test("a comment the quote scanner misreads in `$(…)` exposes no bracket warning (#680)", () => {
@@ -560,15 +559,20 @@ test("a comment the quote scanner misreads in `$(…)` exposes no bracket warnin
 	}
 });
 
-test("a substitution inside `$(…)` is recorded but never warned on (#680)", () => {
-	// String boundaries in `$(…)` code still come from the quote scanner (#695),
-	// so a reading there is no basis for a warning (the matrix's "brackets
-	// nested in `$(…)`" gap). It still counts for write analysis.
-	const nested = explainCommand(
-		':put "$(:put "$[/ip/$menu/get [nosuchcmd]]")"',
+test("a substitution inside `$(…)` reads as it does outside one (#695)", () => {
+	// #680 recorded these without a warning. The group's comments are read now,
+	// so a reading there is as good as the bare bracket's.
+	const messages = (input: string) =>
+		explainCommand(input).diagnostics.map((d) => d.message);
+	const nested = ':put "$(:put "$[/ip/$menu/get [nosuchcmd]]")"';
+	expect(explainCommand(nested).structure.subcommands).toHaveLength(2);
+	expect(messages(nested)).toEqual([
+		"variable path segment",
+		"context lost to an earlier unreadable statement",
+	]);
+	expect(messages(':put "$[/ip/$menu/get [nosuchcmd]]"')).toEqual(
+		messages(nested),
 	);
-	expect(nested.structure.subcommands).toHaveLength(2);
-	expect(nested.diagnostics).toEqual([]);
 	expect(
 		explainCommand(':put "$(:put "$[/ip/address/remove [find]]")"').structure
 			.containsWrite,
@@ -608,7 +612,8 @@ test("comment text in `$(…)` cannot hide a write or forge a substitution (#680
 	const hidden = explainCommand(
 		':put "$([\n# "\n:len "$[/ip/address/remove [find]]"\n# "\n])"',
 	);
-	expect(hidden.structure.subcommands).toHaveLength(2);
+	// The `[…]` group, the `$[…]` in its string, and the `[find]` in that.
+	expect(hidden.structure.subcommands).toHaveLength(3);
 	expect(hidden.structure.containsWrite).toBe(true);
 	// CHR parses these as `:len 1`, a netwatch `down=` script and `(+ 1 2)`:
 	// each `)` or `$[bad]` is on a comment line. None warns.
@@ -685,4 +690,26 @@ test("bare root navigation `[/]` has no command head (#680)", () => {
 	expect(explainCommand(":put [/ip/address \\\n]").diagnostics).toEqual([]);
 	// Anything after the `/` is still read.
 	expect(explainCommand(":put [/ $x]").verdict).toBe("warn");
+});
+
+test("bracket warnings and subcommands identify the same UTF-8 bytes (#693)", () => {
+	for (const input of [
+		':put ("é" . [bad1] . [bad2])',
+		"\uFEFF:put ([bad1] . [bad2])",
+		':if (true) do={ :put ("🚀" . [bad1] . [bad2]) }',
+	]) {
+		const bytes = Buffer.from(input);
+		const slice = ({ start, end }: { start: number; end: number }) =>
+			bytes.subarray(start, end).toString();
+		const result = explainCommand(input);
+		expect(result.structure.subcommands.map((s) => slice(s.span))).toEqual([
+			"[bad1]",
+			"[bad2]",
+		]);
+		expect(
+			result.diagnostics
+				.filter((d) => d.message === "bare-word head is not a known verb")
+				.map((d) => slice(d.span)),
+		).toEqual(["[bad1]", "[bad2]"]);
+	}
 });

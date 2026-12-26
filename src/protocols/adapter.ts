@@ -291,6 +291,21 @@ export function createProtocolAdapter(
 	return new RestAdapter(config);
 }
 
+/** A native adapter whose connection and login can be made before its first command. */
+export interface NativeApiConnector extends ProtocolAdapter {
+	/**
+	 * Connect and log in now. The session is the one later calls use. A failure
+	 * is what {@link connectNativeApi} threw, unchanged.
+	 */
+	open(options?: { connectTimeoutMs?: number }): Promise<void>;
+}
+
+export function createNativeApiConnector(
+	config: ProtocolAdapterConfig,
+): NativeApiConnector {
+	return new NativeApiAdapter(config);
+}
+
 interface RestResponse {
 	status: number;
 	text: string;
@@ -553,8 +568,10 @@ class RestAdapter implements ProtocolAdapter {
 			tls: { rejectUnauthorized: this.config.insecure !== true },
 		};
 
+		let status: number | undefined;
 		try {
 			const response = await fetch(url, fetchInit);
+			status = response.status;
 			// A binary reply decodes as a byte string through Buffer's latin1;
 			// WHATWG latin1 is windows-1252 and loses 0x80–0x9f. Errors stay UTF-8
 			// text for the message.
@@ -577,7 +594,7 @@ class RestAdapter implements ProtocolAdapter {
 			if (error instanceof CentrsError) {
 				throw error;
 			}
-			throw this.mapTransportFailure(error, path);
+			throw this.mapTransportFailure(error, path, status);
 		} finally {
 			clearTimeout(timeoutHandle);
 		}
@@ -660,8 +677,14 @@ class RestAdapter implements ProtocolAdapter {
 		});
 	}
 
-	private mapTransportFailure(error: unknown, path: string): CentrsError {
+	/** `status` is set when the reply had started: the router answered, then stalled. */
+	private mapTransportFailure(
+		error: unknown,
+		path: string,
+		status?: number,
+	): CentrsError {
 		const { protocol, host, port, timeoutMs } = this.config;
+		const answered = status === undefined ? {} : { status };
 		const signals = collectTransportSignals(error);
 		const codes = signals.codes.map((code) => code.toLowerCase());
 		const messages = signals.messages.map((message) => message.toLowerCase());
@@ -674,7 +697,7 @@ class RestAdapter implements ProtocolAdapter {
 				summary: `Timed out waiting for ${protocol} to respond from ${formatEndpoint(host, port)}.`,
 				remediation:
 					"Increase `--timeout` within the REST ceiling, or confirm the host and port are reachable.",
-				context: { via: protocol, host, port, path, timeoutMs },
+				context: { via: protocol, host, port, path, timeoutMs, ...answered },
 				cause: error,
 			});
 		}
@@ -737,7 +760,7 @@ class RestAdapter implements ProtocolAdapter {
 			summary: `Network request to ${formatEndpoint(host, port)} failed over ${protocol}.`,
 			remediation:
 				"Check the host, port, and service availability, then re-run with `--format json` if you need the structured cause data.",
-			context: { via: protocol, host, port, path },
+			context: { via: protocol, host, port, path, ...answered },
 			cause: error,
 		});
 	}
@@ -771,7 +794,7 @@ function nativeCommandFor(request: ProtocolApiRequest): NativeApiCommand {
 	return command;
 }
 
-class NativeApiAdapter implements ProtocolAdapter {
+class NativeApiAdapter implements NativeApiConnector {
 	readonly protocol: RouterOsProtocol;
 	readonly capabilities: ProtocolAdapterCapabilities = {
 		retrieve: true,
@@ -875,23 +898,79 @@ class NativeApiAdapter implements ProtocolAdapter {
 		request: ProtocolApiRequest,
 		options?: ProtocolSendOptions,
 	): Promise<ProtocolApiResult> {
-		const records = repliesToRecords(
-			await this.talk(nativeCommandFor(request), options),
-		);
+		const replies = await this.talk(nativeCommandFor(request), options);
+		const records = repliesToRecords(replies);
 		switch (request.verb) {
-			case "print":
-				return { data: request.id ? (records[0] ?? null) : records };
+			case "print": {
+				const plain = !request.query?.length && !request.proplist?.length;
+				if (request.id) {
+					// REST answers a plain GET of an absent row with 404.
+					if (plain && !request.listen && records.length === 0) {
+						throw mapRouterOsError("no such item", {
+							transport: "native-api",
+							context: { path: request.path, id: request.id },
+						});
+					}
+					return { data: records[0] ?? null };
+				}
+				// A plain GET of a singleton is an object over REST. Native sends one
+				// row for it, and only a singleton's row has no `.id` (CHR 7.25.3:
+				// every readable menu compared, 81 singletons, no exception).
+				const [only] = records;
+				return {
+					data:
+						plain && records.length === 1 && only && !(".id" in only)
+							? only
+							: records,
+				};
+			}
 			case "add":
-			case "set":
+			case "set": {
+				const data = restStyleMutationData(records);
+				const id =
+					request.verb === "set"
+						? request.id
+						: isPlainObject(data)
+							? readRecordString(data, ".id")
+							: undefined;
+				return { data: (await this.readBack(request.path, id)) ?? data };
+			}
 			case "remove":
 				return { data: restStyleMutationData(records) };
 			case "run":
 				return {
 					data:
-						request.script !== undefined ? restStyleRunData(records) : records,
+						request.script !== undefined
+							? restStyleRunData(records)
+							: // A scalar command answers in `!done` alone, which REST
+								// returns as one object (`{"ret": …}`).
+								replies.length === 1 && replies[0]?.type === "!done"
+								? (records[0] ?? records)
+								: records,
 				};
 			default:
 				return exhaustiveApiVerb(request.verb);
+		}
+	}
+
+	/**
+	 * The row an add or set wrote. REST answers both with the whole row and
+	 * native with at most its id, so native reads it on the same session (equal
+	 * to REST's reply on seven menus, CHR 7.25.3). The write already succeeded:
+	 * a failed read only costs the caller the extra fields.
+	 */
+	private async readBack(
+		path: string,
+		id: string | undefined,
+	): Promise<Record<string, string> | undefined> {
+		if (id === undefined) return undefined;
+		try {
+			const replies = await this.talk(
+				nativeCommandFor({ verb: "print", path, id }),
+			);
+			return repliesToRecords(replies)[0];
+		} catch {
+			return undefined;
 		}
 	}
 
@@ -927,7 +1006,11 @@ class NativeApiAdapter implements ProtocolAdapter {
 		this.session = undefined;
 	}
 
-	private async connect(): Promise<NativeApiSession> {
+	async open(options: { connectTimeoutMs?: number } = {}): Promise<void> {
+		await this.connect(options.connectTimeoutMs);
+	}
+
+	private async connect(connectTimeoutMs?: number): Promise<NativeApiSession> {
 		this.config.signal?.throwIfAborted();
 		if (this.session) {
 			return this.session;
@@ -942,6 +1025,7 @@ class NativeApiAdapter implements ProtocolAdapter {
 			// RouterOS's self-signed cert. (Previously native-api always accepted.)
 			rejectUnauthorized: this.config.insecure !== true,
 			timeoutMs: this.config.timeoutMs,
+			connectTimeoutMs,
 			signal: this.config.signal,
 		});
 		if (this.config.signal?.aborted) {
@@ -1268,8 +1352,8 @@ function restQueryBody(request: ProtocolApiRequest): Record<string, unknown> {
 
 /**
  * Re-map a native add/set/remove reply to the rest-style shape. `add` returns the
- * new id in `=ret=`; surface it as `{".id": ret}` (REST returns the created
- * object with `.id`). `set`/`remove` reply with a bare `!done` (no records) → no
+ * new id in `=ret=`; surface it as `{".id": ret}`, which is the result only when
+ * the row cannot be read back. `set`/`remove` reply with a bare `!done` (no records) → no
  * meaningful body, mirrored as `null`.
  */
 function restStyleMutationData(

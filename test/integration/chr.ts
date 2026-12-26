@@ -228,6 +228,10 @@ export const EXECUTE_AS_STRING_TRAPS_AT_SCRIPT_END_SINCE = "7.25beta1";
  */
 export const PROPLIST_HIGHLIGHT_SPLIT_SINCE = "7.23beta1";
 
+/** #684: 7.26beta5 traps "unknown parameter .json", beta6 was not
+ * published, and 7.26beta7 accepts it. Only a read-side test oracle. */
+export const JSON_REPLIES_SINCE = "7.26beta7";
+
 /**
  * Firewall `find where` started matching unquoted `dst-port=80` and
  * `protocol=tcp`, where older CLI typing selected no rows. API query words

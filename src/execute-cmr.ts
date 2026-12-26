@@ -267,7 +267,9 @@ export async function executeCmr(
 				"Pass RouterOS label syntax, e.g. `--labels all`, `--labels site-a,+edge` or `--labels lab,-controller`.",
 		});
 	}
-	const resolved = await resolveExecuteRequest(request, env);
+	const resolved = await resolveExecuteRequest(request, env, {
+		fallback: false,
+	});
 	const via = resolved.via.value;
 	if (via !== "native-api" && via !== "rest-api") {
 		throw new CentrsError({

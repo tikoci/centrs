@@ -93,7 +93,7 @@ describeFast("--quickchr targets against CHR (#134)", () => {
 			const parse = <T = Envelope>(streams: string[]): T =>
 				JSON.parse(streams.join("\n")) as T;
 
-			// retrieve Q1: REST endpoint from the descriptor; provider provenance;
+			// retrieve Q1: native-api default from the descriptor; provider provenance;
 			// no CDB record index may appear (the CDB was never consulted).
 			const rq1 = await run([
 				"retrieve",
@@ -105,7 +105,7 @@ describeFast("--quickchr targets against CHR (#134)", () => {
 			expect(rq1.exit).toBe(0);
 			const rq1Env = parse(rq1.out);
 			expect(rq1Env.ok).toBe(true);
-			expect(rq1Env.meta.via).toBe("rest-api");
+			expect(rq1Env.meta.via).toBe("native-api");
 			expect(rq1Env.meta.target.identity).toBe(name);
 			expect(rq1Env.meta.target.source?.kind).toBe("provider");
 			expect(rq1Env.meta.target.recordIndex).toBeUndefined();
@@ -165,7 +165,7 @@ describeFast("--quickchr targets against CHR (#134)", () => {
 			]);
 			expect(rqVerbose.exit).toBe(0);
 			expect(rqVerbose.out.join("\n")).not.toMatch(/^(target|via|sources):/m);
-			expect(rqVerbose.err.join("\n")).toMatch(/^via: rest-api$/m);
+			expect(rqVerbose.err.join("\n")).toMatch(/^via: native-api$/m);
 			expect(rqVerbose.err.join("\n")).toMatch(/^sources: via=/m);
 
 			// execute Q1 (#426): an ambient CENTRS_HOST URL must not steer a

@@ -589,23 +589,26 @@ export function lexArgumentTokens(
 
 /**
  * Length of the `\<newline>` continuation at `at`, or 0 — the ONE boundary rule
- * this module and `verbsplit.ts`'s word scanner share.
+ * this module's two walks share.
+ *
+ * Blanks between the backslash and the line break belong to it: CHR 7.25.3
+ * lowers `add \ <newline>address=…` to `address=…` alone, so the `\ ` is no
+ * positional argument (#695).
  *
  * A lone `\r` is deliberately NOT a continuation. Accepting one and then
  * skipping three bytes ate the following character, so an argument the source
  * spells `x` + `comment=2` lexed as plain `comment=2` — a token whose reported
  * name is not the one in the source.
  * That is a silent misread rather than a refusal, which is the one failure this
- * module must not have — and the two scanners disagreeing about where a
- * continuation ends is exactly how `argsAt` and the token stream come to
- * describe different text. Found in review of #202c-1; `\<CR>` alone now falls
+ * module must not have. Found in review of #202c-1; `\<CR>` alone now falls
  * through to the invalid-escape refusal below.
  */
-function continuationLength(text: string, at: number): 0 | 2 | 3 {
+function continuationLength(text: string, at: number): number {
 	if (text[at] !== "\\") return 0;
-	if (text[at + 1] === "\n") return 2;
-	if (text[at + 1] === "\r" && text[at + 2] === "\n") return 3;
-	return 0;
+	let i = at + 1;
+	while (text[i] === " " || text[i] === "\t") i++;
+	if (text[i] === "\r") i++;
+	return text[i] === "\n" ? i + 1 - at : 0;
 }
 
 /**

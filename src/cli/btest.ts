@@ -26,7 +26,7 @@ import {
 import { toYaml } from "../core/yaml.ts";
 import { asCentrsError, formatCentrsErrorText } from "../errors.ts";
 import { describeCentrs, parseDuration } from "../index.ts";
-import type { BtestDirection, BtestProtocol } from "../protocols/btest.ts";
+import type { BtestProtocol } from "../protocols/btest.ts";
 import {
 	type CliCommandMetadata,
 	type CliCommandOption,
@@ -58,8 +58,8 @@ export const btestCommand: CliCommandMetadata = {
 		},
 		{
 			flag: "--direction",
-			valueName: "<receive|transmit|both>",
-			description: "(client) Test direction. Default receive.",
+			valueName: "<receive|rx|transmit|tx|both>",
+			description: "(client) rx means receive (default), tx means transmit.",
 		},
 		{
 			flag: "--duration",
@@ -266,12 +266,13 @@ export function parseClientArgs(args: readonly string[]): ClientCliArgs {
 				break;
 			}
 			case "--direction": {
-				const v = expectValue(args, ++i, arg, btestCommand.options);
+				const raw = expectValue(args, ++i, arg, btestCommand.options);
+				const v = raw === "tx" ? "transmit" : raw === "rx" ? "receive" : raw;
 				if (v !== "receive" && v !== "transmit" && v !== "both")
 					throw new Error(
-						`--direction must be receive|transmit|both; got ${v}.`,
+						`--direction must be receive|rx|transmit|tx|both; got ${v}.`,
 					);
-				request.direction = v as BtestDirection;
+				request.direction = v;
 				break;
 			}
 			case "--duration":

@@ -9,7 +9,7 @@
  *
  * Hang-safety: RouterOS `/tool/bandwidth-test` is an interactive tool that does
  * not always return cleanly to a non-interactive console even with `duration=`,
- * so this suite never blocks on `chr.exec`. Each cycle's **centrs server bounds
+ * so the refusal check uses bounded REST and the data cycles never block on `chr.exec`. Each cycle's **centrs server bounds
  * itself with `durationMs`** (the source of truth) and the bandwidth-test is
  * fired without awaiting; a connectivity failure then surfaces as a fast
  * "0 sessions" assertion, not a multi-minute timeout. `startCentrsServer` also
@@ -98,6 +98,34 @@ describeFast("btest: CHR bandwidth-test client → centrs server (SLIRP)", () =>
 				string
 			>;
 
+			// A zero session token refuses secondary connections. Check the
+			// client's final status too: the server used to count a success (#653).
+			const server = await startCentrsServer({ authenticate: false });
+			const [reply, refused] = await Promise.all([
+				ready.rest("/tool/bandwidth-test", {
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({
+						address: GATEWAY,
+						protocol: "tcp",
+						direction: "receive",
+						duration: TEST_DURATION,
+					}),
+					signal: AbortSignal.timeout(CYCLE_MS),
+				}),
+				server.promise,
+			]);
+			expect(Array.isArray(reply) && reply.at(-1)).toMatchObject({
+				"connection-count": "20",
+				status: "test unsupported",
+			});
+			expect(refused.ok).toBe(true);
+			if (!refused.ok) return;
+			expect(refused.data.sessions).toHaveLength(0);
+			expect(
+				refused.warnings.some((w) => w.message.includes("connection-count=1")),
+			).toBe(true);
+
 			/**
 			 * Run one cycle: start a host server, fire the CHR bandwidth-test (never
 			 * awaited — it self-bounds with `duration=` and the server bounds the
@@ -148,7 +176,7 @@ describeFast("btest: CHR bandwidth-test client → centrs server (SLIRP)", () =>
 			const tcpRxEnv = await runCycle(
 				"tcp-rx",
 				{ authenticate: false },
-				`protocol=tcp direction=receive duration=${TEST_DURATION}`,
+				`protocol=tcp connection-count=1 direction=receive duration=${TEST_DURATION}`,
 			);
 			const udpTxEnv = await runCycle(
 				"udp-tx",
@@ -158,7 +186,7 @@ describeFast("btest: CHR bandwidth-test client → centrs server (SLIRP)", () =>
 			const ecRxEnv = await runCycle(
 				"ec-srp5-tcp-rx",
 				{ authenticate: true, username: "btestuser", password: "btestpass" },
-				`protocol=tcp direction=receive user=btestuser password=btestpass duration=${TEST_DURATION}`,
+				`protocol=tcp connection-count=1 direction=receive user=btestuser password=btestpass duration=${TEST_DURATION}`,
 			);
 			const udpRxEnv = await runCycle(
 				"udp-rx-smoke",

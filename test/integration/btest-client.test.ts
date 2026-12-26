@@ -13,9 +13,9 @@
  * with an `extraPorts` forward `{ name: "btest", host: 0, guest: 2000, proto: "tcp" }`
  * — a host TCP port mapped onto the guest's bandwidth server on 2000. The centrs client
  * dials `127.0.0.1:<host port>`. The same SLIRP inbound path already carries REST
- * and SSH, so no firewall change is needed. TCP only: UDP needs the server's
- * datagrams to traverse SLIRP back to the host, which this forward does not give
- * (README, Open questions) — UDP stays loopback/transitive.
+ * and SSH, so no firewall change is needed.
+ * Match the forwarded UDP ports on both sides so the negotiated port is
+ * routable. TCP sessions also advance the UDP port allocator on RouterOS.
  *
  * Hang-safety: unlike the server suite, every cycle here is a centrs *client* that
  * self-bounds with `durationMs`, so each `btestClient` returns on its own; the CHR
@@ -54,9 +54,19 @@ describeFast(
 				| Awaited<ReturnType<typeof startIntegrationChr>>["chr"]
 				| undefined;
 			try {
+				// This sequence uses offsets 10 and 11 on RouterOS 7.25.3.
+				const base = 22000 + Math.floor(Math.random() * 8000);
 				const started = await startIntegrationChr({
 					name: `centrs-btest-client-${Date.now()}`,
-					extraPorts: [{ name: "btest", host: 0, guest: 2000, proto: "tcp" }],
+					extraPorts: [
+						{ name: "btest", host: 0, guest: 2000, proto: "tcp" },
+						...Array.from({ length: 16 }, (_, i) => ({
+							name: `data${i}`,
+							host: base + i,
+							guest: base + i,
+							proto: "udp" as const,
+						})),
+					],
 				});
 				chr = started.chr;
 				const ready = chr;
@@ -182,15 +192,11 @@ describeFast(
 					}`,
 				);
 
-				// 6 + 7. UDP receive / both (#88): the client cell's UDP coverage. The
-				//    server→client return rides the guest→host SLIRP gateway
-				//    (`10.0.2.2:clientUdpPort`) — the same path the server cell's
-				//    UDP-transmit uses — so it needs NO host→guest UDP forward and no
-				//    quickchr change; PR #86's unconnected client socket is what made it
-				//    work (a `connect()` filter previously dropped every datagram). This
-				//    was the "validated manually only" gap (#88); it is now CHR-gated. We
-				//    assert the reverse path (rx > 0); client→server transmit verification
-				//    needs server-side stats and stays covered by the server cell.
+				// Guest-to-host still uses the SLIRP gateway. Match the return
+				// ports as well so the guest can acknowledge the upload (#172).
+				await ready.exec(
+					`/tool/bandwidth-server set allocate-udp-ports-from=${base}`,
+				);
 				const udpReceive = await runClient({
 					protocol: "udp",
 					remoteUdpTxSize: 1000,
@@ -202,8 +208,8 @@ describeFast(
 					remoteUdpTxSize: 1000,
 				});
 				console.log(
-					`  [udp-receive] ok=${udpReceive.ok} ${udpReceive.ok ? `rx=${udpReceive.data.totalRxBytes} lost=${udpReceive.data.totalLostPackets}` : udpReceive.error.code}` +
-						`\n  [udp-both] ok=${udpBoth.ok} ${udpBoth.ok ? `tx=${udpBoth.data.totalTxBytes} rx=${udpBoth.data.totalRxBytes} lost=${udpBoth.data.totalLostPackets}` : udpBoth.error.code}`,
+					`  [udp-receive] port=${udpReceive.ok ? udpReceive.data.serverUdpPort : "-"} ok=${udpReceive.ok} ${udpReceive.ok ? `rx=${udpReceive.data.totalRxBytes} lost=${udpReceive.data.totalLostPackets}` : udpReceive.error.code}` +
+						`\n  [udp-both] ok=${udpBoth.ok} ${udpBoth.ok ? `port=${udpBoth.data.serverUdpPort} peer=${udpBoth.data.peerRxBytes} tx=${udpBoth.data.totalTxBytes} rx=${udpBoth.data.totalRxBytes} lost=${udpBoth.data.totalLostPackets}` : udpBoth.error.code}`,
 				);
 
 				// ── assertions ──
@@ -267,9 +273,7 @@ describeFast(
 				expect(single.ok).toBe(true);
 				if (single.ok) expect(single.data.activeConnections).toBe(1);
 
-				// 6 + 7. UDP receive / both (#88): the server→client reverse path now
-				//    lands real UDP throughput on the centrs client over CHR — the gap
-				//    that was "validated manually only."
+				// 6 + 7. Check local reception and peer-reported delivery separately.
 				expect(
 					udpReceive.ok,
 					`udp receive failed: ${udpReceive.ok ? "" : `${udpReceive.error.code} ${udpReceive.error.summary}`}`,
@@ -282,6 +286,7 @@ describeFast(
 				).toBe(true);
 				if (udpBoth.ok) {
 					expect(udpBoth.data.totalTxBytes).toBeGreaterThan(0);
+					expect(udpBoth.data.peerRxBytes).toBeGreaterThan(0);
 					expect(udpBoth.data.totalRxBytes).toBeGreaterThan(0);
 				}
 

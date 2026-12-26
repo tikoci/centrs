@@ -14,13 +14,13 @@ spec showed that one example was carrying two contradictory readings. It gets it
 own assertion (`1b` ↔ assertion `1b`); the numbering never renumbers, because
 these numbers are cited from issues and commit messages.
 
-`$R` is `<host>:<rest-port>` resolved by quickchr; `$A` is `<host>` and
+`$R` is `http://<host>:<rest-port>` resolved by quickchr; `$A` is `<host>` and
 `$API_PORT` is the native API port (`chr.ports.api`); `$U` / `$P` are CHR
 credentials from the harness. Live examples are **target-first**
 (`explain <router> '<input>'`); RouterOS input is single-quoted so the shell
 never expands `$vars` or splits on `>`. Envelope-asserting examples pass
-`--json`; live examples ride **rest-api** unless they explicitly pin
-`--via native-api`.
+`--json`; live examples ride **rest-api**, which the `http://` in `$R` selects,
+unless they explicitly pin `--via native-api`.
 
 ## Offline (no router, no CDB — canonicalizer only)
 
@@ -1116,3 +1116,16 @@ the unique prefix of `distance` and is `num`. `comment` is `str`. `chain` is
 with a blank row. No menu argument gets `observedType`: its own parser
 converts it, which is the schema's slot. The text output prints
 `observed=ip(2.0.0.2)` and `schema=ip|ip6|enum` on the value rows.
+
+### 54. A comment inside a substitution closes nothing
+
+```bash
+centrs explain ':put "$[\ # ] note
+/system/identity/set name=x]"' --json
+```
+
+`verdict` is `pass` and `containsWrite` is `true`: the `]` is in a comment, so
+the `$[…]` runs on to the `set`. The same holds for a `"`, `)` or `]` in a
+comment of `$(…)` code. An empty statement in a bracket changes nothing either:
+`:put [/ip/address/print;]` reads as `/ip/address/print`. A `#` where RouterOS
+takes no comment, as in `:put "$(1 + \ # )⏎2)"`, still fails.

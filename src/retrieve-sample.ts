@@ -11,7 +11,6 @@
 
 import type { EnvelopeValidationMeta } from "./core/envelope.ts";
 import { CentrsError } from "./errors.ts";
-import { createProtocolAdapter } from "./protocols/adapter.ts";
 import {
 	buildRetrieveErrorEnvelope,
 	buildRetrieveErrorEnvelopeFromResolved,
@@ -31,6 +30,7 @@ import {
 	streamEnvelope,
 	streamLineEnvelope,
 } from "./retrieve-stream.ts";
+import { openTransport } from "./transport-selection.ts";
 
 export interface RetrieveSampleOptions {
 	/** Ctrl-C: ends the sample with `stopReason: "interrupted"`. */
@@ -92,17 +92,7 @@ export async function* retrieveSample(
 		);
 		return;
 	}
-	const backend = createProtocolAdapter({
-		protocol: resolved.via.value,
-		host: resolved.target.host,
-		port: resolved.target.port,
-		tls: resolved.target.tls,
-		baseUrl: resolved.target.baseUrl,
-		username: resolved.auth.username,
-		password: resolved.auth.password,
-		timeoutMs: resolved.timeoutMs.value,
-		insecure: resolved.insecure?.value,
-	});
+	const backend = openTransport(resolved);
 	const sample = resolved.sample ?? { intervalMs: 0 };
 	let samples = 0;
 	let stopReason: RetrieveSampleStopReason | undefined;
@@ -132,7 +122,20 @@ export async function* retrieveSample(
 				sample.durationMs,
 			);
 		}
-		yield streamEnvelope(resolved, validation, null, { kind: "started" });
+		// Without validation nothing has connected yet, and `started` names the
+		// transport. A failure here is the first read's, which reports it.
+		await unlessAborted(
+			(backend.ready?.() ?? Promise.resolve()).catch(() => {}),
+			abandon.signal,
+		);
+		const started = streamEnvelope(resolved, validation, null, {
+			kind: "started",
+		});
+		// Known before the first sample, and the summary may be hours away.
+		started.warnings = resolved.warnings.filter(
+			(warning) => warning.code === "transport/fallback",
+		);
+		yield started;
 		try {
 			while (stopReason === undefined) {
 				const sentAt = Date.now();

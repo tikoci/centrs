@@ -8,8 +8,17 @@
  */
 
 import { commandVerbIndex } from "./catalog.ts";
+import {
+	type BraceFacts,
+	blankSpans,
+	breaksLine,
+	CodeScanner,
+	escapedSpaceLength,
+	type Lookback,
+	type QuotedStringScan,
+	type SourceSpan,
+} from "./code-scan.ts";
 import { isKnownMenuPath } from "./is-known-menu.ts";
-import { scanQuotedString } from "./quoted-string.ts";
 import { runNamesCommand, runTokens } from "./run-tokens.ts";
 import { VERBS } from "./verbs.ts";
 
@@ -129,22 +138,27 @@ function isAsciiLetter(char: string | undefined): boolean {
  * all accepted on CHR 7.25. A bare word followed by a top-level `;` is array
  * members, not commands — `.proplist={name;comment}` is device-rejected —
  * so it keeps the error, as do `{1;2}`, `{"x"}`, `{}` and `$`-led values,
- * which cannot open a command at all. The scan touches each byte between
- * the braces once, skipping strings and `#`-to-end-of-line runs, so it is
- * linear; it works on masked and unmasked text alike (a masked comment is
- * already whitespace).
+ * which cannot open a command at all. Escaped whitespace before the first word
+ * is whitespace: `down={\⏎:beep }` lowers to `down-script=` (CHR 7.25.3).
+ *
+ * A caller that does not know where the body closes passes the end of what it
+ * may read; the body's own `}` ends the look. Each byte between the braces is
+ * read at most once, so this is linear, and it works on masked and unmasked
+ * text alike (a masked comment is already whitespace).
  */
 export function braceBodyIsScriptLike(
 	text: string,
 	open: number,
 	end: number,
+	stringEnd: (at: number) => number = (at) => scanQuotedString(text, at).end,
 ): boolean {
 	let j = open + 1;
 	for (;;) {
 		if (j >= end) return false;
 		const c = text[j] as string;
-		if (c === " " || c === "\t" || c === "\r" || c === "\n") {
-			j++;
+		const escaped = escapedSpaceLength(text, j);
+		if (escaped > 0 || isAsciiWhitespace(c)) {
+			j += Math.max(escaped, 1);
 			continue;
 		}
 		if (c === "#") {
@@ -156,20 +170,40 @@ export function braceBodyIsScriptLike(
 		break;
 	}
 	let depth = 0;
+	// Where a statement or a line starts, a `#` opens a comment, and a delimiter
+	// in it is not structure: `down={beep⏎ # (⏎} up={beep}` (CHR 7.25.3).
+	let atLead = false;
+	// A `;` behind any other `#` on the same line separates nothing, but a `}`
+	// there may still be the close: `{ beep a#b }` has no comment in it.
+	let afterHash = false;
 	while (j < end) {
 		const c = text[j] as string;
-		if (c === '"') {
-			const scan = scanQuotedString(text, j);
-			j = Math.min(scan.end, end);
+		const escaped = escapedSpaceLength(text, j);
+		if (escaped > 0) {
+			if (breaksLine(text[j + 1])) {
+				atLead = true;
+				afterHash = false;
+			}
+			j += escaped;
 			continue;
 		}
-		if (c === "#") {
+		if (c === "#" && atLead) {
 			while (j < end && text[j] !== "\n") j++;
 			continue;
 		}
-		if (c === "{" || c === "[" || c === "(") depth++;
-		else if ((c === "}" || c === "]" || c === ")") && depth > 0) depth--;
-		else if (c === ";" && depth === 0) return false;
+		if (!isAsciiWhitespace(c)) atLead = c === ";" || c === "{" || c === "[";
+		else if (c === "\n") atLead = true;
+		if (c === '"') {
+			j = Math.min(stringEnd(j), end);
+			continue;
+		}
+		if (c === "\n") afterHash = false;
+		else if (c === "#") afterHash = true;
+		else if (c === "{" || c === "[" || c === "(") depth++;
+		else if (c === "}" || c === "]" || c === ")") {
+			if (depth > 0) depth--;
+			else if (c === "}") return true;
+		} else if (c === ";" && depth === 0 && !afterHash) return false;
 		j++;
 	}
 	return true;
@@ -301,39 +335,44 @@ function statementIndex(text: string): StatementIndex {
 	const nestedSeparators = new Map<number, number>();
 	const matchingBrace = new Map<number, number>();
 	const delimiters: { char: string; at: number }[] = [];
+	const scan = documentScan(text);
+	let nextComment = 0;
 	let boundary = -1;
 	let first = -1;
 	let forbidden = -1;
-	let comment = false;
 	let i = 0;
 	while (i < text.length) {
 		boundaries[i] = boundary;
 		firstContent[i] = first;
 		lastForbidden[i] = forbidden;
 		const c = text[i] as string;
-		// A statement-leading `#` runs to the line end, and a `{`, `}` or `"` in
-		// it is not structure: `/ip { # }⏎address { print {1;2} } }` is rejected
-		// at the inner `{` on CHR 7.24.5 and 7.23.8, so the `}` must not close
-		// `/ip {` (#351). Read raw, the bytes are blank, as `maskComments` makes
-		// them; read masked, they already are.
-		if (comment && c !== "\n") {
-			i++;
-			continue;
-		}
-		comment = false;
-		if (c === "#" && first === -1 && delimiters.at(-1)?.char !== "(") {
-			comment = true;
-			i++;
+		// A `{`, `}` or `"` in a comment is not structure: `/ip { # }⏎address {
+		// print {1;2} } }` is rejected at the inner `{` on CHR 7.24.5 and 7.23.8,
+		// so the `}` must not close `/ip {` (#351). Read raw, the bytes are blank,
+		// as `maskComments` makes them; read masked, they already are.
+		const comment = scan.comments[nextComment];
+		if (comment !== undefined && comment.start === i) {
+			boundaries.fill(boundary, i, comment.end);
+			firstContent.fill(first, i, comment.end);
+			lastForbidden.fill(forbidden, i, comment.end);
+			i = comment.end;
+			nextComment++;
 			continue;
 		}
 		if (c === '"') {
-			const end = Math.min(scanQuotedString(text, i).end, text.length);
+			const end = scan.scanner.string(i).end;
 			boundaries.fill(boundary, i + 1, end + 1);
 			firstContent.fill(first === -1 ? i : first, i + 1, end + 1);
 			lastForbidden.fill(i, i + 1, end + 1);
 			if (first === -1) first = i;
 			forbidden = i;
 			i = end;
+			continue;
+		}
+		// Escaped whitespace is whitespace. Only the pair on one line needs this:
+		// a line break resets `first` below either way.
+		if (escapedSpaceLength(text, i) > 0 && text[i + 1] !== "\n") {
+			i++;
 			continue;
 		}
 		if (c === "{" || c === "[" || c === "(") {
@@ -367,6 +406,118 @@ function statementIndex(text: string): StatementIndex {
 	};
 	if (cacheStatementIndex(text, index)) adoptBoundaryText(text, index);
 	return index;
+}
+
+/** The {@link Lookback} over a whole text's statement index. */
+function indexLookback(text: string): Lookback {
+	const index = statementIndex(text);
+	return {
+		factsAt: (open) => {
+			const boundary = index.boundaries[open] ?? -1;
+			return {
+				boundary,
+				first: index.firstContent[open] ?? -1,
+				forbidden: index.lastForbidden[open] ?? -1,
+				outer:
+					boundary < 0 || text[boundary] === "{" || text[boundary] === "["
+						? boundary
+						: (index.nestedSeparators.get(boundary) ?? -1),
+			};
+		},
+		stringEnd: (at) => scanQuotedString(text, at).end,
+		bodyLimit: (open) => {
+			const close = index.matchingBrace.get(open);
+			return close === undefined ? text.length : close + 1;
+		},
+	};
+}
+
+interface DocumentScan {
+	text: string;
+	scanner: CodeScanner;
+	comments: SourceSpan[];
+	stringComments: SourceSpan[];
+}
+
+// The mask and the statement index of one text are built back to back from the
+// same scan, so one slot is what saves the second walk.
+let recentScan: DocumentScan | undefined;
+
+/** `text` scanned as a document: its comments, and its strings' ends. */
+function documentScan(text: string): DocumentScan {
+	if (recentScan?.text === text) return recentScan;
+	const scanner = codeScanner(text, text.length);
+	const { comments, stringComments } = scanner.document();
+	const scan = { text, scanner, comments, stringComments };
+	if (canRetainStatementIndex(text)) recentScan = scan;
+	return scan;
+}
+
+function codeScanner(text: string, limit: number): CodeScanner {
+	return new CodeScanner(text, limit, braceBearsStatements);
+}
+
+/** `text` with its comments blanked. See `segment.ts` → `maskComments`. */
+export function maskDocument(text: string): string {
+	return blankSpans(text, documentScan(text).comments);
+}
+
+/**
+ * The comments inside the substitution code of `text`'s strings, in order.
+ *
+ * The document's own comment list leaves them out, because to a statement
+ * walker the whole string is opaque.
+ */
+export function commentsInStrings(text: string): readonly SourceSpan[] {
+	return documentScan(text).stringComments;
+}
+
+/**
+ * Find the end of the double-quoted string that opens at `open` (H3).
+ *
+ * The one shared string skip for every structural scan in `explain`. A string is
+ * NOT opaque up to the next `"`: a `$[…]` or `$(…)` substitution inside it is
+ * CODE, and that code may open strings of its own —
+ * `:local a "$[[:parse "(\"x\")"]]"` is ONE string on the device (CHR 7.23.2
+ * `/console/inspect request=highlight` classes the following `#` line `comment`
+ * and both `$a` occurrences `variable-local`). A scanner that stops at the first
+ * nested `"` flips its quote phase and reads every later comment as string
+ * content; on the frozen 913-script corpus that hid 2,184 device-`comment` bytes
+ * across 7 files, and cost `symbols.ts` 3.1 points of precision before it grew
+ * the frame model this function now shares (#198/#199).
+ *
+ * That code may hold comments too, and a quote or delimiter in one is not
+ * structure: `"$([⏎# ]) $[bad]⏎:len "a"])"` is one string (#695). See
+ * `code-scan.ts`, which also caps the frame depth and fails closed past it.
+ *
+ * `limit` is the end of the region the caller is reading, defaulting to the
+ * whole text. A reader working on a RANGE of a larger document must pass it:
+ * a string left unterminated inside the range would otherwise be closed by a
+ * quote belonging to later text, which is not the answer the same reader gets
+ * from the range taken as a string of its own (#322).
+ */
+export function scanQuotedString(
+	text: string,
+	open: number,
+	limit: number = text.length,
+): QuotedStringScan {
+	const { end, closed } = codeScanner(text, limit).string(open);
+	return { end, closed };
+}
+
+/**
+ * One substitution of a string, from the `[` or `(` at `open`, with its own
+ * comment mask. `masked` runs from the opener through the closing delimiter, or
+ * to `limit` when there is none; `end` is that delimiter's offset in `text`.
+ */
+export function scanSubstitution(
+	text: string,
+	open: number,
+	limit: number,
+): { end: number; closed: boolean; source: string; masked: string } {
+	const { end, closed, comments } = codeScanner(text, limit).substitution(open);
+	const source = text.slice(open, closed ? end + 1 : end);
+	return { end, closed, source, masked: blankSpans(source, comments, open) };
 }
 
 /** Closing `}` paired with `open`, outside strings/comments, when one exists. */
@@ -516,15 +667,22 @@ export function scopeNameFromMasked(
 	open: number,
 	floor = 0,
 ): string | null {
-	const index = statementIndex(masked);
-	const start = Math.max((index.boundaries[open] ?? -1) + 1, floor);
+	return scopeNameAt(masked, open, floor, indexLookback(masked).factsAt(open));
+}
+
+function scopeNameAt(
+	masked: string,
+	open: number,
+	floor: number,
+	{ boundary, first }: BraceFacts,
+): string | null {
+	const start = Math.max(boundary + 1, floor);
 	const named = trailingName(masked, start, open);
 	if (named !== null) {
 		const name = named.toLowerCase();
 		if (SCOPE_ARG_NAMES.has(name)) return name;
 		const heads = HEAD_SCOPED_ARG_NAMES[name];
 		if (heads !== undefined) {
-			const first = index.firstContent[open] ?? -1;
 			const head =
 				first < start
 					? ""
@@ -541,11 +699,7 @@ export function scopeNameFromMasked(
 	// `:do {`, `:retry {`, `:onerror Err {` — the directive may carry ONE bare
 	// error-variable word before the brace. A second token that is not an
 	// identifier (`:onerror [find] {`) is not this form, so the brace is a value.
-	const firstContentOffset = index.firstContent[open] ?? -1;
-	const words =
-		firstContentOffset < start
-			? []
-			: leadingWords(masked, firstContentOffset, open, 3);
+	const words = first < start ? [] : leadingWords(masked, first, open, 3);
 	const firstWord = (words[0] ?? "").toLowerCase();
 	const body = DIRECTIVE_BODY[firstWord];
 	if (body === undefined) return null;
@@ -572,10 +726,36 @@ export function braceStartsStatements(
 	floor = 0,
 	unprovenName: "body" | "value" = "body",
 ): boolean {
-	if (scopeNameFromMasked(text, open, floor) !== null) return true;
-	const index = statementIndex(text);
-	const boundary = index.boundaries[open] ?? -1;
-	const start = Math.max(boundary + 1, floor);
+	return bearsStatementsAt(
+		text,
+		open,
+		floor,
+		indexLookback(text),
+		unprovenName,
+	);
+}
+
+/** {@link braceStartsStatements} as the scan below this module asks it. */
+function braceBearsStatements(
+	text: string,
+	open: number,
+	floor: number,
+	lookback: Lookback,
+): boolean {
+	return bearsStatementsAt(text, open, floor, lookback, "body");
+}
+
+function bearsStatementsAt(
+	text: string,
+	open: number,
+	floor: number,
+	lookback: Lookback,
+	unprovenName: "body" | "value",
+): boolean {
+	const facts = lookback.factsAt(open);
+	if (scopeNameAt(text, open, floor, facts) !== null) return true;
+	const { first } = facts;
+	const start = Math.max(facts.boundary + 1, floor);
 	const named = trailingName(text, start, open);
 	if (named !== null) {
 		// A `name={` with a script-like body reads as a body for every
@@ -586,11 +766,11 @@ export function braceStartsStatements(
 		// ambiguity before this skip.
 		if (isScriptBodyName(named.toLowerCase())) return true;
 		if (unprovenName === "value") return false;
-		const close = matchingBraceEnd(text, open);
 		return braceBodyIsScriptLike(
 			text,
 			open,
-			close === undefined ? text.length : close + 1,
+			lookback.bodyLimit(open),
+			lookback.stringEnd,
 		);
 	}
 	// `source { :beep }` — the same body with the `=` left out (#350). Every
@@ -602,23 +782,18 @@ export function braceStartsStatements(
 	// `:local myscript {1;2}` keeps its brace an array.
 	const bare = trailingBareArgumentName(text, start, open);
 	if (bare !== null && isScriptBodyName(bare)) {
-		const head = index.firstContent[open] ?? -1;
 		const word =
-			head < start ? "" : (leadingWords(text, head, open, 1)[0] ?? "");
+			first < start ? "" : (leadingWords(text, first, open, 1)[0] ?? "");
 		if (!/^:|^(?:local|global)$/i.test(word)) return true;
 	}
 
 	// H7's bare `{...}` and `/menu {...}` containers are statement bodies too,
 	// but a run that already names a command makes the brace its operand (#496).
 	// `start` follows the last `{`, so each brace reads its own run: linear.
-	const first = index.firstContent[open] ?? -1;
 	if (first < start) return true;
 	if (text[first] === "/")
-		return (
-			(index.lastForbidden[open] ?? -1) < start &&
-			!runNamesCommand(text.slice(first, open))
-		);
-	return menuBlockPath(text, open, floor) !== null;
+		return facts.forbidden < start && !runNamesCommand(text.slice(first, open));
+	return blockPathAt(text, lookback, open, floor, 0) !== null;
 }
 
 /** Nesting a {@link menuBlockPath} lookup follows before it abstains. */
@@ -664,21 +839,22 @@ export function menuBlockPath(
 	open: number,
 	floor = 0,
 ): readonly string[] | null {
-	return blockPathAt(text, statementIndex(text), open, floor, 0);
+	return blockPathAt(text, indexLookback(text), open, floor, 0);
 }
 
 function blockPathAt(
 	text: string,
-	index: StatementIndex,
+	lookback: Lookback,
 	open: number,
 	floor: number,
 	depth: number,
 ): readonly string[] | null {
 	if (depth > MAX_MENU_BLOCK_DEPTH) return null;
-	const start = Math.max((index.boundaries[open] ?? -1) + 1, floor);
-	const first = index.firstContent[open] ?? -1;
-	if (first < start) return enclosingBlockPath(text, index, open, floor, depth);
-	if ((index.lastForbidden[open] ?? -1) >= start) return null;
+	const { boundary, first, forbidden, outer } = lookback.factsAt(open);
+	const start = Math.max(boundary + 1, floor);
+	if (first < start)
+		return enclosingBlockPath(text, lookback, outer, floor, depth);
+	if (forbidden >= start) return null;
 	const run = text.slice(first, open);
 	if (text[first] === "/") {
 		if (runNamesCommand(run)) return null;
@@ -688,7 +864,7 @@ function blockPathAt(
 	if (!RELATIVE_MENU_RUN.test(trimmed)) return null;
 	const names = trimmed.split(/[\s/]+/);
 	if (names.some((name) => VERBS.has(name))) return null;
-	const parent = enclosingBlockPath(text, index, open, floor, depth);
+	const parent = enclosingBlockPath(text, lookback, outer, floor, depth);
 	if (parent === null) return null;
 	const path = [...parent, ...names];
 	if (commandVerbIndex(path) !== null || !isKnownMenuPath(path)) return null;
@@ -696,45 +872,18 @@ function blockPathAt(
 }
 
 /**
- * The path of the container `{` around the statement that holds `at`, when it
- * is one. The statement starts after a boundary: an opening `{`/`[` is the
- * enclosing delimiter itself, and a separator records it.
+ * The path of the container `{` at `outer`, the delimiter a statement sits
+ * directly inside, when it is one.
  */
 function enclosingBlockPath(
 	text: string,
-	index: StatementIndex,
-	at: number,
+	lookback: Lookback,
+	outer: number,
 	floor: number,
 	depth: number,
 ): readonly string[] | null {
-	const boundary = index.boundaries[at] ?? -1;
-	const outer =
-		boundary < 0 || text[boundary] === "{" || text[boundary] === "["
-			? boundary
-			: (index.nestedSeparators.get(boundary) ?? -1);
 	if (outer < floor || text[outer] !== "{") return null;
-	return blockPathAt(text, index, outer, floor, depth + 1);
-}
-
-/**
- * Whether the `#` at `at` opens a comment line inside an array literal (#503).
- *
- * `frame` is the innermost open delimiter. CHR 7.24.5 and 7.22.1 agree: inside
- * a `{…}` that is not a statement body, a `#` at column 0 comments out the
- * rest of its line, at any nesting depth and in argument values too
- * (`:local z {a=1;⏎# c⏎b=2}` → `value=a=1;b=2`, `:foreach i in={1;⏎# c⏎2}`).
- * An indented `#` (space or tab), a `#` after a value or `;` on the same line,
- * and a `#` directly inside `( … )` are still syntax errors. A comment-only
- * array is rejected, but so is `{}`: that is the empty-array rule, not this one.
- */
-export function startsArrayCommentLine(
-	text: string,
-	at: number,
-	frame: { char: string; statements: boolean } | undefined,
-): boolean {
-	return (
-		text[at - 1] === "\n" && frame?.char === "{" && frame.statements === false
-	);
+	return blockPathAt(text, lookback, outer, floor, depth + 1);
 }
 
 /**

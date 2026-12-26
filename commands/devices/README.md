@@ -120,10 +120,10 @@ resolver settings.
 | `identity`      | lookup   | Device `/system/identity`; a resolvable handle. May repeat across records. |
 | `mac`           | lookup   | A MAC, when `target` is not the MAC.                                    |
 | `ip`            | lookup   | An IP, when `target` is not the IP.                                     |
-| `via`           | override | Default transport for this device (`rest-api`, `native-api`, `ssh`, …). |
+| `via`           | override | Transport for this device (`rest-api`, `native-api`, `ssh`, …). A pin: it never falls back. |
 | `validate`      | override | `true` / `false`. `false` is the escape hatch; CLI overrides.           |
 | `timeout`       | override | Default request timeout in ms. Per-transport caps still apply.          |
-| `port`          | override | Legacy all-transport port (REST, native API, SSH, MAC-Telnet delivery). Prefer the per-service keys below. Omitted when equal to the protocol default. |
+| `port`          | override | Legacy all-transport port (REST, native API, SSH, MAC-Telnet delivery). Prefer the per-service keys below. With no `via`, 80/443 mean rest-api and any other number native-api, with no fallback. Omitted when equal to the protocol default. |
 | `www-port`, `www-ssl-port` | override | REST port, plain/TLS. Beats `port`. See "Per-service ports". |
 | `api-port`, `api-ssl-port` | override | Native API port, plain/TLS. Beats `port`. |
 | `ssh-port`      | override | SSH port (execute, terminal, SFTP transfer). Beats `port`. |
@@ -161,9 +161,18 @@ Rules:
   native's existing explicit 8728 (plain) / 8729 (TLS) rule. A port typed in
   the target URL fills the gap when no port flag or setting gives one; when
   both are given, `--port` wins, because it travels with `--via` (#622). One
-  exception: native API ignores the port of a target that matched a CDB
-  record, because a record's `host:port` is often its WinBox port. An invalid
-  value warns `cdb/invalid-option` and counts as absent. `meta.settings.port` names
+  exception: a bare port in the address of a matched CDB record is WinBox's, so
+  REST, SSH, SFTP and native API all ignore it (#717). Save those ports under
+  the keys above; an `http(s)://host:port` address still names a REST port. When
+  `port=` is what a call used, `tip/legacy-cdb-port` names the key to replace it
+  with (#621). An invalid
+  value warns `cdb/invalid-option` and counts as absent. When nothing else
+  chooses the transport (no `via`, no port from the caller, no `http(s)://`
+  target), a record that has any of the four REST and native keys supplies each
+  transport's own endpoint, so its `port=` is ignored and native-api can still
+  fall back to rest-api. One with `www-ssl-port=` and neither native key means
+  rest-api over https, with no fallback. With no `via`, an `http(s)://` target means rest-api on the
+  matching `www-port=`/`www-ssl-port=`, else `port=`. `meta.settings.port` names
   the key that won (e.g. `record:3:www-ssl-port`).
 - Unknown keys → `cdb/unknown-option` warning. The call still succeeds.
 - Tokens are shell-word tokenized. Values with spaces require double quotes

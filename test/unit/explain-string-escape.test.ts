@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import {
 	collectStringEscapeDefects,
-	scanQuotedString,
 	walkStringEscapes,
 } from "../../src/explain/quoted-string.ts";
+import { scanQuotedString } from "../../src/explain/segment.ts";
 import { explainCommand } from "../../src/explain.ts";
 
 describe("string escape validation (#247)", () => {
