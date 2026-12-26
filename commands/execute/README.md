@@ -177,8 +177,8 @@ selection**, examples F1–F5). `romon` and `winbox-terminal` remain
   `--host` (`host:port`, `http://host:port`, including an explicit
   `:80`/`:443`) is honored. `--port` and the `CENTRS_PORT` environment variable
   win over it; it wins over the CDB record's port keys and config, and the
-  transport default comes last. The port carried by a matched CDB
-  record's `target` is not applied to native-api. mac-telnet addresses the MAC,
+  transport default comes last. A bare port in a matched CDB
+  record's `target` is WinBox's and is not applied. mac-telnet addresses the MAC,
   so its `--host`/`--port` are only the UDP delivery endpoint; a `CENTRS_HOST` in
   `centrs.env` does not change it.
 - When the resolved transport is mac-telnet and **no** username or password is

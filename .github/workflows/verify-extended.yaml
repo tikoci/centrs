@@ -128,13 +128,20 @@ jobs:
             tail -60 /tmp/ext-output.txt 2>/dev/null || echo "(no output captured)"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+      - name: Collect successful CHR boots
+        id: boots
+        if: always()
+        continue-on-error: true
+        run: bun run scripts/chr-boots.ts
       - name: Upload logs
         if: always()
         continue-on-error: true
         uses: actions/upload-artifact@v7
         with:
           name: verify-extended-macos-x86
-          path: /tmp/ext-output.txt
+          path: |
+            /tmp/ext-output.txt
+            ${{ runner.temp }}/boot-log.ndjson
           if-no-files-found: warn
           retention-days: 7
 
@@ -222,12 +229,19 @@ jobs:
             tail -60 /tmp/ext-output.txt 2>/dev/null || echo "(no output captured)"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+      - name: Collect successful CHR boots
+        id: boots
+        if: always()
+        continue-on-error: true
+        run: bun run scripts/chr-boots.ts
       - name: Upload logs
         if: always()
         continue-on-error: true
         uses: actions/upload-artifact@v7
         with:
           name: verify-extended-windows-x86
-          path: /tmp/ext-output.txt
+          path: |
+            /tmp/ext-output.txt
+            ${{ runner.temp }}/boot-log.ndjson
           if-no-files-found: warn
           retention-days: 7

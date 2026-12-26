@@ -33,6 +33,7 @@ export interface QaRunInput {
 	outcome: QaOutcome;
 	suites?: number;
 	examples?: number;
+	chrBoots?: number;
 	commitSha?: string;
 	/** ISO timestamp; defaults to now. */
 	runDate?: string;
@@ -47,6 +48,8 @@ export interface QaRunRow {
 	outcome: QaOutcome;
 	suites: number;
 	examples: number;
+	/** Missing or null on runs before boot accounting. */
+	chr_boots?: number | null;
 	commit_sha: string | null;
 }
 
@@ -67,6 +70,15 @@ export function openQaResultsDb(path: string): Database {
 			commit_sha TEXT
 		);
 	`);
+	if (
+		!db
+			.query(
+				"SELECT 1 FROM pragma_table_info('qa_runs') WHERE name = 'chr_boots'",
+			)
+			.get()
+	) {
+		db.exec("ALTER TABLE qa_runs ADD COLUMN chr_boots INTEGER");
+	}
 	db.exec(
 		"CREATE INDEX IF NOT EXISTS qa_runs_channel_date ON qa_runs (channel, run_date);",
 	);
@@ -78,8 +90,8 @@ export function recordQaRun(db: Database, input: QaRunInput): QaRunRow {
 	const row = db
 		.query<QaRunRow, (string | number | null)[]>(
 			`INSERT INTO qa_runs
-				(run_date, channel, requested_version, resolved_version, outcome, suites, examples, commit_sha)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+				(run_date, channel, requested_version, resolved_version, outcome, suites, examples, commit_sha, chr_boots)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 			 RETURNING *`,
 		)
 		.get(
@@ -91,6 +103,7 @@ export function recordQaRun(db: Database, input: QaRunInput): QaRunRow {
 			input.suites ?? 0,
 			input.examples ?? 0,
 			input.commitSha ?? null,
+			input.chrBoots ?? null,
 		) as QaRunRow | null;
 	if (!row) {
 		throw new Error(
@@ -250,6 +263,8 @@ export function parseHistoryJsonl(jsonl: string): QaRunRecord[] {
 			outcome,
 			suites: typeof record["suites"] === "number" ? record["suites"] : 0,
 			examples: typeof record["examples"] === "number" ? record["examples"] : 0,
+			chr_boots:
+				typeof record["chr_boots"] === "number" ? record["chr_boots"] : null,
 			commit_sha:
 				typeof record["commit_sha"] === "string" ? record["commit_sha"] : null,
 		});
@@ -306,6 +321,7 @@ export function rebuildHistoryDb(records: QaRunRecord[]): Database {
 			outcome: record.outcome,
 			suites: record.suites,
 			examples: record.examples,
+			chrBoots: record.chr_boots ?? undefined,
 			commitSha: record.commit_sha ?? undefined,
 			runDate: record.run_date,
 		});
@@ -324,7 +340,7 @@ async function main(args: readonly string[]): Promise<number> {
 	const outcome = flag(args, "--outcome");
 	if (!dbPath || !channel || (outcome !== "pass" && outcome !== "fail")) {
 		console.error(
-			"usage: qa-results-db.ts --db PATH --channel CH --outcome pass|fail [--commit SHA] [--requested-version V] [--report JSONL]",
+			"usage: qa-results-db.ts --db PATH --channel CH --outcome pass|fail [--commit SHA] [--requested-version V] [--report JSONL] [--chr-boots N]",
 		);
 		return 2;
 	}
@@ -336,6 +352,7 @@ async function main(args: readonly string[]): Promise<number> {
 			summary = summarizeIntegrationReport(await file.text());
 		}
 	}
+	const boots = flag(args, "--chr-boots");
 	const db = openQaResultsDb(dbPath);
 	const row = recordQaRun(db, {
 		channel,
@@ -345,6 +362,7 @@ async function main(args: readonly string[]): Promise<number> {
 		outcome,
 		suites: summary.suites,
 		examples: summary.examples,
+		chrBoots: boots && /^\d+$/.test(boots) ? Number(boots) : undefined,
 		commitSha: flag(args, "--commit"),
 	});
 	console.log(

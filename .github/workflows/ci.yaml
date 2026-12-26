@@ -458,6 +458,11 @@ jobs:
             tail -40 /tmp/smoke-output.txt 2>/dev/null || echo "(no output captured)"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+      - name: Collect successful CHR boots
+        id: boots
+        if: always()
+        continue-on-error: true
+        run: bun run scripts/chr-boots.ts
       - name: Upload smoke logs
         if: always()
         uses: actions/upload-artifact@v7
@@ -465,6 +470,7 @@ jobs:
           name: chr-smoke-logs
           path: |
             /tmp/smoke-output.txt
+            ${{ runner.temp }}/boot-log.ndjson
             ${{ runner.temp }}/smoke-report.jsonl
           if-no-files-found: warn
           retention-days: 7

@@ -356,6 +356,11 @@ jobs:
           else
            echo "::warning::No CHR integration evidence report was written."
           fi
+      - name: Collect successful CHR boots
+        id: boots
+        if: always()
+        continue-on-error: true
+        run: bun run scripts/chr-boots.ts
       - name: Upload CHR logs
         if: always()
         continue-on-error: true
@@ -364,6 +369,7 @@ jobs:
           name: chr-logs-${{ matrix.routeros_channel }}
           path: |
             /tmp/chr-output.txt
+            ${{ runner.temp }}/boot-log.ndjson
             ${{ runner.temp }}/centrs-integration-report.jsonl
           if-no-files-found: warn
           retention-days: 7
@@ -385,6 +391,7 @@ jobs:
         env:
           CHANNEL: ${{ matrix.routeros_channel }}
           REQUESTED_VERSION: ${{ inputs.routeros_version || '' }}
+          CHR_BOOTS: ${{ steps.boots.outputs.count }}
           OUTCOME: ${{ steps.chr_test.outcome == 'success' && 'pass' || 'fail' }}
         run: |
           bun run scripts/qa-results-db.ts \
@@ -392,6 +399,7 @@ jobs:
             --channel "$CHANNEL" \
             --requested-version "$REQUESTED_VERSION" \
             --outcome "$OUTCOME" \
+            --chr-boots "$CHR_BOOTS" \
             --commit "$GITHUB_SHA" \
             --report "$RUNNER_TEMP/centrs-integration-report.jsonl"
       - name: Upload QA results DB
