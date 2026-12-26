@@ -291,7 +291,8 @@ function givenPort(
 			return "invalid";
 		}
 	};
-	const direct = setting();
+	const direct =
+		request.port === undefined && settingsMode(env) ? undefined : setting();
 	if (direct !== undefined) return direct;
 	const callerTyped =
 		request.host !== undefined ||
