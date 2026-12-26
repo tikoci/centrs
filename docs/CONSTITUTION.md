@@ -519,12 +519,13 @@ Rules:
      It names one service, so there is no fallback. Per-service ports
      (`CENTRS_API_PORT`, `api-port=`, …) are not a given port, and in their own
      tier they outrank `CENTRS_PORT` or `port=`. One typed in the target
-     or `--host` outranks the CDB's and config's.
+     or `--host` outranks every per-service port, a CDB `port=` and config.
   6. A CDB record with `www-ssl-port=` and neither `api-port=` nor
      `api-ssl-port=` is rest-api over https, with no fallback: a login saved for
      an encrypted service is not tried on the plaintext API first. The same
      holds for the environment, and for config when neither of those names a
-     REST or native API port.
+     REST or native API port. A given 443 is https too, whatever service ports
+     another tier names.
   7. Otherwise native-api, with rest-api as its fallback.
 - **When native-api falls back to rest-api.** Only when RouterOS never answered:
   the connection was refused, the host or network was unreachable, the

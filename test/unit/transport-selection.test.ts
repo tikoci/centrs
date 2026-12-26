@@ -108,6 +108,7 @@ describe("selectTransport", () => {
 		expect(select({ targetInput: "192.0.2.1" })).toEqual({
 			via: { value: "native-api", source: { kind: "default", key: "via" } },
 			fallback: true,
+			ownPorts: true,
 		});
 	});
 
@@ -197,6 +198,7 @@ describe("selectTransport", () => {
 						source: { kind: "default", key: "via:www-ssl-port" },
 					},
 					fallback: false,
+					ownPorts: true,
 					httpsOnly: true,
 				});
 			}
@@ -405,6 +407,48 @@ describe("resolveTransport", () => {
 			);
 			expect(resolved.target.port).toBe(18728);
 			expect(resolved.transport?.unknownPort).toBeUndefined();
+		});
+
+		test("a record with port=443 is never moved to a plain HTTP port", async () => {
+			for (const tier of ["env", "config"] as const) {
+				expect(
+					await url({
+						[tier]: { CENTRS_WWW_PORT: "8080" },
+						comment: "port=443",
+					}),
+				).toEqual([`https://${TARGET}:443/rest`, undefined]);
+			}
+		});
+
+		test("a port typed in the call picks both the transport and the port", async () => {
+			const env = { CENTRS_API_SSL_PORT: "9876", CENTRS_WWW_SSL_PORT: "7443" };
+			for (const [port, expected] of [
+				[80, `http://${TARGET}:80/rest`],
+				[443, `https://${TARGET}:443/rest`],
+				[8728, `api://${TARGET}:8728`],
+			] as const) {
+				const { target } = await resolve(
+					{ targetInput: TARGET, host: `${TARGET}:${port}` },
+					{ env },
+				);
+				expect(target.baseUrl).toBe(expected);
+			}
+		});
+
+		test("turning the fallback off keeps the same first endpoint", async () => {
+			const env = {
+				...HERMETIC_ENV,
+				CENTRS_WWW_PORT: "8080",
+				CENTRS_PORT: "80",
+			};
+			for (const options of [{}, { fallback: false }] as const) {
+				const { target } = await resolveExecuteRequest(
+					{ targetInput: TARGET, command: "/system/identity/print" },
+					env,
+					options,
+				);
+				expect(target.baseUrl).toBe(`api://${TARGET}:8728`);
+			}
 		});
 
 		test("the caller's port outranks a configured service port", async () => {

@@ -302,7 +302,8 @@ export function resolveTarget(
 			? undefined
 			: fromSettings("config"));
 	const fromRecord = hostFromCdbRecord(hostSetting, cdb);
-	// The caller's own port outranks the record's and the configured one. One in
+	// The caller's own port outranks every service key and the configured port,
+	// but not `--port` or `CENTRS_PORT`. One in
 	// a configured host is no more than configured itself.
 	const callerPort =
 		fromRecord ||
@@ -316,10 +317,9 @@ export function resolveTarget(
 		envService ? {} : env,
 		ENV_PORT,
 		"port",
-		envService?.setting ??
-			(callerPort === undefined
-				? (service?.setting ?? cdb?.overrides.port)
-				: undefined),
+		callerPort === undefined
+			? (service?.setting ?? cdb?.overrides.port)
+			: undefined,
 		callerPort === undefined ? config : {},
 	);
 	const serviceWon = service !== undefined && portSetting === service.setting;

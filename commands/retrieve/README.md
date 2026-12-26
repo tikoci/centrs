@@ -56,7 +56,7 @@ duplicate that table. Behavior notes the generated reference cannot carry:
   target, or `www-port=`/`www-ssl-port=` on the CDB record (or
   `CENTRS_WWW_PORT`/`CENTRS_WWW_SSL_PORT`).
   A port typed into the target or `--host` (`host:port`) is honored too, below
-  `--port` and `CENTRS_PORT` and above the CDB record's port keys and config.
+  `--port` and `CENTRS_PORT` and above every per-service port, the CDB record's `port=` and config.
 - `--query`/`--filter` are RouterOS **row** filters and always return an
   array (see Synopsis); `--where` filters *which devices* fan out, not rows.
 - `--all-attributes` conflicts with `--attribute(s)` (see Validation).

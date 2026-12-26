@@ -86,7 +86,9 @@ export interface TransportSelection {
 	fallback: boolean;
 	/** A given port that names no known service, tried as native-api. */
 	unknownPort?: number;
-	/** rest-api because only an HTTPS port is named: never plain HTTP. */
+	/** No generic port was given: each transport uses its own service port. */
+	ownPorts?: true;
+	/** rest-api because the settings name an HTTPS port: never plain HTTP. */
 	httpsOnly?: true;
 }
 
@@ -149,13 +151,17 @@ export function selectTransport(input: {
 	if (port === undefined) {
 		// Never send a login in plaintext to a router saved with only HTTPS.
 		return namesOnlyHttps(env, cdb, config)
-			? implied("rest-api", "via:www-ssl-port", { httpsOnly: true })
-			: implied("native-api", "via", { fallback: true });
+			? implied("rest-api", "via:www-ssl-port", {
+					ownPorts: true,
+					httpsOnly: true,
+				})
+			: implied("native-api", "via", { fallback: true, ownPorts: true });
 	}
 	// resolveTarget reads the same setting and reports it, for that target only:
 	// a fan-out selects before it knows its members, and one may override it.
 	if (port === "invalid") return implied("native-api", "via");
-	if (port === 80 || port === 443) return implied("rest-api", "via:port");
+	if (port === 443) return implied("rest-api", "via:port", { httpsOnly: true });
+	if (port === 80) return implied("rest-api", "via:port");
 	return implied("native-api", "via", {
 		unknownPort:
 			port === NATIVE_API_PORT || port === NATIVE_API_TLS_PORT
@@ -452,11 +458,7 @@ export function resolveTransport(input: {
 	);
 	const target = (
 		via: RouterOsProtocol,
-		ladder: { cdb?: CdbResolution; env: Env; config: Env } = {
-			cdb,
-			env,
-			config,
-		},
+		ladder: { cdb?: CdbResolution; env: Env; config: Env },
 		options: { secure?: boolean } = {},
 	): ResolvedTarget =>
 		resolveTarget(
@@ -479,8 +481,23 @@ export function resolveTransport(input: {
 		insecure: input.insecure,
 		warnings: [] as const,
 	};
-	if (!selection.fallback && !selection.httpsOnly) {
-		const only = target(selection.via.value);
+	// With no generic port given, each transport gets its own: a per-service port
+	// or the service default. One still set here was outranked by service keys.
+	const portless = ({ CENTRS_PORT: _outranked, ...rest }: Env): Env => rest;
+	const ladder = selection.ownPorts
+		? {
+				env: portless(env),
+				config: portless(config),
+				cdb: cdb && {
+					...cdb,
+					overrides: { ...cdb.overrides, port: undefined },
+				},
+			}
+		: { env, config, cdb };
+	if (!selection.fallback) {
+		const only = target(selection.via.value, ladder, {
+			secure: selection.httpsOnly,
+		});
 		// A per-service port may have replaced the unknown one.
 		const unknownPort =
 			only.port === selection.unknownPort ? selection.unknownPort : undefined;
@@ -489,19 +506,6 @@ export function resolveTransport(input: {
 			target: only,
 			...(unknownPort !== undefined ? { transport: { unknownPort } } : {}),
 		};
-	}
-
-	// No port was given, so each transport gets its own: a per-service port or
-	// the service default. A generic port still set here was outranked by
-	// per-service keys.
-	const portless = ({ CENTRS_PORT: _outranked, ...rest }: Env): Env => rest;
-	const ladder = {
-		env: portless(env),
-		config: portless(config),
-		cdb: cdb && { ...cdb, overrides: { ...cdb.overrides, port: undefined } },
-	};
-	if (selection.httpsOnly) {
-		return { ...base, target: target("rest-api", ladder, { secure: true }) };
 	}
 	const native = target("native-api", ladder);
 	if (overCeiling) {
