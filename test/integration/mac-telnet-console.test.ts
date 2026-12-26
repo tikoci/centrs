@@ -127,6 +127,7 @@ describeFast("execute over mac-telnet (console reader + command path)", () => {
 
 			// ── A. console reader directly (callback sink) ──────────────────────
 			cons = new MacTelnetConsole({
+				rows: 24,
 				sink: { send: (b) => bridge.inject(b), close: () => {} },
 				sourceMac: HOST_MAC,
 				destinationMac: dst,
@@ -152,6 +153,26 @@ describeFast("execute over mac-telnet (console reader + command path)", () => {
 			for (const [label, command, expected] of READER_CASES) {
 				expect((await cons.run(command)).output, label).toBe(expected);
 			}
+			// #677. Force the pager on a short terminal regardless of line wrapping.
+			await chr.exec(
+				':for i from=1 to=14 do={ /system/script/add name=("wide" . $i) source=":put 1" }',
+			);
+			let pagerError: unknown;
+			try {
+				await cons.run("/system/script print");
+			} catch (error) {
+				pagerError = error;
+			}
+			expect((pagerError as CentrsError)?.code).toBe(
+				"routeros/mac-telnet-pager",
+			);
+			expect((pagerError as CentrsError)?.remediation).toContain(
+				"without-paging",
+			);
+			expect((await cons.run(':put "after-pager"')).output).toBe("after-pager");
+			expect(
+				(await cons.run("/system/script print without-paging")).output,
+			).toContain("wide");
 			const validCli =
 				"/ip/address/add address=198.51.100.30/32 interface=ether1";
 			await cons.parseGate(validCli); // valid → no throw

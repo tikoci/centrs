@@ -67,6 +67,11 @@ export const ROUTEROS_PROMPT_RE = /\[[^\]@\r\n]+@[^\]\r\n]*\][^\r\n]*>\s*$/;
 /** How often the console drives {@link MacTelnetSession.tick} (retransmit/keepalive). */
 const TICK_INTERVAL_MS = 15;
 
+// Require the final erase-to-EOL and carriage return of a live pager (#677).
+const PAGER_RE = new RegExp(
+	String.raw`(?:^|\n)-- \[Q quit\|D dump(?:\|(?:right|down|left|up))+\]${ESC}\[K\r$`,
+);
+
 /** The first-login one-time license question. */
 const LICENSE_RE = /do you want to see the software license/i;
 
@@ -540,10 +545,38 @@ export class MacTelnetConsole {
 		this.buffer = "";
 		this.session.sendInput(enc.encode(`${cli}\r`));
 		await this.waitFor(
-			(buffer) => this.endsWithPrompt(buffer),
+			(buffer) => this.endsWithPrompt(buffer) || PAGER_RE.test(buffer),
 			this.options.commandTimeoutMs,
 			`running over mac-telnet: ${cli}`,
 		);
+		if (PAGER_RE.test(this.buffer)) {
+			// Left redraws a live pager but does nothing at an empty prompt.
+			const before = this.buffer.length;
+			this.session.sendInput(enc.encode(`${ESC}[D`));
+			await this.waitFor(
+				(buffer) =>
+					this.endsWithPrompt(buffer) || PAGER_RE.test(buffer.slice(before)),
+				this.options.commandTimeoutMs,
+				"confirming the RouterOS pager",
+			);
+		}
+		if (PAGER_RE.test(this.buffer)) {
+			this.buffer = "";
+			this.session.sendInput(enc.encode("Q"));
+			await this.waitFor(
+				(buffer) => this.endsWithPrompt(buffer),
+				this.options.commandTimeoutMs,
+				"waiting for the prompt after quitting the pager",
+			);
+			throw new CentrsError({
+				code: "routeros/mac-telnet-pager",
+				summary:
+					"RouterOS opened the pager. The console discarded the partial output.",
+				remediation: "Use print without-paging to request the full result.",
+				// The command ran up to the pager, so a write before it has applied.
+				context: { via: "mac-telnet", partialRunPossible: true },
+			});
+		}
 		const raw = this.buffer;
 		return {
 			output: extractCommandOutput(raw, cli, this.options.cols),

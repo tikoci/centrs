@@ -284,6 +284,11 @@ REST/native). Examples 20–22 are green via `bun run test:integration`
 (`test/integration/mac-telnet-console.test.ts`, CHR 7.23.1) over the real L2
 bridge; the console reader is also exercised directly in the same test.
 
+A paged `/system/script print` returns `routeros/mac-telnet-pager` (#677).
+The reader quits the pager and waits for the prompt before reporting the
+error. The next command in the same session runs normally. Request the
+complete listing with `/system/script print without-paging`.
+
 ### 20. Read a command over mac-telnet
 
 ```bash

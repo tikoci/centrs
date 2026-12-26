@@ -18,6 +18,12 @@ import {
 } from "../devices.ts";
 import { CentrsError } from "../errors.ts";
 import type { McpWritePolicy } from "../mcp.ts";
+import {
+	type CdbResolution,
+	DEFAULT_RECORD_TARGET,
+	findDefaultCreds,
+	resolutionFromLookup,
+} from "../resolver/cdb.ts";
 import { parseCommentKv } from "../resolver/comment-kv.ts";
 import {
 	assertNoTargetCredentials,
@@ -73,7 +79,7 @@ export async function loadAllowlistCdb(
 export function resolveRegisteredTarget(
 	cdb: LoadedCdb,
 	target: string,
-): RegisteredTarget {
+): RegisteredTarget & { resolve: () => CdbResolution } {
 	// Before the lookup, whose refusal echoes the target (#478).
 	assertNoTargetPassword(target);
 	let found: DeviceRecordLookup;
@@ -107,12 +113,20 @@ export function resolveRegisteredTarget(
 		throw error;
 	}
 	const { entry } = found;
+	if (entry.target === DEFAULT_RECORD_TARGET) {
+		throw new CentrsError({
+			code: "cdb/target-not-registered",
+			summary: "The default credential record is not a registered device.",
+			remediation: "Choose a device from centrs_devices list.",
+		});
+	}
 	return {
 		target: entry.target,
 		user: entry.user,
 		group: entry.group,
 		recordIndex: found.cdbRecordIndex,
 		writePolicy: readWritePolicy(entry.comment),
+		resolve: () => resolutionFromLookup(found, findDefaultCreds(cdb)),
 	};
 }
 
@@ -124,7 +138,11 @@ export function resolveRegisteredTarget(
 export function resolveRegisteredGroup(cdb: LoadedCdb, group: string): number {
 	let members = 0;
 	for (const entry of cdb.entries) {
-		if (entry && entry.group === group) {
+		if (
+			entry &&
+			entry.target !== DEFAULT_RECORD_TARGET &&
+			entry.group === group
+		) {
 			members += 1;
 		}
 	}

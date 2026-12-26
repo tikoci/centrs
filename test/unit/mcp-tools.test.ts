@@ -1,4 +1,5 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
+import * as devices from "../../src/devices.ts";
 import { loadCdb } from "../../src/devices.ts";
 import { defaultMndpReusePort } from "../../src/discover.ts";
 import { resolveMcpConfig } from "../../src/mcp/config.ts";
@@ -658,4 +659,96 @@ describe("handleDiscover (CDB save gate)", () => {
 			}
 		},
 	);
+});
+
+describe("MCP uses the authorized CDB snapshot (#604)", () => {
+	test("a default record never admits its alias or an unregistered address", async () => {
+		const { path, cleanup } = await makeMcpTestCdb([
+			{
+				target: "__default__",
+				comment: "identity=fallback",
+				group: "defaults",
+			},
+		]);
+		try {
+			for (const selector of [
+				{ target: "fallback" },
+				{ target: "127.0.0.1" },
+				{ group: "defaults" },
+			]) {
+				const result = await handleRetrieve(
+					{ ...selector, path: "/system/resource" },
+					config(path),
+				);
+				expect(result).toMatchObject({
+					ok: false,
+					error: { code: "cdb/target-not-registered" },
+				});
+			}
+		} finally {
+			await cleanup();
+		}
+	});
+
+	for (const op of ["validate", "execute", "retrieve", "group"] as const) {
+		test(`${op} never reloads a changed registry`, async () => {
+			const port = closedPort();
+			const original = await makeMcpTestCdb([
+				{
+					target: "127.0.0.1",
+					comment: `identity=edge mcp=rw www-port=${port}`,
+					group: "lab",
+				},
+			]);
+			const changed = await makeMcpTestCdb([{ target: "__default__" }]);
+			const a = await loadCdb({ cdbFile: original.path });
+			const b = await loadCdb({ cdbFile: changed.path });
+			const loader = spyOn(devices, "loadCdb")
+				.mockResolvedValueOnce(a)
+				.mockResolvedValue(b);
+			try {
+				const cfg = config(original.path);
+				const target = "127.0.0.1";
+				const via = "rest-api";
+				const result =
+					op === "execute"
+						? await handleExecute(
+								{
+									target,
+									via,
+									command: "/system/identity/set name=test",
+									confirm: true,
+								},
+								cfg,
+							)
+						: op === "validate"
+							? await handleValidate(
+									{ target, via, command: "/interface/print" },
+									cfg,
+								)
+							: await handleRetrieve(
+									{
+										...(op === "group" ? { group: "lab" } : { target }),
+										via,
+										path: "/system/resource",
+									},
+									cfg,
+								);
+				expect(loader).toHaveBeenCalledTimes(1);
+				if (op === "group") {
+					expect(JSON.stringify(result)).toContain(`"port":${port}`);
+				} else {
+					expect(result.meta.target).toMatchObject({
+						host: "127.0.0.1",
+						port,
+						recordIndex: 0,
+					});
+				}
+			} finally {
+				loader.mockRestore();
+				await original.cleanup();
+				await changed.cleanup();
+			}
+		});
+	}
 });

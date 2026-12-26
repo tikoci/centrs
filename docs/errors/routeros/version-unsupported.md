@@ -13,6 +13,14 @@ cannot carry the operation at all regardless of device version.
 no `/cmr/device` and runs RouterOS older than 7.26beta1, where CMR first
 shipped. That check reads the version only after the missing menu, not before.
 
+On RouterOS 6 the native API lacks `/console/inspect` and the `as-string`
+option of `/execute`. After the corresponding rejection, centrs reads the
+live version to distinguish this case from an invalid path or syntax error.
+For known reads, use `centrs retrieve $TARGET /system/identity --via native-api --no-validate`
+or `centrs execute $TARGET /system/identity/print --via native-api --no-validate`.
+This explicitly bypasses validation. Scripts still require RouterOS 7.
+A saved device can be used as `$TARGET`.
+
 ## Context fields
 
 - `capability` — stable slug of the missing operation.

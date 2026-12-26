@@ -29,6 +29,7 @@
 import { isIP } from "node:net";
 import type { WinBoxCdbEntry } from "../data/winbox-cdb.ts";
 import {
+	type DeviceRecordLookup,
 	type DevicesWarning,
 	type LoadedCdb,
 	loadCdb,
@@ -160,7 +161,7 @@ export const DEFAULT_RECORD_TARGET = "__default__";
  * `undefined` when no such record exists. Empty username/password become
  * `undefined` so {@link resolveAuth} treats them as unset.
  */
-function findDefaultCreds(cdb: LoadedCdb): DefaultCreds | undefined {
+export function findDefaultCreds(cdb: LoadedCdb): DefaultCreds | undefined {
 	for (let index = 0; index < cdb.entries.length; index += 1) {
 		const entry = cdb.entries[index];
 		if (entry && entry.target === DEFAULT_RECORD_TARGET) {
@@ -307,24 +308,7 @@ export async function resolveCdb(
 			target: input.targetInput,
 			match: input.match,
 		});
-		const entry = found.entry;
-		const warnings: ResolverWarning[] = found.warnings.map(warningFromDevices);
-		const overrides = coerceCommentKv(
-			entry.comment,
-			found.cdbRecordIndex,
-			warnings,
-		);
-		return {
-			target: entry.target,
-			identity: identityFromComment(entry.comment, entry.target),
-			mac: macFromComment(entry.comment, entry.target),
-			username: entry.user,
-			password: entry.password,
-			recordIndex: found.cdbRecordIndex,
-			overrides,
-			warnings,
-			...(defaults ? { defaults } : {}),
-		};
+		return resolutionFromLookup(found, defaults);
 	} catch (error) {
 		// Preserve registered identities; mask credential-shaped lookup failures.
 		if (redactTargetInput(input.targetInput) !== input.targetInput) {
@@ -453,6 +437,22 @@ export async function expandCdbGroup(
 	}
 
 	return { targets, warnings, empty: false };
+}
+
+/** Preserve lookup warnings and defaults when the allowlist already matched the record. */
+export function resolutionFromLookup(
+	found: DeviceRecordLookup,
+	defaults?: DefaultCreds,
+): CdbResolution {
+	const resolution = resolutionFromEntry(found.entry, found.cdbRecordIndex);
+	return {
+		...resolution,
+		warnings: [
+			...found.warnings.map(warningFromDevices),
+			...resolution.warnings,
+		],
+		...(defaults ? { defaults } : {}),
+	};
 }
 
 export function resolutionFromEntry(

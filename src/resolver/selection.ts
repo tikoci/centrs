@@ -219,6 +219,15 @@ export async function expandSelection(
 			}
 		}
 	}
+	return expandLoadedSelection(selection, input, cdb);
+}
+
+/** Expand selectors against the same snapshot used for authorization. */
+export function expandLoadedSelection(
+	selection: TargetSelection,
+	input: SelectionResolveInput,
+	cdb: LoadedCdb,
+): SelectionExpansion {
 	const warnings: ResolverWarning[] = cdb.warnings.map((warning) => ({
 		code: warning.code,
 		message: warning.message,

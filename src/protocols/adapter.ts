@@ -15,6 +15,11 @@
  */
 
 import { assertRestRequestPath } from "../core/menu-path.ts";
+import {
+	assertCapability,
+	parseRouterOsVersion,
+	probeDeviceVersion,
+} from "../core/preflight.ts";
 import { mapRouterOsError } from "../core/routeros-errors.ts";
 import { CentrsError } from "../errors.ts";
 import { formatEndpoint } from "./endpoint.ts";
@@ -1043,7 +1048,38 @@ class NativeApiAdapter implements NativeApiConnector {
 		// Connecting logs in lazily; only the sentence after `/login` is the command.
 		const session = await this.connect();
 		options?.onSent?.();
-		return this.withTimeout(session.talk(command));
+		try {
+			return await this.withTimeout(session.talk(command));
+		} catch (error) {
+			// v6 rejects these generated sentences before evaluating the user's input.
+			if (
+				error instanceof CentrsError &&
+				((command.command === "/console/inspect" &&
+					error.code === "routeros/unknown-path") ||
+					(command.command === "/execute" &&
+						command.attributes?.["as-string"] !== undefined &&
+						error.code === "routeros/api-trap" &&
+						error.context?.["detail"] === "unknown parameter"))
+			) {
+				// A failed diagnostic read must preserve the initial fault.
+				const device = await probeDeviceVersion(this).catch(() => undefined);
+				// A 7.0 prerelease sorts below 7.0 but is not a v6 device.
+				if (!device || parseRouterOsVersion(device.version)?.major !== 6)
+					throw error;
+				assertCapability(
+					{
+						capability: "native-console-validation",
+						summary:
+							"use native API console validation or capture script output",
+						supported: [{ min: "7.0" }],
+						remediation:
+							"For a known read on RouterOS 6, use a structured command such as `/system/identity/print` with `--no-validate`. Scripts still require RouterOS 7.",
+					},
+					device,
+				);
+			}
+			throw error;
+		}
 	}
 
 	private async withTimeout<T>(promise: Promise<T>): Promise<T> {

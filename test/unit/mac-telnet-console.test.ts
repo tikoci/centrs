@@ -1,11 +1,14 @@
 import { describe, expect, test } from "bun:test";
+import { sentWriteWarnings } from "../../src/core/fanout.ts";
 import { parseRouterOsPosition } from "../../src/core/routeros-errors.ts";
 import { CentrsError } from "../../src/errors.ts";
+import { parseMac } from "../../src/protocols/mac-telnet.ts";
 import {
 	classifyParseResult,
 	emulateScreen,
 	extractCommandOutput,
 	isParseRejection,
+	MacTelnetConsole,
 	ROUTEROS_PROMPT_RE,
 } from "../../src/protocols/mac-telnet-console.ts";
 
@@ -605,4 +608,56 @@ describe("extractCommandOutput — control characters and screen edits (#575 rev
 			`${"x".repeat(15)}Y\t`,
 		);
 	});
+});
+
+function pagerConsole(redraw: boolean) {
+	const cons = new MacTelnetConsole({
+		sink: { send: () => {}, close: () => {} },
+		sourceMac: parseMac("02:00:00:00:00:01"),
+		destinationMac: parseMac("02:00:00:00:00:02"),
+		username: "admin",
+		password: "",
+		settleMs: 1,
+	});
+	const sent: string[] = [];
+	const inner = cons as unknown as {
+		ready: boolean;
+		session: { sendInput(bytes: Uint8Array): void };
+		onData(bytes: Uint8Array): void;
+	};
+	const reply = (text: string) =>
+		queueMicrotask(() => inner.onData(new TextEncoder().encode(text)));
+	inner.ready = true;
+	inner.session.sendInput = (bytes) => {
+		const input = new TextDecoder().decode(bytes);
+		sent.push(input);
+		if (input === "Q") reply("\r\n[admin@CHR] > ");
+		else if (input === "\x1b[D" && !redraw)
+			setTimeout(() => reply("\r\n[admin@CHR] > "), 10);
+		else {
+			const echo = sent.length === 1 ? `[admin@CHR] > ${input}\n` : "";
+			reply(`${echo}0 row\r\n-- [Q quit|D dump|down]\x1b[K\r`);
+		}
+	};
+	return { cons, sent };
+}
+
+test("a delayed prompt after a literal pager line preserves output without quitting", async () => {
+	const { cons, sent } = pagerConsole(false);
+	const result = cons.run(":put 1");
+	expect((await result).output).toContain("-- [Q quit|D dump|down]");
+	expect(sent).toEqual([":put 1\r", "\x1b[D"]);
+});
+
+test("a paged command quits the pager and reports that a write may have run (#677)", async () => {
+	const { cons, sent } = pagerConsole(true);
+	const command = "/ip/address/add address=192.0.2.1/32; /interface/print";
+	const error = await cons.run(command).catch((e: unknown) => e);
+	expect(error).toMatchObject({ code: "routeros/mac-telnet-pager" });
+	expect(sent).toEqual([`${command}\r`, "\x1b[D", "Q"]);
+	const trace = { dispatched: true };
+	expect(sentWriteWarnings(true, error, trace).map((w) => w.code)).toEqual([
+		"transport/write-outcome-unknown",
+	]);
+	expect(sentWriteWarnings(false, error, trace)).toEqual([]);
 });

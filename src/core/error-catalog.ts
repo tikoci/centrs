@@ -520,6 +520,11 @@ export const errorCatalog: readonly ErrorCatalogEntry[] = [
 			"A MAC-Telnet session was used before it was open, or after it closed.",
 	},
 	{
+		code: "routeros/mac-telnet-pager",
+		summary:
+			"RouterOS paged the response and the MAC-Telnet console discarded partial output.",
+	},
+	{
 		code: "routeros/mac-telnet-protocol",
 		summary:
 			"A MAC-Telnet datagram for this session could not be decoded, and centrs closed the session.",

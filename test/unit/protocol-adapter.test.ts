@@ -4,12 +4,14 @@ import {
 	NOT_SENT_TRANSPORT_CODES,
 } from "../../src/core/fanout.ts";
 import { mapRouterOsError } from "../../src/core/routeros-errors.ts";
+import { validateRouterOsScript } from "../../src/execute.ts";
 import {
 	CentrsError,
 	type CentrsErrorCode,
 	createProtocolAdapter,
 	type ProtocolAdapterConfig,
 } from "../../src/index.ts";
+import { captureNative } from "./parity-harness.ts";
 
 type FetchHandler = (
 	url: string,
@@ -566,5 +568,61 @@ describe("native pre-aborted incremental request", () => {
 			rows.push(row);
 		expect(rows).toEqual([]);
 		await adapter.close();
+	});
+});
+
+describe("native API validation on RouterOS 6 (#386)", () => {
+	for (const inspect of [true, false]) {
+		test(
+			inspect ? "missing inspect" : "missing as-string during :parse",
+			async () => {
+				const message = inspect ? "no such command" : "unknown parameter";
+				const { sentences, result } = await captureNative(
+					[
+						[["!trap", `=message=${message}`], ["!done"]],
+						[["!re", "=version=6.49.21 (long-term)"], ["!done"]],
+					],
+					async (adapter) => {
+						try {
+							if (inspect) await adapter.inspect("child", "system,identity");
+							else
+								await validateRouterOsScript("/system/identity/print", adapter);
+						} catch (error) {
+							return error as CentrsError;
+						}
+						throw new Error("validation unexpectedly passed");
+					},
+				);
+				expect(sentences[1]?.[0]).toBe("/system/resource/print");
+				expect(result.code).toBe("routeros/version-unsupported");
+				expect(result.summary).toContain("6.49.21");
+				expect(result.remediation).toContain("--no-validate");
+			},
+		);
+	}
+	test("preserves native faults on v7 including 7.0 prereleases and on failed probes", async () => {
+		for (const probe of [
+			[["!re", "=version=7.0beta8"], ["!done"]],
+			[["!re", "=version=7.0rc7"], ["!done"]],
+			[["!re", "=version=7.0"], ["!done"]],
+			[["!re", "=version=7.25.3"], ["!done"]],
+			[["!trap", "=message=not enough permissions"], ["!done"]],
+		]) {
+			for (const inspect of [true, false]) {
+				const message = inspect ? "no such command" : "unknown parameter";
+				const { result } = await captureNative(
+					[[["!trap", `=message=${message}`], ["!done"]], probe],
+					async (adapter) => {
+						const op = inspect
+							? adapter.inspect("child", "system,identity")
+							: adapter.execute({ path: "", command: "", script: ":put 1" });
+						return op.catch((e: CentrsError) => e.code);
+					},
+				);
+				expect(result).toBe(
+					inspect ? "routeros/unknown-path" : "routeros/api-trap",
+				);
+			}
+		}
 	});
 });

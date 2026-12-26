@@ -34,8 +34,10 @@ import {
 	isWriteShaped,
 	validateExecuteEnvelope,
 } from "../execute.ts";
+import type { CdbResolution } from "../resolver/cdb.ts";
 import type { CommentKvUpdate } from "../resolver/comment-kv.ts";
 import { parseBbox, parseNear } from "../resolver/geo.ts";
+import { expandLoadedSelection } from "../resolver/selection.ts";
 import { parseDuration } from "../resolver/settings.ts";
 import { redactTargetInput } from "../resolver/target.ts";
 import { retrieveEnvelope } from "../retrieve.ts";
@@ -189,10 +191,10 @@ export async function handleValidate(
 	args: ValidateArgs,
 	config: CentrsMcpConfig,
 ): Promise<McpEnvelope> {
-	let cdb: LoadedCdb;
+	let resolution: CdbResolution;
 	try {
-		cdb = await loadAllowlistCdb(config);
-		resolveRegisteredTarget(cdb, args.target);
+		const cdb = await loadAllowlistCdb(config);
+		resolution = resolveRegisteredTarget(cdb, args.target).resolve();
 	} catch (error) {
 		return mcpErrorEnvelope("centrs_validate", error, { target: args.target });
 	}
@@ -209,6 +211,7 @@ export async function handleValidate(
 			stdinIsTty: false,
 		},
 		config.env,
+		resolution,
 	);
 }
 
@@ -276,12 +279,13 @@ export async function handleRetrieve(
 	}
 
 	let cdb: LoadedCdb;
+	let resolution: CdbResolution | undefined;
 	try {
 		cdb = await loadAllowlistCdb(config);
 		if (args.group !== undefined) {
 			resolveRegisteredGroup(cdb, args.group);
 		} else if (args.target !== undefined) {
-			resolveRegisteredTarget(cdb, args.target);
+			resolution = resolveRegisteredTarget(cdb, args.target).resolve();
 		}
 	} catch (error) {
 		return mcpErrorEnvelope("centrs_retrieve", error, {
@@ -304,10 +308,15 @@ export async function handleRetrieve(
 		cdbPasswordFile: config.cdbPasswordFile,
 	};
 
-	if (args.group === undefined)
-		return await retrieveEnvelope(request, config.env);
+	if (resolution)
+		return await retrieveEnvelope(request, config.env, {
+			cdbResolution: resolution,
+		});
 	try {
-		return await retrieveGroup(request, config.env);
+		return await retrieveGroup(request, config.env, {
+			expand: async (selection, input) =>
+				expandLoadedSelection(selection, { ...input, allowAdhoc: false }, cdb),
+		});
 	} catch (error) {
 		return buildRetrieveFanoutErrorEnvelope(request, error);
 	}
@@ -352,6 +361,7 @@ export async function handleExecute(
 	args: ExecuteArgs,
 	config: CentrsMcpConfig,
 ): Promise<McpEnvelope> {
+	let resolution: CdbResolution;
 	try {
 		const cdb = await loadAllowlistCdb(config);
 		const registered = resolveRegisteredTarget(cdb, args.target);
@@ -359,6 +369,7 @@ export async function handleExecute(
 		if (isWriteShaped(canonical)) {
 			assertWritePermitted(registered);
 		}
+		resolution = registered.resolve();
 	} catch (error) {
 		return mcpErrorEnvelope("centrs_execute", error, { target: args.target });
 	}
@@ -377,6 +388,7 @@ export async function handleExecute(
 			stdinIsTty: false,
 		},
 		config.env,
+		resolution,
 	);
 }
 
