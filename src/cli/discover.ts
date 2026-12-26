@@ -21,6 +21,7 @@ import {
 	expandEqualsArgs,
 	expectValue,
 	helpRequested,
+	printTextNotes,
 	renderCommandHelp,
 	unknownFlagError,
 } from "./common.ts";
@@ -226,6 +227,7 @@ export async function runDiscoverCli(args: readonly string[]): Promise<number> {
 		const rendered = renderDiscoverEnvelope(envelope, format);
 		if (envelope.ok) {
 			console.log(rendered);
+			if (format === "text") printTextNotes(envelope);
 			return 0;
 		}
 		console.error(
@@ -233,6 +235,7 @@ export async function runDiscoverCli(args: readonly string[]): Promise<number> {
 				? rendered
 				: formatCentrsErrorText(envelope.error),
 		);
+		if (format === "text") printTextNotes(envelope);
 		return 1;
 	} catch (error) {
 		const centrsError = asCentrsError(error, {

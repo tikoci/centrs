@@ -1102,19 +1102,5 @@ function renderSettingsSuccessText(
 		}
 	}
 
-	if (envelope.warnings.length > 0) {
-		lines.push("");
-		for (const warning of envelope.warnings) {
-			lines.push(`warning [${warning.code}]: ${warning.message}`);
-		}
-	}
-	if (envelope.tips.length > 0) {
-		lines.push("");
-		lines.push("Tips:");
-		for (const item of envelope.tips) {
-			lines.push(`  - [${item.code}] ${item.message}`);
-		}
-	}
-
 	return lines.join("\n");
 }

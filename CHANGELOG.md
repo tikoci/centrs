@@ -88,6 +88,11 @@ to `@next`; `@latest` stays on 0.1.10.
   ignore them.
 - `api-ssl` with no certificate is `transport/connection-closed`, naming the
   missing certificate, not `transport/tls-certificate`.
+- **Text stdout is data for `devices`, `settings` and `discover` too** (#477).
+  Their warnings and the `Tips:` footer now go to **stderr**, as `execute`,
+  `api`, `retrieve` and `transfer` already do. `devices` and `discover`
+  warnings now read `warning [<code>]: <message>`. `--json` and `--yaml` are
+  unchanged, and so is `explain`.
 
 - **A read no longer creates the default CDB** (#690). With no file at
   `~/.config/tikoci/winbox.cdb`, `devices list`, target resolution and every

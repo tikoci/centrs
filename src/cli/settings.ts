@@ -31,6 +31,7 @@ import {
 	expectValue,
 	helpRequested,
 	inferCliFormat,
+	printTextNotes,
 	renderCommandHelp,
 	unknownFlagError,
 } from "./common.ts";
@@ -278,6 +279,7 @@ export async function runSettingsCli(args: readonly string[]): Promise<number> {
 
 		const format = parsed.format ?? "text";
 		console.log(renderSettingsEnvelope(envelope, format));
+		if (format === "text") printTextNotes(envelope);
 		return 0;
 	} catch (error) {
 		const format = parsed?.format ?? inferSettingsFormat(args);
@@ -312,6 +314,7 @@ export async function runSettingsCli(args: readonly string[]): Promise<number> {
 			console.error(renderSettingsEnvelope(envelope, format));
 		} else {
 			console.error(formatCentrsErrorText(centrsError));
+			printTextNotes(envelope);
 		}
 		return 1;
 	}

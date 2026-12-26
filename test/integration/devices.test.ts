@@ -1546,8 +1546,9 @@ describe("centrs devices (read-only)", () => {
 			"--cdb-file",
 			cdbPath,
 		]);
-		expect(text.stdout).toContain("Tips:");
-		expect(text.stdout).toContain("tip/no-devices");
+		expect(text.stdout).not.toContain("Tips:");
+		expect(text.stderr).toContain("Tips:");
+		expect(text.stderr).toContain("tip/no-devices");
 	});
 
 	test("example 41 print alias resolves to list (canonical operation)", async () => {
@@ -2286,6 +2287,7 @@ describe("centrs devices encryption (#558)", () => {
 		];
 		const converted = await runWithCapture(args);
 		expect(converted.exitCode).toBe(0);
+		expect(converted.stdout + converted.stderr).not.toContain("fixture-secret");
 		expect(converted.stdout).toContain(`encrypted ${cdbFile}`);
 		expect(converted.stdout).toContain("records:       1");
 		const backupLine = converted.stdout
@@ -2297,7 +2299,7 @@ describe("centrs devices encryption (#558)", () => {
 				backupLine?.slice("backup:        ".length) ?? "",
 			).exists(),
 		).toBe(true);
-		expect(converted.stdout).toContain("warning: [cdb/plaintext-backups]");
+		expect(converted.stderr).toContain("warning [cdb/plaintext-backups]:");
 		const verified = await runWithCapture(args);
 		expect(verified.exitCode).toBe(0);
 		expect(verified.stdout).toContain(
@@ -2305,7 +2307,8 @@ describe("centrs devices encryption (#558)", () => {
 		);
 		expect(verified.stdout).toContain("records:       1");
 		expect(verified.stdout).not.toContain("backup:        ");
-		expect(verified.stdout).toContain("warning: [cdb/plaintext-backups]");
+		expect(verified.stdout + verified.stderr).not.toContain("fixture-secret");
+		expect(verified.stderr).toContain("warning [cdb/plaintext-backups]:");
 	});
 	test.skipIf(process.platform === "win32")(
 		"example 57 preserves a non-0600 POSIX mode on the CDB and backup",

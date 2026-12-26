@@ -194,12 +194,11 @@ Notes:
   when the tip has a page (`docs/errors/README.md` → Tips).
 - CLI render must be lossless against the JSON envelope; `--format json` and
   `--format yaml` are aliases that select serialization, not different shapes.
-  Text mode renders tips under a `Tips:` footer, distinct from warnings. This
-  lossless rule applies to **stdout** only: **stderr** carries progress and
-  interactive prompts (discover scan progress, write/ambiguity confirmation) and
-  is exempt — use it sparingly, since most operations are fast.
-- **Text stdout is data** (#470). In text mode a single-target `execute`,
-  `api`, `retrieve` or `transfer` writes only `data` (or its error) to stdout.
+  Text mode renders tips under a `Tips:` footer, distinct from warnings. Progress
+  and interactive prompts go to stderr and are exempt from the lossless rule.
+- **Text stdout is data** (#470, #477). In text mode `devices`, `settings`,
+  `discover` and single-target `execute`, `api`, `retrieve` and `transfer`
+  reserve stdout for data.
   The notes around it go to stderr: the `--verbose` header first, then one
   `warning [<code>]: <message>` line per warning, then the `Tips:` footer, on
   success and on failure alike. `transport/provider-trust` is left out of text
