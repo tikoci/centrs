@@ -84,7 +84,8 @@ to `@next`; `@latest` stays on 0.1.10.
   `CENTRS_API_SSL_PORT` and `CENTRS_SSH_PORT`, also through `centrs settings`.
   They mean what the CDB keys mean. In its own tier a service key outranks
   `CENTRS_PORT`, and naming only `CENTRS_WWW_SSL_PORT` keeps `retrieve`, `api`
-  and `execute` on HTTPS.
+  and `execute` on HTTPS. `CENTRS_PORT` without a `via` is deprecated; it
+  still works.
 - **A tip when a record's legacy `port=` is used** (#621). It names the
   per-service key to save instead (`tip/legacy-cdb-port`), or all four REST and
   native API keys when no `via` or well-known number says which service it is.

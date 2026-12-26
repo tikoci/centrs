@@ -85,7 +85,7 @@ matters for what `get`/`set`/`print`/`reset` accept:
 | `CENTRS_VIA` | enum: `rest-api`\|`native-api`\|`ssh`\|`snmp`\|`mndp`\|`mac-telnet`\|`romon`\|`winbox-terminal` | unset: each command chooses (`retrieve`, `api` and `execute`: native-api, falling back to rest-api). Setting it pins the transport, with no fallback | Yes — `via=` | `settings/invalid-via` on an unrecognized value. |
 | `CENTRS_VALIDATE` | boolean | `true` | Yes — `validate=` | `settings/invalid-boolean`. |
 | `CENTRS_TIMEOUT` | duration (`500ms`, `5s`, `1m`, or bare ms) | command-specific | Yes — `timeout=` | `settings/invalid-timeout` (`parseDuration` rules). |
-| `CENTRS_PORT` | positive integer | transport default | Yes — `port=` | One port for whichever transport is used, and with no `via` it also picks that transport (80 and 443 mean rest-api, any other number native-api). Prefer the service keys below. |
+| `CENTRS_PORT` | positive integer | transport default | Yes — `port=` | **Deprecated without a `via`**, where it also picks the transport (80 and 443 mean rest-api, any other number native-api): use the service keys below. It still works, and with a pinned transport it stays supported. |
 | `CENTRS_WWW_PORT` | integer 1–65535 | 80 | Yes — `www-port=` | `settings/invalid-integer`. |
 | `CENTRS_WWW_SSL_PORT` | integer 1–65535 | 443 | Yes — `www-ssl-port=` | `settings/invalid-integer`. |
 | `CENTRS_API_PORT` | integer 1–65535 | 8728 | Yes — `api-port=` | `settings/invalid-integer`. |
