@@ -11,6 +11,7 @@ import { commandVerbIndex } from "./catalog.ts";
 import {
 	type BraceFacts,
 	blankSpans,
+	breaksLine,
 	CodeScanner,
 	escapedSpaceLength,
 	type Lookback,
@@ -169,11 +170,29 @@ export function braceBodyIsScriptLike(
 		break;
 	}
 	let depth = 0;
-	// A `;` behind a `#` on the same line separates nothing, but a `}` there may
-	// still be the close: `{ beep a#b }` has no comment in it.
+	// Where a statement or a line starts, a `#` opens a comment, and a delimiter
+	// in it is not structure: `down={beep⏎ # (⏎} up={beep}` (CHR 7.25.3).
+	let atLead = false;
+	// A `;` behind any other `#` on the same line separates nothing, but a `}`
+	// there may still be the close: `{ beep a#b }` has no comment in it.
 	let afterHash = false;
 	while (j < end) {
 		const c = text[j] as string;
+		const escaped = escapedSpaceLength(text, j);
+		if (escaped > 0) {
+			if (breaksLine(text[j + 1])) {
+				atLead = true;
+				afterHash = false;
+			}
+			j += escaped;
+			continue;
+		}
+		if (c === "#" && atLead) {
+			while (j < end && text[j] !== "\n") j++;
+			continue;
+		}
+		if (!isAsciiWhitespace(c)) atLead = c === ";" || c === "{" || c === "[";
+		else if (c === "\n") atLead = true;
 		if (c === '"') {
 			j = Math.min(stringEnd(j), end);
 			continue;

@@ -1,5 +1,5 @@
 {
-	"$comment": "Device answers for comments and escaped whitespace inside `[\u2026]`, `$[\u2026]` and `$(\u2026)` (#695, #701) and for the empty statements around a bracket's command (#700): src/explain/code-scan.ts, src/explain/pathresolve.ts. `:parse` on the escaped input over REST, so `$` is not substituted and nothing is evaluated. Every row is identical on CHR 7.25.3 (stable) and 7.24.8 (long-term); `parse` is a rejection's diagnostic and `il` an acceptance's IL, whitespace-collapsed. `verdict` and `containsWrite` are the offline reading; the one rejected row that is not `fail` is a known gap. The `unread` rows hold code offline never reads (a later command or a scope in a bracket, code behind a lone CR): a write there is `unknown`, never `false`. test/unit/explain-comment-scan.test.ts holds offline to it and test/integration/explain-comment-scan.test.ts holds the device to it.",
+	"$comment": "Device answers for comments and escaped whitespace inside `[…]`, `$[…]` and `$(…)` (#695, #701) and for the empty statements around a bracket's command (#700): src/explain/code-scan.ts, src/explain/pathresolve.ts. `:parse` on the escaped input over REST, so `$` is not substituted and nothing is evaluated. Every row is identical on CHR 7.25.3 (stable) and 7.24.8 (long-term); `parse` is a rejection's diagnostic and `il` an acceptance's IL, whitespace-collapsed. `verdict` and `containsWrite` are the offline reading; the one rejected row that is not `fail` is a known gap. The `unread` rows hold code offline never reads (a later command or a scope in a bracket, code behind a lone CR): a write there is `unknown`, never `false`. test/unit/explain-comment-scan.test.ts holds offline to it and test/integration/explain-comment-scan.test.ts holds the device to it.",
 	"versions": ["7.25.3", "7.24.8"],
 	"rows": [
 		{
@@ -857,6 +857,38 @@
 			"il": "(evl /ip/address/printwhere=$address;$network;$netmask;$broadcast;$interface;$actual-interface;$vrf;$invalid;$dynamic;$slave;$disabled;$comment;$.id;$.nextid;$.dead;$.about;( (= $disabled false) (~ $comment x));5)",
 			"verdict": "pass",
 			"containsWrite": false
+		},
+		{
+			"issue": "#695",
+			"input": "/tool/netwatch/add host=127.0.0.1 down={beep\n # (\n}; :put 1",
+			"device": "accept",
+			"il": "(evl /tool/netwatch/adddown-script=beep # ( ;host=127.0.0.1);(evl /putmessage=1)",
+			"verdict": "warn",
+			"containsWrite": true
+		},
+		{
+			"issue": "#695",
+			"input": "/tool/netwatch/add host=127.0.0.1 down={beep\n\t# close ) and (\n} up={beep}; :put 1",
+			"device": "accept",
+			"il": "(evl /tool/netwatch/adddown-script=beep # close ) and ( ;host=127.0.0.1;up-script=beep);(evl /putmessage=1)",
+			"verdict": "warn",
+			"containsWrite": true
+		},
+		{
+			"issue": "#695",
+			"input": "/tool/netwatch/add host=127.0.0.1 down={if (true) do={beep; # (\n}\n}; :put 1",
+			"device": "accept",
+			"il": "(evl /tool/netwatch/adddown-script=if (true) do={beep; # ( } ;host=127.0.0.1);(evl /putmessage=1)",
+			"verdict": "warn",
+			"containsWrite": true
+		},
+		{
+			"issue": "#695",
+			"input": "/tool/netwatch/add host=127.0.0.1 down={put a#b}; :put 1",
+			"device": "accept",
+			"il": "(evl /tool/netwatch/adddown-script=put a#b;host=127.0.0.1);(evl /putmessage=1)",
+			"verdict": "warn",
+			"containsWrite": true
 		}
 	]
 }

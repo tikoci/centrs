@@ -145,7 +145,8 @@ today's path/verb/args split and script-vs-structured gate:
   separately from `false`. Dynamic execution (`:parse`, stored scripts,
   variable/function invocation) is `unknown` by construction. So is a document
   with code offline does not read (#714): a bracket's commands after its first,
-  a scope or bare block inside a bracket, or code behind a lone CR. `false`
+  a scope or bare block inside a bracket, or code behind a lone CR. A write
+  recognized elsewhere in the document still gives `true`. `false`
   also requires that no curated write verb stands in command position anywhere
   outside comments, whatever the walks made of the code around it.
 - **Heuristics owned and labeled.** Offline conclusions are canonicalizer
