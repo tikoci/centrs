@@ -52,6 +52,7 @@ import {
 	expectValue,
 	helpRequested,
 	inferCliFormat,
+	printTextNotes,
 	renderCommandHelp,
 	unknownFlagError,
 	valueFlagTokens,
@@ -929,6 +930,7 @@ export async function runDevicesCli(args: readonly string[]): Promise<number> {
 					? await initCdb({ ...options, encrypt: parsed.encrypt })
 					: await encryptCdb({ ...options, skipBackup: parsed.noBackup });
 			console.log(renderDevicesEnvelope(envelope, parsed.format ?? "text"));
+			if ((parsed.format ?? "text") === "text") printTextNotes(envelope);
 			return 0;
 		}
 		const loadOptions = {
@@ -1053,6 +1055,7 @@ export async function runDevicesCli(args: readonly string[]): Promise<number> {
 
 		const format = parsed.format ?? "text";
 		console.log(renderDevicesEnvelope(envelope, format));
+		if (format === "text") printTextNotes(envelope);
 		return 0;
 	} catch (error) {
 		const format = parsed?.format ?? inferDevicesFormat(args);
@@ -1079,6 +1082,7 @@ export async function runDevicesCli(args: readonly string[]): Promise<number> {
 			console.error(renderDevicesEnvelope(envelope, format));
 		} else {
 			console.error(formatCentrsErrorText(centrsError));
+			printTextNotes(envelope);
 		}
 		return 1;
 	}

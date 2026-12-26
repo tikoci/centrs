@@ -458,7 +458,7 @@ is then resolvable as `spare`. A first-class field written as a positional
 
 Tips are advice, not anomalies (see `docs/CONSTITUTION.md`, Result envelope).
 They ride the top-level `tips[]` channel, always present (`[]` when empty),
-and render in text mode under a `Tips:` footer.
+and render in text mode under a `Tips:` footer on stderr.
 
 ### 40. An empty registry suggests adding a device
 

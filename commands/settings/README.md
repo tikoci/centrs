@@ -159,7 +159,7 @@ centrs settings reset [<attr>]                 # clear one/all back to built-in 
   ("partial" fan-out result) never applies here.
 - **`get` output:** text mode renders the one entry exactly as `print`
   renders that key — `key: value [source: kind (key)]` under the canonical
-  attr name, plus any `Tips:` footer (examples.md #33). `get`'s `data` is the
+  attr name, with any `Tips:` footer on stderr (examples.md #33). `get`'s `data` is the
   bare `{ source, value }` entry, so the JSON/YAML envelope names the key in
   `meta.operation.attr` (canonical name, whichever spelling was asked for).
   A blank `<attr>` is refused at parse time as `input/invalid-command`.
