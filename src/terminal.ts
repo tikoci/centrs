@@ -114,6 +114,8 @@ export interface TerminalRequest {
  * without a real TTY. The CLI wires `process.*`; a test can pass scripted streams.
  */
 export interface TerminalIo {
+	/** Advice before the relay starts, separate from the device byte stream. */
+	onTips?(tips: readonly import("./core/envelope.ts").Tip[]): void;
 	/** True when both stdin and stdout are TTYs (raw-mode interactive relay). */
 	isInteractive: boolean;
 	/** Current terminal size reported to the device. */
@@ -469,6 +471,7 @@ export async function runTerminal(
 	env: Record<string, string | undefined> = Bun.env,
 ): Promise<number> {
 	const resolved = await resolveTerminalRequest(request, env);
+	if (resolved.target.tips) io.onTips?.(resolved.target.tips);
 	if (resolved.via === "ssh") {
 		return runTerminalSsh(resolved);
 	}

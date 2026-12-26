@@ -7,6 +7,7 @@ import {
 	resolveTerminalRequest,
 } from "../../src/index.ts";
 import { HERMETIC_ENV } from "./hermetic-env.ts";
+import { cdbEnv } from "./transport-fakes.ts";
 
 const MAC = "aa:bb:cc:dd:ee:ff";
 // Never `{}`: a bare map falls back to the developer's real CDB (#550).
@@ -502,4 +503,41 @@ describe("buildTerminalErrorEnvelope", () => {
 		expect(envelope.ok).toBe(false);
 		expect(envelope.error.code).toBe("internal/unhandled");
 	});
+});
+
+test("terminal --json puts the legacy port tip in the error envelope (#621)", async () => {
+	// The leading dash fails ssh argument checks after the target resolves.
+	const env = await cdbEnv([{ target: "192.0.2.10", comment: "port=2222" }]);
+	const run = async (...flags: string[]) => {
+		const child = Bun.spawn(
+			[
+				process.execPath,
+				"src/cli.ts",
+				"terminal",
+				"192.0.2.10",
+				"--via",
+				"ssh",
+				...flags,
+			],
+			{
+				env: { ...process.env, ...env, CENTRS_USERNAME: "-admin" },
+				stdin: "ignore",
+				stdout: "pipe",
+				stderr: "pipe",
+			},
+		);
+		const [stdout, stderr] = await Promise.all([
+			new Response(child.stdout).text(),
+			new Response(child.stderr).text(),
+			child.exited,
+		]);
+		return { stdout, stderr };
+	};
+	const [json, text] = await Promise.all([run("--json"), run()]);
+	expect(json.stdout).toBe("");
+	expect(JSON.parse(json.stderr)).toMatchObject({
+		ok: false,
+		tips: [{ code: "tip/legacy-cdb-port" }],
+	});
+	expect(text.stderr.match(/tip\/legacy-cdb-port/g)).toHaveLength(1);
 });

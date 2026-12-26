@@ -79,6 +79,9 @@ to `@next`; `@latest` stays on 0.1.10.
   carries a REST or SSH port, such as `192.0.2.10:8080`, save it as `www-port=`,
   `www-ssl-port=` or `ssh-port=` instead. An `http(s)://host:port` address, and
   a port you type in `--host`, `--port` or an unsaved target, still count.
+- **A tip when a record's legacy `port=` is used** (#621). It names the
+  per-service key to save instead (`tip/legacy-cdb-port`), or all four REST and
+  native API keys when no `via` or well-known number says which service it is.
 - A port typed in `--host` or the target outranks the CDB record's port keys and
   a configured `CENTRS_PORT`, which used to win.
 - `retrieve` honors `CENTRS_HOST` and `CENTRS_PORT` from `centrs.env`; it used to

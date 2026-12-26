@@ -79,6 +79,11 @@ export const tipCatalog = [
 		page: false,
 	},
 	{
+		code: "tip/legacy-cdb-port",
+		summary: "A CDB record saves a port= that names no service.",
+		page: false,
+	},
+	{
 		code: "tip/mac-telnet-no-credentials",
 		summary: "No username or password was resolved for a MAC-Telnet target.",
 		page: false,

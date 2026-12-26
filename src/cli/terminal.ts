@@ -6,6 +6,7 @@
  * `process.*`); the core relay in `../terminal.ts` stays io-agnostic.
  */
 
+import type { Tip } from "../core/envelope.ts";
 import { toYaml } from "../core/yaml.ts";
 import {
 	asCentrsError,
@@ -144,7 +145,7 @@ export const terminalCommand: CliCommandMetadata = {
 };
 
 /** A `TerminalIo` backed by the real process stdin/stdout/SIGWINCH. */
-function processTerminalIo(): TerminalIo {
+function processTerminalIo(onTips: TerminalIo["onTips"]): TerminalIo {
 	const stdin = process.stdin;
 	const stdout = process.stdout;
 	const isInteractive = Boolean(stdin.isTTY && stdout.isTTY);
@@ -153,6 +154,7 @@ function processTerminalIo(): TerminalIo {
 	let resizeListener: (() => void) | undefined;
 	return {
 		isInteractive,
+		onTips,
 		size() {
 			return { rows: stdout.rows ?? 9999, cols: stdout.columns ?? 512 };
 		},
@@ -191,6 +193,10 @@ function processTerminalIo(): TerminalIo {
 
 export async function runTerminalCli(args: readonly string[]): Promise<number> {
 	let request: TerminalRequest | undefined;
+	const format = inferRequestedFormat(args);
+	const structured = format === "json" || format === "yaml";
+	// Structured stderr carries one envelope, so its tips wait for a failure.
+	let deferred: readonly Tip[] = [];
 	try {
 		const parsed = parseTerminalCliArgs(args);
 		if (parsed.help) {
@@ -198,7 +204,13 @@ export async function runTerminalCli(args: readonly string[]): Promise<number> {
 			return 0;
 		}
 		request = parsed.request;
-		return await runTerminal(request, processTerminalIo());
+		return await runTerminal(
+			request,
+			processTerminalIo((tips) => {
+				if (structured) deferred = tips;
+				else console.error(formatTipsText(tips));
+			}),
+		);
 	} catch (error) {
 		// Render errors from `args` and the (credential-free) error only — never the
 		// parsed `request`, which holds the raw password for auth. CodeQL still
@@ -206,15 +218,14 @@ export async function runTerminalCli(args: readonly string[]): Promise<number> {
 		// password parsed earlier in this function); the password reaches neither the
 		// error nor these renderers, so the alert is dismissed as a false positive
 		// repo-wide — see the matching dismissals on src/cli/{transfer,execute}.ts.
-		const format = inferRequestedFormat(args);
 		const tips = isMissingTargetError(error)
 			? await buildTargetSelectionTips({
 					cdbFile:
 						request?.cdbFile ?? cdbFileFromArgs(args, terminalCommand.options),
 					env: Bun.env,
 				})
-			: [];
-		if (format === "json" || format === "yaml") {
+			: deferred;
+		if (structured) {
 			const envelope = withTips(buildTerminalErrorEnvelope(error), tips);
 			console.error(
 				format === "yaml" ? toYaml(envelope) : JSON.stringify(envelope),

@@ -258,6 +258,76 @@ describe("CDB service port keys: precedence is unchanged", () => {
 	});
 });
 
+describe("legacy CDB port advice (#621)", () => {
+	for (const [via, port, target, key] of [
+		["rest-api", 8080, "router", "www-port"],
+		["rest-api", 8443, "https://router", "www-ssl-port"],
+		["native-api", 8728, "router", "api-port"],
+		["native-api", 8729, "router", "api-ssl-port"],
+		["ssh", 2222, "router", "ssh-port"],
+	] as const) {
+		test(`suggests ${key} only when legacy port wins`, () => {
+			const comment = `port=${port}`;
+			const { tips } = resolve(comment, via, { target });
+			expect(tips?.map((t) => t.code)).toEqual(["tip/legacy-cdb-port"]);
+			expect(tips?.[0]?.fix).toContain(`${key}=${port}`);
+			expect(resolve(comment, via, { target, port }).tips).toBeUndefined();
+			expect(
+				resolve(comment, via, { target, env: { CENTRS_PORT: String(port) } })
+					.tips,
+			).toBeUndefined();
+			expect(resolve(ALL, via, { target }).tips).toBeUndefined();
+		});
+	}
+	const implied = (via: RouterOsProtocol, port: number) =>
+		resolveTarget(
+			{ viaImplied: true, restScheme: "by-port" },
+			NO_ENV,
+			via,
+			cdbWith(`port=${port}`),
+		).tips?.[0]?.fix;
+	test("with no via, an unknown port is not claimed for the native API", () => {
+		const fix = implied("native-api", 59999);
+		for (const key of ["api-port", "api-ssl-port", "www-port", "www-ssl-port"])
+			expect(fix).toContain(`${key}=59999`);
+		expect(implied("native-api", 8728)).toStartWith(
+			"Save it as api-port=8728.",
+		);
+		expect(implied("native-api", 8729)).toStartWith(
+			"Save it as api-ssl-port=8729.",
+		);
+	});
+	test("it says what an unpinned key changes, and never pins the whole record", () => {
+		const says = "try native-api first and rest-api second";
+		expect(implied("rest-api", 80)).toContain(says);
+		expect(implied("native-api", 8728)).toContain(says);
+		expect(implied("rest-api", 80)).not.toContain("via=");
+		// Alone, www-ssl-port= stays on HTTPS, and ssh-port= is not in the choice.
+		expect(implied("rest-api", 443)).not.toContain(says);
+		expect(resolve("port=22", "ssh").tips?.[0]?.fix).not.toContain(says);
+		expect(
+			resolve("port=80 via=rest-api", "rest-api").tips?.[0]?.fix,
+		).not.toContain(says);
+	});
+	test("following it keeps the endpoint when the address's scheme disagrees", () => {
+		for (const [port, target, key] of [
+			[8729, "http://router", "api-ssl-port"],
+			[8728, "https://router", "api-port"],
+		] as const) {
+			const before = resolve(`port=${port}`, "native-api", { target });
+			expect(before.tips?.[0]?.fix).toContain(`${key}=${port}`);
+			expect(before.tips?.[0]?.fix).toContain("Also save the address without");
+			const after = resolve(`${key}=${port}`, "native-api", {
+				target: "router",
+			});
+			expect(after.baseUrl).toBe(before.baseUrl);
+		}
+		expect(resolve("port=8729", "native-api").tips?.[0]?.fix).not.toContain(
+			"Also save the address",
+		);
+	});
+});
+
 describe("CDB service port keys: invalid values and MAC-Telnet", () => {
 	test("an invalid key counts as absent and the warning names it", () => {
 		const cdb = cdbWith("www-ssl-port=bogus www-port=7080 port=9000");

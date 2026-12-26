@@ -277,7 +277,7 @@ export async function validateExecuteEnvelope(
 				ok: true,
 				data: null,
 				warnings: [...resolved.warnings],
-				tips: [],
+				tips: resolved.target.tips ?? [],
 				meta: metaFromResolved(resolved, validation),
 			};
 		} finally {
@@ -1400,7 +1400,7 @@ function executeRequestSummary(
  * downstream auth error.
  */
 export function resolvedExecuteTips(resolved: ResolvedExecuteRequest): Tip[] {
-	const tips: Tip[] = [];
+	const tips: Tip[] = [...(resolved.target?.tips ?? [])];
 	if (
 		resolved.via.value === "mac-telnet" &&
 		resolved.auth.username === undefined &&

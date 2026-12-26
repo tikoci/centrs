@@ -17,6 +17,7 @@
  */
 
 import { isIP } from "node:net";
+import { buildTip, type Tip } from "../core/envelope.ts";
 import { CentrsError } from "../errors.ts";
 import type { RouterOsProtocol } from "../protocols/index.ts";
 import { MAC_TELNET_PORT } from "../protocols/mac-telnet.ts";
@@ -58,9 +59,13 @@ export interface TargetResolveInput {
 	 * fall back to REST over TLS).
 	 */
 	restScheme?: "by-port" | "secure";
+	/** No `via` was given, so a legacy CDB `port=` may belong to any service. */
+	viaImplied?: boolean;
 }
 
 export interface ResolvedTarget {
+	/** Advice for the transport and settings that actually won. */
+	tips?: Tip[];
 	input?: string;
 	host: string;
 	port: number;
@@ -361,6 +366,14 @@ export function resolveTarget(
 		baseUrl = `${scheme}://${formatHostForUrl(parsedUrl.hostname)}:${port}/rest`;
 	}
 
+	const tips =
+		portSetting !== undefined && portSetting === cdb?.overrides.port
+			? legacyPortTips(via, port, tls, {
+					viaImplied: input.viaImplied === true,
+					recordPinsVia: cdb.overrides.via !== undefined,
+					explicitScheme,
+				})
+			: [];
 	const portSource = resolvePortSource(
 		portSetting,
 		identitySource,
@@ -388,6 +401,7 @@ export function resolveTarget(
 		source: identitySource,
 		hostSource: identitySource,
 		portSource,
+		...(tips.length ? { tips } : {}),
 		sources,
 	};
 }
@@ -451,6 +465,67 @@ export function typedPort(
 		.split(/[/?#]/, 1);
 	const match = /:(\d+)$/.exec(authority);
 	return match?.[1] !== undefined ? Number.parseInt(match[1], 10) : undefined;
+}
+
+/**
+ * Advice to replace a record's legacy `port=` with the key of its service
+ * (#621). With no `via`, only a well-known number says which service that is.
+ * It never suggests saving a `via=`: that would pin every command on the record,
+ * the SSH terminal and large SFTP uploads included.
+ */
+function legacyPortTips(
+	via: RouterOsProtocol,
+	port: number,
+	tls: boolean,
+	record: {
+		viaImplied: boolean;
+		recordPinsVia: boolean;
+		explicitScheme: "http" | "https" | undefined;
+	},
+): Tip[] {
+	const fix: string[] = [];
+	if (via === "ssh") {
+		fix.push(`Save it as ssh-port=${port}.`);
+	} else if (via === "rest-api") {
+		fix.push(`Save it as ${tls ? "www-ssl-port" : "www-port"}=${port}.`);
+	} else if (via !== "native-api") {
+		return [];
+	} else if (
+		record.viaImplied &&
+		port !== NATIVE_API_PORT &&
+		port !== NATIVE_API_TLS_PORT
+	) {
+		fix.push(
+			`Save it under the service that listens there: api-port=${port}, api-ssl-port=${port}, www-port=${port} or www-ssl-port=${port}.`,
+		);
+	} else {
+		fix.push(`Save it as ${tls ? "api-ssl-port" : "api-port"}=${port}.`);
+		// A written scheme picks the variant, so it would hide the other key.
+		if (
+			record.explicitScheme !== undefined &&
+			record.explicitScheme !== (tls ? "https" : "http")
+		) {
+			fix.push(
+				`Also save the address without ${record.explicitScheme}://, which would hide that key.`,
+			);
+		}
+	}
+	// Only www-ssl-port= alone keeps one transport; the other keys do not pin.
+	if (via !== "ssh" && !record.recordPinsVia && !(via === "rest-api" && tls)) {
+		fix.push(
+			"With no `via`, retrieve, api and execute then try native-api first and rest-api second; pass `--via` to use only one.",
+		);
+	}
+	fix.push(
+		"Before removing port=, save the port of every other service that needs one.",
+	);
+	return [
+		buildTip(
+			"tip/legacy-cdb-port",
+			`The CDB record's port=${port} does not say which service it belongs to.`,
+			fix.join(" "),
+		),
+	];
 }
 
 /**

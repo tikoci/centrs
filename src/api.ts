@@ -444,7 +444,7 @@ export async function runResolvedApi(
 			ok: true,
 			data: result.data,
 			warnings: [...resolved.warnings],
-			tips,
+			tips: [...(resolved.target.tips ?? []), ...tips],
 			meta: metaFromResolved(resolved, validation, result.data),
 		};
 	} finally {
@@ -730,7 +730,13 @@ function streamStartedEnvelope(
 ): ApiSuccessEnvelope {
 	const meta = metaFromResolved(resolved, validation, null);
 	meta.operation.stream = { kind: "started" };
-	return { ok: true, data: null, warnings: [], tips, meta };
+	return {
+		ok: true,
+		data: null,
+		warnings: [],
+		tips: [...(resolved.target.tips ?? []), ...tips],
+		meta,
+	};
 }
 
 function streamSummaryEnvelope(
@@ -761,7 +767,7 @@ function streamSummaryEnvelope(
 		ok: true,
 		data: summary,
 		warnings: [...resolved.warnings, ...streamWarnings],
-		tips,
+		tips: [...(resolved.target.tips ?? []), ...tips],
 		meta,
 	};
 }
@@ -1840,7 +1846,7 @@ export function buildApiErrorEnvelopeFromResolved(
 				multiStatement,
 			),
 		],
-		tips: [],
+		tips: resolved.target.tips ?? [],
 		meta: metaFromResolved(
 			resolved,
 			trace?.validation ??

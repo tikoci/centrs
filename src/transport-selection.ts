@@ -423,6 +423,7 @@ export function resolveTransport(input: {
 				port: request.port,
 				macResolution,
 				restScheme: options.secure ? "secure" : "by-port",
+				viaImplied: selection.via.source.kind === "default",
 			},
 			env,
 			via,

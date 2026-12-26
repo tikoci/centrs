@@ -163,8 +163,9 @@ Rules:
   both are given, `--port` wins, because it travels with `--via` (#622). One
   exception: a bare port in the address of a matched CDB record is WinBox's, so
   REST, SSH, SFTP and native API all ignore it (#717). Save those ports under
-  the keys above; an `http(s)://host:port` address still names a REST port. An
-  invalid
+  the keys above; an `http(s)://host:port` address still names a REST port. When
+  `port=` is what a call used, `tip/legacy-cdb-port` names the key to replace it
+  with (#621). An invalid
   value warns `cdb/invalid-option` and counts as absent. When nothing else
   chooses the transport (no `via`, no port from the caller, no `http(s)://`
   target), a record that has any of the four REST and native keys supplies each
