@@ -417,6 +417,45 @@ describe("resolveTransport", () => {
 		});
 	});
 
+	for (const source of ["env", "config"] as const) {
+		test(`${source} HTTPS alone bypasses plaintext native login`, async () => {
+			const resolved = await resolve(
+				{ targetInput: "192.0.2.1" },
+				{
+					[source]: { CENTRS_WWW_SSL_PORT: "9443" },
+				},
+			);
+			expect(resolved.target.baseUrl).toBe("https://192.0.2.1:9443/rest");
+			expect(fallbackUrl(resolved)).toBeUndefined();
+		});
+
+		test(`${source} API TLS ignores a plaintext REST port on fallback`, async () => {
+			const resolved = await resolve(
+				{ targetInput: "192.0.2.1" },
+				{
+					[source]: { CENTRS_API_SSL_PORT: "9729", CENTRS_WWW_PORT: "9080" },
+				},
+			);
+			expect(resolved.target.baseUrl).toBe("api-ssl://192.0.2.1:9729");
+			expect(fallbackUrl(resolved)).toBe("https://192.0.2.1:443/rest");
+		});
+
+		test(`${source} service ports outrank the generic port on both routes`, async () => {
+			const resolved = await resolve(
+				{ targetInput: "192.0.2.1" },
+				{
+					[source]: {
+						CENTRS_PORT: "80",
+						CENTRS_API_SSL_PORT: "9729",
+						CENTRS_WWW_SSL_PORT: "9443",
+					},
+				},
+			);
+			expect(resolved.target.baseUrl).toBe("api-ssl://192.0.2.1:9729");
+			expect(fallbackUrl(resolved)).toBe("https://192.0.2.1:9443/rest");
+		});
+	}
+
 	test("each transport gets its own endpoint on the same host", async () => {
 		const plain = await resolve({ targetInput: "192.0.2.1" });
 		expect(plain.target.baseUrl).toBe("api://192.0.2.1:8728");
