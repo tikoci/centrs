@@ -368,7 +368,11 @@ export function resolveTarget(
 
 	const tips =
 		portSetting !== undefined && portSetting === cdb?.overrides.port
-			? legacyPortTips(via, port, tls, input.viaImplied === true)
+			? legacyPortTips(via, port, tls, {
+					viaImplied: input.viaImplied === true,
+					recordPinsVia: cdb.overrides.via !== undefined,
+					explicitScheme,
+				})
 			: [];
 	const portSource = resolvePortSource(
 		portSetting,
@@ -466,37 +470,60 @@ export function typedPort(
 /**
  * Advice to replace a record's legacy `port=` with the key of its service
  * (#621). With no `via`, only a well-known number says which service that is.
+ * It never suggests saving a `via=`: that would pin every command on the record,
+ * the SSH terminal and large SFTP uploads included.
  */
 function legacyPortTips(
 	via: RouterOsProtocol,
 	port: number,
 	tls: boolean,
-	viaImplied: boolean,
+	record: {
+		viaImplied: boolean;
+		recordPinsVia: boolean;
+		explicitScheme: "http" | "https" | undefined;
+	},
 ): Tip[] {
-	let fix: string;
+	const fix: string[] = [];
 	if (via === "ssh") {
-		fix = `Save it as ssh-port=${port}.`;
+		fix.push(`Save it as ssh-port=${port}.`);
 	} else if (via === "rest-api") {
-		// www-port= alone would try native-api first; www-ssl-port= stays on REST.
-		fix = tls
-			? `Save it as www-ssl-port=${port}.`
-			: `Save it as www-port=${port}${viaImplied ? " with via=rest-api" : ""}.`;
+		fix.push(`Save it as ${tls ? "www-ssl-port" : "www-port"}=${port}.`);
 	} else if (via !== "native-api") {
 		return [];
 	} else if (
-		viaImplied &&
+		record.viaImplied &&
 		port !== NATIVE_API_PORT &&
 		port !== NATIVE_API_TLS_PORT
 	) {
-		fix = `Save it under the service that listens there: api-port=${port}, api-ssl-port=${port}, www-port=${port} or www-ssl-port=${port}.`;
+		fix.push(
+			`Save it under the service that listens there: api-port=${port}, api-ssl-port=${port}, www-port=${port} or www-ssl-port=${port}.`,
+		);
 	} else {
-		fix = `Save it as ${tls ? "api-ssl-port" : "api-port"}=${port}.`;
+		fix.push(`Save it as ${tls ? "api-ssl-port" : "api-port"}=${port}.`);
+		// A written scheme picks the variant, so it would hide the other key.
+		if (
+			record.explicitScheme !== undefined &&
+			record.explicitScheme !== (tls ? "https" : "http")
+		) {
+			fix.push(
+				`Also save the address without ${record.explicitScheme}://, which would hide that key.`,
+			);
+		}
 	}
+	// Only www-ssl-port= alone keeps one transport; the other keys do not pin.
+	if (via !== "ssh" && !record.recordPinsVia && !(via === "rest-api" && tls)) {
+		fix.push(
+			"With no `via`, retrieve, api and execute then try native-api first and rest-api second; pass `--via` to use only one.",
+		);
+	}
+	fix.push(
+		"Before removing port=, save the port of every other service that needs one.",
+	);
 	return [
 		buildTip(
 			"tip/legacy-cdb-port",
 			`The CDB record's port=${port} does not say which service it belongs to.`,
-			`${fix} Before removing port=, save the port of every other service that needs one.`,
+			fix.join(" "),
 		),
 	];
 }
