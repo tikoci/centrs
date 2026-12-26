@@ -56,6 +56,7 @@ import {
 	type SelectionMember,
 	typedPort,
 } from "./resolver/index.ts";
+import { servicePortEnvKey } from "./resolver/settings.ts";
 
 /** RouterOS ends a REST request after 60 s, so REST cannot honor a longer timeout. */
 export const REST_TIMEOUT_CEILING_MS = 60_000;
@@ -85,6 +86,10 @@ export interface TransportSelection {
 	fallback: boolean;
 	/** A given port that names no known service, tried as native-api. */
 	unknownPort?: number;
+	/** No generic port was given: each transport uses its own service port. */
+	ownPorts?: true;
+	/** rest-api because the settings name an HTTPS port: never plain HTTP. */
+	httpsOnly?: true;
 }
 
 /**
@@ -145,14 +150,18 @@ export function selectTransport(input: {
 	const port = givenPort(input, mac ? undefined : candidate);
 	if (port === undefined) {
 		// Never send a login in plaintext to a router saved with only HTTPS.
-		return namesOnlyHttps(cdb)
-			? implied("rest-api", "via:www-ssl-port")
-			: implied("native-api", "via", { fallback: true });
+		return namesOnlyHttps(env, cdb, config)
+			? implied("rest-api", "via:www-ssl-port", {
+					ownPorts: true,
+					httpsOnly: true,
+				})
+			: implied("native-api", "via", { fallback: true, ownPorts: true });
 	}
 	// resolveTarget reads the same setting and reports it, for that target only:
 	// a fan-out selects before it knows its members, and one may override it.
 	if (port === "invalid") return implied("native-api", "via");
-	if (port === 80 || port === 443) return implied("rest-api", "via:port");
+	if (port === 443) return implied("rest-api", "via:port", { httpsOnly: true });
+	if (port === 80) return implied("rest-api", "via:port");
 	return implied("native-api", "via", {
 		unknownPort:
 			port === NATIVE_API_PORT || port === NATIVE_API_TLS_PORT
@@ -206,31 +215,62 @@ export function fanoutPinnedTransport(
 		: "native-api";
 }
 
-/** Whether a record saves REST over TLS and says nothing about the native API. */
-function namesOnlyHttps(cdb: CdbResolution | undefined): boolean {
+const API_SERVICE_PORT_KEYS = [
+	"api-port",
+	"api-ssl-port",
+	"www-port",
+	"www-ssl-port",
+] as const;
+type ApiServicePortKey = (typeof API_SERVICE_PORT_KEYS)[number];
+
+/** The REST and native API service ports one settings tier names. */
+type NamedPorts = readonly ApiServicePortKey[];
+
+function recordNames(cdb: CdbResolution | undefined): NamedPorts {
 	const ports = cdb?.overrides.servicePorts;
-	return (
-		ports?.["www-ssl-port"] !== undefined &&
-		ports["api-port"] === undefined &&
-		ports["api-ssl-port"] === undefined
+	return API_SERVICE_PORT_KEYS.filter((key) => ports?.[key] !== undefined);
+}
+
+function settingsName(tier: Env): NamedPorts {
+	return API_SERVICE_PORT_KEYS.filter(
+		(key) => tier[servicePortEnvKey(key)] !== undefined,
 	);
 }
 
-/** Whether a record names a port per service, which outranks its legacy `port=`. */
-function hasApiServicePorts(cdb: CdbResolution | undefined): boolean {
-	const ports = cdb?.overrides.servicePorts;
+/** Whether a tier names REST over TLS and says nothing about the native API. */
+function onlyHttps(named: NamedPorts): boolean {
 	return (
-		ports?.["api-port"] !== undefined ||
-		ports?.["api-ssl-port"] !== undefined ||
-		ports?.["www-port"] !== undefined ||
-		ports?.["www-ssl-port"] !== undefined
+		named.includes("www-ssl-port") &&
+		!named.includes("api-port") &&
+		!named.includes("api-ssl-port")
+	);
+}
+
+/**
+ * Whether the environment or the record names only an HTTPS port, or
+ * `centrs.env` does and neither of those names any.
+ */
+function namesOnlyHttps(
+	env: Env,
+	cdb: CdbResolution | undefined,
+	config: Env,
+): boolean {
+	const process = settingsName(env);
+	const record = recordNames(cdb);
+	return (
+		onlyHttps(process) ||
+		onlyHttps(record) ||
+		(process.length === 0 &&
+			record.length === 0 &&
+			onlyHttps(settingsName(config)))
 	);
 }
 
 /**
  * The port that names one service: `--port`, `CENTRS_PORT`, one typed in the
  * target, a legacy CDB `port=`, or a configured one. A port inside a
- * matched record's target is not one, because it may be WinBox's.
+ * matched record's target is not one, because it is WinBox's. A tier that names
+ * a port per service has no generic one.
  */
 function givenPort(
 	input: {
@@ -242,11 +282,12 @@ function givenPort(
 	candidate: string | undefined,
 ): number | "invalid" | undefined {
 	const { request, env, cdb, config = {} } = input;
+	const envNames = settingsName(env).length > 0;
 	const setting = (commentKv?: ResolvedSetting<number>, file: Env = {}) => {
 		try {
 			return resolveOptionalIntegerSetting(
 				request.port,
-				env,
+				envNames ? {} : env,
 				"CENTRS_PORT",
 				"port",
 				commentKv,
@@ -263,7 +304,9 @@ function givenPort(
 		env["CENTRS_HOST"] !== undefined ||
 		(cdb === undefined
 			? // Otherwise the host is the configured one, below a configured port.
-				request.targetInput !== undefined || config["CENTRS_PORT"] === undefined
+				request.targetInput !== undefined ||
+				(config["CENTRS_PORT"] === undefined &&
+					settingsName(config).length === 0)
 			: cdb.recordIndex === cdb.defaults?.recordIndex);
 	if (candidate !== undefined && callerTyped) {
 		try {
@@ -273,9 +316,11 @@ function givenPort(
 			return undefined; // resolveTarget reports an unusable target
 		}
 	}
-	return hasApiServicePorts(cdb)
-		? undefined
-		: setting(cdb?.overrides.port, config);
+	if (recordNames(cdb).length > 0) return undefined;
+	return setting(
+		cdb?.overrides.port,
+		envNames || settingsName(config).length > 0 ? {} : config,
+	);
 }
 
 /** One transport with everything needed to dial it. */
@@ -413,7 +458,7 @@ export function resolveTransport(input: {
 	);
 	const target = (
 		via: RouterOsProtocol,
-		ladder: { cdb?: CdbResolution; config: Env } = { cdb, config },
+		ladder: { cdb?: CdbResolution; env: Env; config: Env },
 		options: { secure?: boolean } = {},
 	): ResolvedTarget =>
 		resolveTarget(
@@ -425,7 +470,7 @@ export function resolveTransport(input: {
 				restScheme: options.secure ? "secure" : "by-port",
 				viaImplied: selection.via.source.kind === "default",
 			},
-			env,
+			ladder.env,
 			via,
 			ladder.cdb,
 			ladder.config,
@@ -436,43 +481,37 @@ export function resolveTransport(input: {
 		insecure: input.insecure,
 		warnings: [] as const,
 	};
+	// With no generic port given, each transport gets its own: a per-service port
+	// or the service default. One still set here was outranked by service keys.
+	const portless = ({ CENTRS_PORT: _outranked, ...rest }: Env): Env => rest;
+	const ladder = selection.ownPorts
+		? {
+				env: portless(env),
+				config: portless(config),
+				cdb: cdb && {
+					...cdb,
+					overrides: { ...cdb.overrides, port: undefined },
+				},
+			}
+		: { env, config, cdb };
 	if (!selection.fallback) {
+		const only = target(selection.via.value, ladder, {
+			secure: selection.httpsOnly,
+		});
+		// A per-service port may have replaced the unknown one.
+		const unknownPort =
+			only.port === selection.unknownPort ? selection.unknownPort : undefined;
 		return {
 			...base,
-			target: target(selection.via.value),
-			...(selection.unknownPort !== undefined
-				? { transport: { unknownPort: selection.unknownPort } }
-				: {}),
+			target: only,
+			...(unknownPort !== undefined ? { transport: { unknownPort } } : {}),
 		};
 	}
-
-	// No port was given, so each transport gets its own: a saved per-service
-	// port or the service default. A `port=` or configured port still set here
-	// was outranked by the record's per-service keys.
-	const { CENTRS_PORT: _outranked, ...portless } = config;
-	const ladder = {
-		config: portless,
-		cdb: cdb && { ...cdb, overrides: { ...cdb.overrides, port: undefined } },
-	};
 	const native = target("native-api", ladder);
 	if (overCeiling) {
 		return { ...base, target: native, transport: { skipped: timeoutSkip } };
 	}
-	const { "www-port": _plain, ...securePorts } =
-		cdb?.overrides.servicePorts ?? {};
-	const rest = target(
-		"rest-api",
-		native.tls && ladder.cdb
-			? {
-					...ladder,
-					cdb: {
-						...ladder.cdb,
-						overrides: { ...ladder.cdb.overrides, servicePorts: securePorts },
-					},
-				}
-			: ladder,
-		{ secure: native.tls },
-	);
+	const rest = target("rest-api", ladder, { secure: native.tls });
 	return {
 		...base,
 		target: native,

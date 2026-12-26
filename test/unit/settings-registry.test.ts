@@ -34,7 +34,7 @@ function envWith(
 }
 
 describe("settingsManagedKeys registry", () => {
-	test("covers exactly the 13 keys locked in commands/settings/README.md", () => {
+	test("covers exactly the 18 keys locked in commands/settings/README.md", () => {
 		expect(ATTR_NAMES.sort()).toEqual(
 			[
 				"cdb-file",
@@ -44,6 +44,12 @@ describe("settingsManagedKeys registry", () => {
 				"max-results",
 				"mcp-allow-adhoc",
 				"port",
+				"www-port",
+				"www-ssl-port",
+				"api-port",
+				"api-ssl-port",
+				"ssh-port",
+
 				"resolve",
 				"ssh-key",
 				"timeout",
@@ -61,13 +67,25 @@ describe("settingsManagedKeys registry", () => {
 		expect(withPerCommandDefault).toEqual(["format"]);
 	});
 
-	test("via, validate, timeout, port, ssh-key, insecure declare their comment-kv counterpart", () => {
+	test("settings with device overrides declare their comment-kv counterpart", () => {
 		const withCommentKv = settingsManagedKeys
 			.filter((def) => def.commentKvKey !== undefined)
 			.map((def) => def.attr)
 			.sort();
 		expect(withCommentKv).toEqual(
-			["insecure", "port", "ssh-key", "timeout", "validate", "via"].sort(),
+			[
+				"www-port",
+				"www-ssl-port",
+				"api-port",
+				"api-ssl-port",
+				"ssh-port",
+				"insecure",
+				"port",
+				"ssh-key",
+				"timeout",
+				"validate",
+				"via",
+			].sort(),
 		);
 	});
 });

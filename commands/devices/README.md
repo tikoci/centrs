@@ -151,9 +151,9 @@ Rules:
   working SSH transport is the kind of half-feature we avoid.
 - **Per-service ports** are named after RouterOS `/ip/service` entries. Only
   the transport that connects to that service reads them; MAC-Telnet reads
-  none. Within the CDB tier the matching key beats `port=`; `--port`,
-  `CENTRS_PORT` and the rest of the ladder are unchanged, so a CLI/env port still
-  wins (config `CENTRS_PORT` stays below the CDB). Plain vs TLS: an explicit
+  none. Each tier prefers its matching service key over the generic port.
+  The [environment keys](../settings/README.md) outrank the CDB, and the
+  CDB outranks the same keys in the config file. Plain vs TLS: an explicit
   `http://`/`https://` in the target picks that variant and is never switched;
   with no scheme the stored variant decides, secure first when both are stored.
   A saved key decides TLS by its name, so `api-port=8729` is plain. A higher-tier

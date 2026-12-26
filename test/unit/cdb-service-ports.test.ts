@@ -423,3 +423,45 @@ describe("CDB service port keys: devices set round trip", () => {
 		}
 	});
 });
+
+describe("service ports from the environment and centrs.env (#620)", () => {
+	for (const [key, via, tls] of [
+		["CENTRS_WWW_PORT", "rest-api", false],
+		["CENTRS_WWW_SSL_PORT", "rest-api", true],
+		["CENTRS_API_PORT", "native-api", false],
+		["CENTRS_API_SSL_PORT", "native-api", true],
+		["CENTRS_SSH_PORT", "ssh", false],
+	] as const) {
+		test(key, () => {
+			const config = { [key]: "8001", CENTRS_PORT: "8002" };
+			const env = { [key]: "8003", CENTRS_PORT: "8004" };
+			expect(resolve("", via, { config })).toMatchObject({
+				port: 8001,
+				tls,
+				portSource: { kind: "config", key },
+			});
+			expect(resolve("port=8005", via, { config }).port).toBe(8005);
+			expect(resolve(ALL, via, { env, config })).toMatchObject({
+				port: 8003,
+				tls,
+				portSource: { kind: "env", key },
+			});
+			expect(resolve(ALL, via, { env, config, port: 8006 }).port).toBe(8006);
+			for (const raw of ["0", "10abc", "1.5", "65536"]) {
+				expect(() => resolve("", via, { env: { [key]: raw } })).toThrow(key);
+			}
+		});
+	}
+	test("a scheme pins its service, unrelated keys are ignored", () => {
+		const env = {
+			CENTRS_WWW_PORT: "7080",
+			CENTRS_WWW_SSL_PORT: "7443",
+			CENTRS_SSH_PORT: "bad",
+		};
+		expect(resolve("", "rest-api", { env }).port).toBe(7443);
+		expect(resolve("", "rest-api", { env, target: "http://router" }).port).toBe(
+			7080,
+		);
+		expect(resolve("", "native-api", { env }).port).toBe(8728);
+	});
+});

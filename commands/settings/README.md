@@ -85,11 +85,29 @@ matters for what `get`/`set`/`print`/`reset` accept:
 | `CENTRS_VIA` | enum: `rest-api`\|`native-api`\|`ssh`\|`snmp`\|`mndp`\|`mac-telnet`\|`romon`\|`winbox-terminal` | unset: each command chooses (`retrieve`, `api` and `execute`: native-api, falling back to rest-api). Setting it pins the transport, with no fallback | Yes — `via=` | `settings/invalid-via` on an unrecognized value. |
 | `CENTRS_VALIDATE` | boolean | `true` | Yes — `validate=` | `settings/invalid-boolean`. |
 | `CENTRS_TIMEOUT` | duration (`500ms`, `5s`, `1m`, or bare ms) | command-specific | Yes — `timeout=` | `settings/invalid-timeout` (`parseDuration` rules). |
-| `CENTRS_PORT` | positive integer | protocol-default (no built-in default; unset falls through to the transport's own port) | Yes — `port=`; the per-service `www-port=`/`www-ssl-port=`/`api-port=`/`api-ssl-port=`/`ssh-port=` are CDB-only (no env/config form yet) | `settings/invalid-integer`. |
+| `CENTRS_PORT` | positive integer | transport default | Yes — `port=` | **Deprecated without a `via`**, where it also picks the transport (80 and 443 mean rest-api, any other number native-api): use the service keys below. It still works, and with a pinned transport it stays supported. |
+| `CENTRS_WWW_PORT` | integer 1–65535 | 80 | Yes — `www-port=` | `settings/invalid-integer`. |
+| `CENTRS_WWW_SSL_PORT` | integer 1–65535 | 443 | Yes — `www-ssl-port=` | `settings/invalid-integer`. |
+| `CENTRS_API_PORT` | integer 1–65535 | 8728 | Yes — `api-port=` | `settings/invalid-integer`. |
+| `CENTRS_API_SSL_PORT` | integer 1–65535 | 8729 | Yes — `api-ssl-port=` | `settings/invalid-integer`. |
+| `CENTRS_SSH_PORT` | integer 1–65535 | 22 | Yes — `ssh-port=` | `settings/invalid-integer`. |
 | `CENTRS_SSH_KEY` | path | unset | Yes — `ssh-key=` | Path only, never key material — matches the per-device form's own rule. Non-blank check only; existence isn't checked at set time. |
 | `CENTRS_INSECURE` | boolean | `false` | Yes — `insecure=` | Accept RouterOS's self-signed TLS cert. `settings set` should still surface a one-line reminder of what it does (`meta.warnings`), since it's a security-relevant toggle even though it's fully validated like any other boolean key. |
 | `CENTRS_TRANSFER_VIA` | enum: `auto`\|`rest`/`rest-api`\|`native`/`native-api`\|`sftp`\|`scp`\|`fetch`\|`ftp` | `auto` | **No** — `transfer` reads only the env var (`src/transfer.ts`, `selectTransferMethod`); there is no `transfer-via=` comment-kv key today. | `scp`/`fetch` currently error `not-implemented`; `ftp` is blocked unless `ALLOW_UNSAFE_PROTOCOLS` opts in — `settings set transfer-via ftp` should surface that same warning rather than silently accepting a value that will fail at call time. |
 | `CENTRS_HOST` | string | unset. From the environment it outranks the target; from `centrs.env` it is used only when the call names no target, so a saved login never goes to it | No (comment-kv has `target`/lookup keys, not a `host` override) | An unusual thing to default globally — most calls pass an explicit target — but it's a real, coded env var, so `settings` exposes it rather than editorializing. Non-blank check only. |
+
+For example, replace a global `CENTRS_PORT=8080` used for REST with
+`centrs settings set www-port 8080` and remove the old value. Environment
+settings outrank the CDB, which outranks the file. Within each tier the
+matching service key beats the generic port. An explicit URL scheme selects
+its variant. Otherwise the secure key wins if both are set in that tier.
+`--port` still overrides the number. MAC-Telnet ignores these five keys.
+
+The service keys do not pin a transport: with no `via`, `retrieve`, `api` and
+`execute` try native-api and fall back to rest-api, each on its own port. The
+exception is `www-ssl-port` with neither API key, which means REST over HTTPS
+only, as it does on a CDB record (`docs/CONSTITUTION.md` → Choosing the
+transport).
 
 **Boolean write canonicalization:** `settings set <bool-key> <value>` accepts
 any spelling the shared `parseBoolean` recognizes (`true`/`false`, `yes`/`no`,

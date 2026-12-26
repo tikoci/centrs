@@ -24,6 +24,23 @@ import type {
 	SettingSourceKind as CoreSettingSourceKind,
 } from "../core/envelope.ts";
 import { CentrsError } from "../errors.ts";
+import type { ServicePortKey } from "./comment-kv.ts";
+
+export function servicePortEnvKey(key: ServicePortKey): string {
+	return `CENTRS_${key.toUpperCase().replaceAll("-", "_")}`;
+}
+
+export function parseServicePort(raw: string, key: string): number {
+	const value = Number(raw);
+	if (!/^\d+$/.test(raw.trim()) || value < 1 || value > 65535) {
+		throw new CentrsError({
+			code: "settings/invalid-integer",
+			summary: `${key} must be a port number from 1 to 65535.`,
+			remediation: `Set ${key} to the port of the corresponding RouterOS service or unset it.`,
+		});
+	}
+	return value;
+}
 
 /**
  * Internal source kinds. A superset of the core union: `explicit` (an API/CLI

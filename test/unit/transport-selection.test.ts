@@ -108,6 +108,7 @@ describe("selectTransport", () => {
 		expect(select({ targetInput: "192.0.2.1" })).toEqual({
 			via: { value: "native-api", source: { kind: "default", key: "via" } },
 			fallback: true,
+			ownPorts: true,
 		});
 	});
 
@@ -197,6 +198,8 @@ describe("selectTransport", () => {
 						source: { kind: "default", key: "via:www-ssl-port" },
 					},
 					fallback: false,
+					ownPorts: true,
+					httpsOnly: true,
 				});
 			}
 			// The caller's own choice still wins.
@@ -310,26 +313,192 @@ describe("selectTransport", () => {
 describe("resolveTransport", () => {
 	async function resolve(
 		request: TransportRequest,
-		options: { comment?: string; timeoutMs?: number } = {},
+		options: {
+			comment?: string;
+			timeoutMs?: number;
+			env?: Record<string, string | undefined>;
+			config?: Record<string, string | undefined>;
+		} = {},
 	) {
+		const env = { ...HERMETIC_ENV, ...options.env };
+		const { config } = options;
 		const target = request.targetInput ?? TARGET;
 		const cdb =
 			options.comment === undefined
 				? undefined
 				: await cdbResolution(options.comment, target);
-		const selection = selectTransport({ request, env: HERMETIC_ENV, cdb });
+		const selection = selectTransport({ request, env, config, cdb });
 		return resolveTransport({
 			selection: selection as Parameters<
 				typeof resolveTransport
 			>[0]["selection"],
 			request,
-			env: HERMETIC_ENV,
+			env,
+			config,
 			cdb,
 			timeoutMs: options.timeoutMs ?? 10_000,
 		});
 	}
 	const fallbackUrl = (resolved: Omit<TransportResolved, "timeoutMs">) =>
 		resolved.transport?.fallback?.target.baseUrl;
+
+	describe("per-service ports from the environment and centrs.env (#620)", () => {
+		const url = async (options: Parameters<typeof resolve>[1]) => {
+			const resolved = await resolve({ targetInput: TARGET }, options);
+			return [resolved.target.baseUrl, fallbackUrl(resolved)];
+		};
+
+		test("each transport gets its own port, and CENTRS_PORT in that tier is ignored", async () => {
+			const ports = {
+				CENTRS_API_PORT: "18728",
+				CENTRS_WWW_PORT: "7080",
+				CENTRS_PORT: "9000",
+			};
+			for (const tier of [{ env: ports }, { config: ports }]) {
+				expect(await url(tier)).toEqual([
+					`api://${TARGET}:18728`,
+					`http://${TARGET}:7080/rest`,
+				]);
+			}
+			// A generic port outranked for selection reaches neither transport.
+			const env = { CENTRS_API_PORT: "18728", CENTRS_PORT: "9000" };
+			expect(await url({ env })).toEqual([
+				`api://${TARGET}:18728`,
+				`http://${TARGET}:80/rest`,
+			]);
+		});
+
+		test("naming only an HTTPS port stays on HTTPS, in every tier", async () => {
+			const only = { CENTRS_WWW_SSL_PORT: "7443" };
+			const https = [`https://${TARGET}:7443/rest`, undefined];
+			expect(await url({ env: only })).toEqual(https);
+			expect(await url({ config: only })).toEqual(https);
+			// The record speaks for this router, so centrs.env does not override it.
+			expect((await url({ config: only, comment: "api-port=18728" }))[0]).toBe(
+				`api://${TARGET}:18728`,
+			);
+		});
+
+		test("an HTTPS-only record never sends its login in plaintext", async () => {
+			const comment = "www-ssl-port=7443";
+			for (const ports of [
+				{ CENTRS_API_PORT: "18728" },
+				{ CENTRS_WWW_PORT: "7080" },
+				{ CENTRS_API_PORT: "18728", CENTRS_PORT: "9000" },
+			]) {
+				for (const tier of [{ env: ports }, { config: ports }]) {
+					expect(await url({ ...tier, comment })).toEqual([
+						`https://${TARGET}:7443/rest`,
+						undefined,
+					]);
+				}
+			}
+		});
+
+		test("a record's own port= still picks the transport", async () => {
+			const env = { CENTRS_API_PORT: "18728" };
+			expect(await url({ env, comment: "port=443" })).toEqual([
+				`https://${TARGET}:443/rest`,
+				undefined,
+			]);
+			const resolved = await resolve(
+				{ targetInput: TARGET },
+				{ env, comment: "port=9001" },
+			);
+			expect(resolved.target.port).toBe(18728);
+			expect(resolved.transport?.unknownPort).toBeUndefined();
+		});
+
+		test("a record with port=443 is never moved to a plain HTTP port", async () => {
+			for (const tier of ["env", "config"] as const) {
+				expect(
+					await url({
+						[tier]: { CENTRS_WWW_PORT: "8080" },
+						comment: "port=443",
+					}),
+				).toEqual([`https://${TARGET}:443/rest`, undefined]);
+			}
+		});
+
+		test("a port typed in the call picks both the transport and the port", async () => {
+			const env = { CENTRS_API_SSL_PORT: "9876", CENTRS_WWW_SSL_PORT: "7443" };
+			for (const [port, expected] of [
+				[80, `http://${TARGET}:80/rest`],
+				[443, `https://${TARGET}:443/rest`],
+				[8728, `api://${TARGET}:8728`],
+			] as const) {
+				const { target } = await resolve(
+					{ targetInput: TARGET, host: `${TARGET}:${port}` },
+					{ env },
+				);
+				expect(target.baseUrl).toBe(expected);
+			}
+		});
+
+		test("turning the fallback off keeps the same first endpoint", async () => {
+			const env = {
+				...HERMETIC_ENV,
+				CENTRS_WWW_PORT: "8080",
+				CENTRS_PORT: "80",
+			};
+			for (const options of [{}, { fallback: false }] as const) {
+				const { target } = await resolveExecuteRequest(
+					{ targetInput: TARGET, command: "/system/identity/print" },
+					env,
+					options,
+				);
+				expect(target.baseUrl).toBe(`api://${TARGET}:8728`);
+			}
+		});
+
+		test("the caller's port outranks a configured service port", async () => {
+			const config = { CENTRS_WWW_SSL_PORT: "7443" };
+			const resolved = await resolve(
+				{ targetInput: TARGET, port: 8728 },
+				{ config },
+			);
+			expect(resolved.target.baseUrl).toBe(`api://${TARGET}:8728`);
+		});
+	});
+
+	for (const source of ["env", "config"] as const) {
+		test(`${source} HTTPS alone bypasses plaintext native login`, async () => {
+			const resolved = await resolve(
+				{ targetInput: "192.0.2.1" },
+				{
+					[source]: { CENTRS_WWW_SSL_PORT: "9443" },
+				},
+			);
+			expect(resolved.target.baseUrl).toBe("https://192.0.2.1:9443/rest");
+			expect(fallbackUrl(resolved)).toBeUndefined();
+		});
+
+		test(`${source} API TLS ignores a plaintext REST port on fallback`, async () => {
+			const resolved = await resolve(
+				{ targetInput: "192.0.2.1" },
+				{
+					[source]: { CENTRS_API_SSL_PORT: "9729", CENTRS_WWW_PORT: "9080" },
+				},
+			);
+			expect(resolved.target.baseUrl).toBe("api-ssl://192.0.2.1:9729");
+			expect(fallbackUrl(resolved)).toBe("https://192.0.2.1:443/rest");
+		});
+
+		test(`${source} service ports outrank the generic port on both routes`, async () => {
+			const resolved = await resolve(
+				{ targetInput: "192.0.2.1" },
+				{
+					[source]: {
+						CENTRS_PORT: "80",
+						CENTRS_API_SSL_PORT: "9729",
+						CENTRS_WWW_SSL_PORT: "9443",
+					},
+				},
+			);
+			expect(resolved.target.baseUrl).toBe("api-ssl://192.0.2.1:9729");
+			expect(fallbackUrl(resolved)).toBe("https://192.0.2.1:9443/rest");
+		});
+	}
 
 	test("each transport gets its own endpoint on the same host", async () => {
 		const plain = await resolve({ targetInput: "192.0.2.1" });
