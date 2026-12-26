@@ -280,8 +280,12 @@ describe("legacy CDB port advice (#621)", () => {
 		});
 	}
 	const implied = (via: RouterOsProtocol, port: number) =>
-		resolveTarget({ viaImplied: true }, NO_ENV, via, cdbWith(`port=${port}`))
-			.tips?.[0]?.fix;
+		resolveTarget(
+			{ viaImplied: true, restScheme: "by-port" },
+			NO_ENV,
+			via,
+			cdbWith(`port=${port}`),
+		).tips?.[0]?.fix;
 	test("with no via, an unknown port is not claimed for the native API", () => {
 		const fix = implied("native-api", 59999);
 		for (const key of ["api-port", "api-ssl-port", "www-port", "www-ssl-port"])
@@ -293,8 +297,34 @@ describe("legacy CDB port advice (#621)", () => {
 			"Save it as api-ssl-port=8729.",
 		);
 	});
-	test("with no via, the plain REST key comes with via=rest-api", () => {
-		expect(implied("rest-api", 80)).toContain("www-port=80 with via=rest-api");
+	test("it says what an unpinned key changes, and never pins the whole record", () => {
+		const says = "try native-api first and rest-api second";
+		expect(implied("rest-api", 80)).toContain(says);
+		expect(implied("native-api", 8728)).toContain(says);
+		expect(implied("rest-api", 80)).not.toContain("via=");
+		// Alone, www-ssl-port= stays on HTTPS, and ssh-port= is not in the choice.
+		expect(implied("rest-api", 443)).not.toContain(says);
+		expect(resolve("port=22", "ssh").tips?.[0]?.fix).not.toContain(says);
+		expect(
+			resolve("port=80 via=rest-api", "rest-api").tips?.[0]?.fix,
+		).not.toContain(says);
+	});
+	test("following it keeps the endpoint when the address's scheme disagrees", () => {
+		for (const [port, target, key] of [
+			[8729, "http://router", "api-ssl-port"],
+			[8728, "https://router", "api-port"],
+		] as const) {
+			const before = resolve(`port=${port}`, "native-api", { target });
+			expect(before.tips?.[0]?.fix).toContain(`${key}=${port}`);
+			expect(before.tips?.[0]?.fix).toContain("Also save the address without");
+			const after = resolve(`${key}=${port}`, "native-api", {
+				target: "router",
+			});
+			expect(after.baseUrl).toBe(before.baseUrl);
+		}
+		expect(resolve("port=8729", "native-api").tips?.[0]?.fix).not.toContain(
+			"Also save the address",
+		);
 	});
 });
 

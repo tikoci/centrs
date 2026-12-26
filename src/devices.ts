@@ -2349,10 +2349,7 @@ function renderYamlInline(value: unknown, indent: string): string {
 function renderText(envelope: DevicesEnvelope<unknown>): string {
 	const lines: string[] = [];
 	if (!envelope.ok) {
-		lines.push(formatCentrsErrorText(envelope.error));
-		appendWarnings(lines, envelope.warnings);
-		appendTips(lines, envelope.tips);
-		return lines.join("\n");
+		return formatCentrsErrorText(envelope.error);
 	}
 
 	switch (envelope.meta.operation?.command) {
@@ -2394,31 +2391,7 @@ function renderText(envelope: DevicesEnvelope<unknown>): string {
 			break;
 	}
 
-	appendWarnings(lines, envelope.warnings);
-	appendTips(lines, envelope.tips);
 	return lines.join("\n");
-}
-
-function appendWarnings(
-	lines: string[],
-	warnings: readonly DevicesWarning[],
-): void {
-	for (const warning of warnings) {
-		lines.push(`warning: [${warning.code}] ${warning.message}`);
-	}
-}
-
-function appendTips(lines: string[], tips: readonly Tip[]): void {
-	if (tips.length === 0) {
-		return;
-	}
-	lines.push("Tips:");
-	for (const item of tips) {
-		lines.push(`  - [${item.code}] ${item.message}`);
-		if (item.fix) {
-			lines.push(`    fix: ${item.fix}`);
-		}
-	}
 }
 
 function renderMutationText(lines: string[], data: DevicesMutationData): void {

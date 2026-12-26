@@ -420,6 +420,6 @@ XDG_CONFIG_HOME=$SETTINGS_DIR centrs settings get ssh-key
 same `key: value [source: kind (key)]` format `print` uses, under the
 canonical attr name whichever spelling was asked for: `max-results: 7
 [source: env (CENTRS_MAX_RESULTS)]`, then `ssh-key: (unset) [source:
-default (ssh-key)]` followed by its `Tips:` footer. `get`'s `data` is the bare
+default (ssh-key)]` with its `Tips:` footer on stderr. `get`'s `data` is the bare
 entry, so the JSON envelope names the key in `meta.operation.attr`. A
 credential-shaped key renders `(redacted)`, never the secret.

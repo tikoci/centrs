@@ -579,12 +579,11 @@ describe("centrs settings text output", () => {
 
 		const fromDefault = await runSettings(["get", "ssh-key"], dir, {}, text);
 		expect(fromDefault.exitCode).toBe(0);
-		expect(fromDefault.stderr).toBe("");
-		expect(fromDefault.stdout.split("\n")[0]).toBe(
+		expect(fromDefault.stdout).toBe(
 			"ssh-key: (unset) [source: default (ssh-key)]",
 		);
-		expect(fromDefault.stdout).toContain("\nTips:\n");
-		expect(fromDefault.stdout).toContain("[tip/comment-kv-may-override]");
+		expect(fromDefault.stderr).toContain("\nTips:\n");
+		expect(fromDefault.stderr).toContain("[tip/comment-kv-may-override]");
 
 		// Same line `print <attr>` renders for the same key.
 		const printed = await runSettings(

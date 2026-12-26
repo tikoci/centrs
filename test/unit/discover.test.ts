@@ -22,6 +22,7 @@ import {
 	discover,
 	type ListenMndpResult,
 	listenMndp,
+	renderDiscoverEnvelope,
 	saveDiscoveredNeighbors,
 } from "../../src/discover.ts";
 import { parseCommentKv } from "../../src/resolver/comment-kv.ts";
@@ -329,6 +330,10 @@ describe("discover", () => {
 		});
 		expect(envelope.ok).toBe(true);
 		expect(envelope.tips.map((tip) => tip.code)).toContain("tip/discover-save");
+		expect(renderDiscoverEnvelope(envelope, "text")).not.toContain("Tips:");
+		expect(renderDiscoverEnvelope(envelope, "json")).toContain(
+			"tip/discover-save",
+		);
 	});
 
 	test("no --save tip when nothing was discovered", async () => {

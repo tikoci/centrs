@@ -844,9 +844,7 @@ export function renderDiscoverEnvelope(
 function renderDiscoverText(envelope: DiscoverEnvelope): string {
 	const lines: string[] = [];
 	if (!envelope.ok) {
-		lines.push(formatCentrsErrorText(envelope.error));
-		appendDiscoverWarnings(lines, envelope.warnings);
-		return lines.join("\n");
+		return formatCentrsErrorText(envelope.error);
 	}
 
 	const op = envelope.meta.operation;
@@ -873,31 +871,7 @@ function renderDiscoverText(envelope: DiscoverEnvelope): string {
 			`saved: ${op.saved.added} added, ${op.saved.skipped} skipped (group ${op.saved.group})`,
 		);
 	}
-	appendDiscoverWarnings(lines, envelope.warnings);
-	appendDiscoverTips(lines, envelope.tips);
 	return lines.join("\n");
-}
-
-function appendDiscoverTips(lines: string[], tips: readonly Tip[]): void {
-	if (tips.length === 0) {
-		return;
-	}
-	lines.push("Tips:");
-	for (const item of tips) {
-		lines.push(`  - [${item.code}] ${item.message}`);
-		if (item.fix) {
-			lines.push(`    fix: ${item.fix}`);
-		}
-	}
-}
-
-function appendDiscoverWarnings(
-	lines: string[],
-	warnings: readonly DevicesWarning[],
-): void {
-	for (const warning of warnings) {
-		lines.push(`warning: [${warning.code}] ${warning.message}`);
-	}
 }
 
 function renderDiscoverYaml(value: unknown, indent = ""): string {
