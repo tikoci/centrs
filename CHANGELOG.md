@@ -67,7 +67,7 @@ to `@next`; `@latest` stays on 0.1.10.
 - **`execute --cmr` names a client that matches the labels but is not paired**
   (#657). RouterOS leaves it out silently, and centrs reported full success. A
   client that lost its pairing is now a failed member, `cmr/client-not-paired`,
-  and the run exits 2; the other clients still run. A device the controller
+  and the other clients still run: exit 2, or 1 when no client succeeded. A device the controller
   never approved is a warning with the same code.
 - **native-api is the default transport of `retrieve` and `api`**, as it was of
   `execute`, and all three fall back to rest-api (#588). The fallback happens

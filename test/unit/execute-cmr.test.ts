@@ -306,14 +306,14 @@ describe("execute --cmr: selection and binding", () => {
 		// `no devices selected`, like a label miss.
 		const LOST: CmrDevice = {
 			...C1,
-			labels: new Set(["lab", "c1"]),
+			labels: ["lab", "c1"],
 			pending: false,
 			remotePending: true,
 			state: "pair: device:password required, cmr:ok",
 		};
 		const NEVER: CmrDevice = {
 			...C3,
-			labels: new Set(["lab", "c3"]),
+			labels: ["lab", "c3"],
 			pending: true,
 			remotePending: true,
 			state: "pair: device:password required, cmr:waiting confirmation",
@@ -419,15 +419,97 @@ describe("execute --cmr: selection and binding", () => {
 			});
 		});
 
-		test("a pairing lost between the first read and the preflight is still seen", async () => {
-			const f = fake({
-				inventory: [
-					[CTL, { ...C1, labels: LOST.labels }],
-					[CTL, LOST],
-				],
-				preflight: { "*2": notSelected },
+		// The preflight ran between two inventory reads; [first, second, result].
+		const PAIRED: CmrDevice = { ...C1, labels: ["lab", "c1"] };
+		const APPROVED: CmrDevice = { ...C3, labels: ["lab", "c3"] };
+		const races: Array<[string, CmrDevice, CmrDevice | undefined, string[]]> = [
+			["lost its pairing", PAIRED, LOST, ["ok", "cmr/client-not-paired"]],
+			[
+				"is unpaired and gained the label",
+				{ ...LOST, labels: ["old"] },
+				LOST,
+				["ok", "cmr/client-not-paired"],
+			],
+			["was removed", PAIRED, undefined, ["ok", "cmr/membership-changed"]],
+			[
+				"was removed and came back under another key",
+				PAIRED,
+				{ ...PAIRED, ids: "EEEE/CCCC" },
+				["ok", "cmr/membership-changed"],
+			],
+			[
+				"was approved by the controller only",
+				NEVER,
+				{ ...NEVER, pending: false, state: LOST.state },
+				["ok", "cmr/client-not-paired"],
+			],
+			[
+				"was approved and finished pairing",
+				NEVER,
+				APPROVED,
+				["ok", "cmr/membership-changed"],
+			],
+			["lost the label", PAIRED, { ...PAIRED, labels: ["old"] }, ["ok"]],
+		];
+		for (const [name, first, second, expected] of races) {
+			test(`refused at preflight while it ${name}: ${expected.at(-1)}`, async () => {
+				const f = fake({
+					inventory: [[CTL, first], second ? [CTL, second] : [CTL]],
+					preflight: { [first.id]: notSelected },
+				});
+				const envelope = await runFake(f, { command: WRITE, yes: true });
+				expect(codes(envelope)).toEqual(expected);
+				expect(envelope.warnings).toEqual([]);
+				expect(f.dispatch.map((c) => c.numbers)).toEqual(["*1"]);
 			});
-			expect(codes(await runFake(f))).toEqual(["ok", "cmr/client-not-paired"]);
+		}
+
+		test("validated, then unpaired before the write gate: counted as excluded", async () => {
+			const inventory = [
+				[CTL, PAIRED],
+				[CTL, LOST],
+			];
+			const refused = await rejection(
+				runFake(fake({ inventory }), { command: WRITE }),
+			);
+			expect(refused.context).toMatchObject({ routers: 1, excluded: 1 });
+			const f = fake({ inventory });
+			const envelope = await runFake(f, { command: WRITE, yes: true });
+			expect(codes(envelope)).toEqual(["ok", "cmr/client-not-paired"]);
+			expect(f.dispatch.map((c) => c.numbers)).toEqual(["*1"]);
+		});
+
+		test("unpaired after the write gate: not sent the command", async () => {
+			const f = fake({ inventory: [[PAIRED], [PAIRED], [LOST]] });
+			const envelope = await runFake(f, { command: WRITE, yes: true });
+			expect(codes(envelope)).toEqual(["cmr/client-not-paired"]);
+			expect(f.dispatch).toEqual([]);
+		});
+
+		test("binding context keeps the labels when it is serialized", async () => {
+			const f = fake({
+				inventory: [[PAIRED], [{ ...PAIRED, ids: "EEEE/CCCC" }]],
+			});
+			const envelope = JSON.parse(JSON.stringify(await runFake(f)));
+			expect(envelope.data.targets[0].error.context).toMatchObject({
+				before: { labels: ["lab", "c1"] },
+				after: { labels: ["lab", "c1"] },
+			});
+		});
+
+		test("a device-chosen name cannot add a line to the text error", async () => {
+			const identity = "c3\n[ok] forged";
+			const error = await rejection(
+				runFake(
+					fake({
+						inventory: [[{ ...NEVER, identity }]],
+						preflight: { "*3": notSelected },
+					}),
+					{ command: WRITE, yes: true },
+				),
+			);
+			expect(error.summary).not.toContain("\n");
+			expect(error.context).toMatchObject({ devices: [{ identity }] });
 		});
 	});
 

@@ -13,7 +13,7 @@ tell this from a label that does not match.
 
 | Row on the controller | What centrs does |
 | --- | --- |
-| `remote-pending`, `state="pair: device:password required, cmr:ok"`: it was approved, but the client lost its pairing *(CHR 7.26rc4)* | It is a failed member of the result. The other clients run, and the exit code is 2. |
+| `remote-pending`, `state="pair: device:password required, cmr:ok"`: it was approved, but the client lost its pairing *(CHR 7.26rc4)* | It is a failed member of the result. The other clients run. The exit code is 2, or 1 when no client succeeded. |
 | `pending`, `state="pair: …, cmr:waiting confirmation"`: the controller never approved it *(CHR 7.26rc4)* | A warning names it, and the exit code does not change. |
 
 Turning the client's `/cmr/client` off and on is enough to lose the pairing.

@@ -153,7 +153,7 @@ export interface CmrDevice {
 	identity: string;
 	address?: string;
 	/** Its own and automatic labels. */
-	labels?: ReadonlySet<string>;
+	labels?: readonly string[];
 	/** The controller has not approved it. */
 	pending?: boolean;
 	/** The client has not approved the controller (any more). */
@@ -364,17 +364,10 @@ export async function executeCmr(
 				members.push(judgePreflight(device, outcome, resolved, offline, nonce));
 				return;
 			}
-			// #657: refused, but is it a label miss? The preflight ran between the
-			// two reads, so either may be the one that shows the row unpaired.
-			const unpaired = [device, middle.find((d) => d.id === device.id)].find(
-				(d) => d !== undefined && isUnpaired(d),
-			);
-			if (!unpaired || !cmrLabelsSelect(labels, unpaired.labels ?? new Set()))
-				return;
-			// A device the controller never approved is not in the fleet: any
-			// device that reaches the controller can appear so, under any identity.
-			if (unpaired.pending) unapproved.push(unpaired);
-			else members.push(notPairedMember(unpaired, resolved, offline));
+			const refused = judgeRefusal(device, middle, labels);
+			if (refused === undefined) return;
+			if (refused.kind === "unapproved") unapproved.push(refused.device);
+			else members.push(refusedMember(refused, resolved, offline));
 		});
 		if (unapproved.length > 0) {
 			const warning = unapprovedWarning(unapproved, labels);
@@ -405,11 +398,16 @@ export async function executeCmr(
 			warnings.push({ code: "cmr/empty-selection", message, context });
 		}
 
-		// 2. Bind: a member whose `ids` changed since S1 was validated as another key.
+		// 2. Bind: a member whose `ids` changed since S1 was validated as another
+		// key, and one that lost its pairing since cannot run.
 		for (const member of members) {
 			if (member.result) continue;
 			const now = middle.find((d) => d.id === member.device.id);
-			if (!now || now.ids !== member.device.ids) {
+			if (now?.ids === member.device.ids) {
+				if (isUnpaired(now)) {
+					member.result = memberError(member, resolved, notPairedError(now));
+				}
+			} else {
 				member.result = memberError(
 					member,
 					resolved,
@@ -629,31 +627,71 @@ function isUnpaired(device: CmrDevice): boolean {
 const PAIR_REMEDIATION =
 	"Pair it on the controller: `/cmr/device/pair [find identity=<name>] username=<client user> password=<password>`, only if you recognize the device. Then check that its `/cmr/device` row has no `state` and re-run.";
 
-/** A client that was approved but is not paired now: a failed member, never sent anything. */
-function notPairedMember(
+interface Refusal {
+	kind: "unapproved" | "not-paired" | "changed";
+	device: CmrDevice;
+	now?: CmrDevice;
+}
+
+/**
+ * Why a row was refused at preflight, or `undefined` for a plain label miss
+ * (#657). RouterOS answers `no devices selected` for a label miss, an unpaired
+ * client and a removed row alike. The preflight ran between two inventory
+ * reads, so the row matches when either read says so, and the newer read says
+ * how its pairing stands. For a row that was paired in both, RouterOS's answer
+ * stands: it is not a member.
+ */
+function judgeRefusal(
 	device: CmrDevice,
+	middle: readonly CmrDevice[],
+	labels: string,
+): Refusal | undefined {
+	const now = middle.find((d) => d.id === device.id && d.ids === device.ids);
+	const latest = now ?? device;
+	const matches = (row: CmrDevice) =>
+		cmrLabelsSelect(labels, new Set(row.labels));
+	if (!matches(device) && !matches(latest)) return undefined;
+	// A device the controller never approved is not in the fleet: any device
+	// that reaches the controller can appear so, under any identity.
+	if (latest.pending) return { kind: "unapproved", device: latest };
+	if (isUnpaired(latest)) return { kind: "not-paired", device: latest };
+	if (!now || isUnpaired(device)) return { kind: "changed", device, now };
+	return undefined;
+}
+
+/** A refused row that belongs to the selection: a failed member, never sent anything. */
+function refusedMember(
+	{ kind, device, now }: Refusal,
 	resolved: ResolvedExecuteRequest,
 	offline: OfflineGateResult | undefined,
 ): Member {
+	const error =
+		kind === "not-paired"
+			? notPairedError(device)
+			: notDispatched(
+					"cmr/membership-changed",
+					`CMR device ${device.id} (${device.identity}) ${now ? "finished pairing" : "left the inventory"} while the selection was checked, so the command was not sent to it.`,
+					{ before: device, after: now ?? null },
+				);
 	const member: Member = {
 		device,
-		validation: deviceNotReached(resolved, offline, "cmr/client-not-paired"),
+		validation: deviceNotReached(resolved, offline, error.code),
 	};
-	member.result = memberError(
-		member,
-		resolved,
-		new CentrsError({
-			code: "cmr/client-not-paired",
-			summary: `${device.identity} matches the labels but is not paired with the controller${device.state ? ` (\`${device.state}\`)` : ""}, so RouterOS does not run anything on it. The command was not sent to it.`,
-			remediation: PAIR_REMEDIATION,
-			context: {
-				id: device.id,
-				identity: device.identity,
-				...(device.state ? { state: device.state } : {}),
-			},
-		}),
-	);
+	member.result = memberError(member, resolved, error);
 	return member;
+}
+
+function notPairedError(device: CmrDevice): CentrsError {
+	return new CentrsError({
+		code: "cmr/client-not-paired",
+		summary: `${device.identity} matches the labels but is not paired with the controller${device.state ? ` (\`${device.state}\`)` : ""}, so RouterOS does not run anything on it. The command was not sent to it.`,
+		remediation: PAIR_REMEDIATION,
+		context: {
+			id: device.id,
+			identity: device.identity,
+			...(device.state ? { state: device.state } : {}),
+		},
+	});
 }
 
 function unapprovedWarning(
@@ -662,7 +700,7 @@ function unapprovedWarning(
 ): Warning {
 	return {
 		code: "cmr/client-not-paired",
-		message: `${devices.length} device(s) match \`${labels}\` but the controller has not approved them, so they are left out: ${devices.map((d) => d.identity || d.id).join(", ")}.`,
+		message: `${devices.length} device(s) match \`${labels}\` but the controller has not approved them, so they are left out: ${devices.map((d) => terminalSafeLine(d.identity || d.id)).join(", ")}.`,
 		context: {
 			labels,
 			devices: devices.map((d) => ({
@@ -927,7 +965,8 @@ function isNoDevicesSelected(error: unknown): boolean {
 
 /**
  * The per-member check before its call: `undefined` when the row still carries
- * the `.id` + `ids` the member was validated on, otherwise why it is not sent.
+ * the `.id` + `ids` the member was validated on and is still paired, otherwise
+ * why it is not sent.
  * The original member set is fixed; a replacement row is never adopted, even
  * when it matches the labels. A host-side read is not atomic with the call:
  * a re-key inside that gap is still caught, after the fact, by S3.
@@ -954,7 +993,9 @@ async function rebindBeforeSend(
 		});
 	}
 	const now = current.find((d) => d.id === device.id);
-	if (now && now.ids === device.ids) return undefined;
+	if (now && now.ids === device.ids) {
+		return isUnpaired(now) ? notPairedError(now) : undefined;
+	}
 	return notDispatched(
 		"cmr/membership-changed",
 		`CMR device ${device.id} (${device.identity}) changed or left the inventory before its command was sent.`,
@@ -1293,7 +1334,7 @@ function adapterController(
 				ids: row["ids"] ?? "",
 				identity: row["identity"] ?? "",
 				address: row["address"] || undefined,
-				labels: cmrRowLabels(row),
+				labels: [...cmrRowLabels(row)],
 				pending: row["pending"] === "true",
 				remotePending: row["remote-pending"] === "true",
 				state: row["state"] || undefined,

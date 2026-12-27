@@ -402,7 +402,8 @@ when the target is itself a CMR client.
     refuses both the same way, and leaves an unpaired client out of a larger
     selection silently, so centrs names it as `cmr/client-not-paired` (#657):
     - a client that **lost its pairing** (`remote-pending`, or a `state` left
-      on the row) is a failed member, like a disconnected one. The others run;
+      on the row) is a failed member, like a disconnected one. The others run. It is
+      checked again before the write gate and before each call;
     - a device the controller **never approved** (`pending`) is a warning, and
       the exit code does not change: any device that reaches the controller can
       appear so, under an identity it chose. When it is the only match, a write
