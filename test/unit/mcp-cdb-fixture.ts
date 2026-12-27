@@ -5,7 +5,6 @@ import {
 	buildWinBoxCdbEntryRecord,
 	encodeOpenWinBoxCdb,
 	type WinBoxCdbRecord,
-	winBoxCdbRecordType,
 } from "../../src/data/winbox-cdb.ts";
 
 export interface McpTestEntry {
@@ -18,7 +17,7 @@ export interface McpTestEntry {
 
 /**
  * Build a throwaway, unencrypted CDB on disk for MCP allowlist tests. Each entry
- * is an ipAdmin record whose `target` doubles as the CDB name an MCP tool
+ * is a record whose `target` doubles as the CDB name an MCP tool
  * resolves against. The `mcp=rw`/`mcp=ro` write policy rides the comment kv.
  */
 export async function makeMcpTestCdb(
@@ -29,7 +28,7 @@ export async function makeMcpTestCdb(
 }> {
 	const records: WinBoxCdbRecord[] = entries.map((entry) =>
 		buildWinBoxCdbEntryRecord({
-			recordType: winBoxCdbRecordType.ipAdmin,
+			rowId: 1,
 			target: entry.target,
 			user: entry.user ?? "admin",
 			password: entry.password ?? "secret",

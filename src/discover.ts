@@ -35,7 +35,7 @@ import {
 	parseMndpPacket,
 } from "./data/mndp.ts";
 import { MndpCache } from "./data/mndp-cache.ts";
-import { type WinBoxCdbEntry, winBoxCdbRecordType } from "./data/winbox-cdb.ts";
+import type { WinBoxCdbEntry } from "./data/winbox-cdb.ts";
 import type { WriteWinBoxCdbOptions } from "./data/winbox-cdb-write.ts";
 import {
 	addDevice,
@@ -446,7 +446,7 @@ function toDiscoverNeighbor(
  * and the `identity=`/`mac=` **lookup keys** (so the device resolves by any of
  * its identifiers — see `commands/devices/README.md`, Identity model), followed
  * by a free-form, parenthesized provenance detail. `identity=` is written
- * whenever advertised; `mac=` only when the **target is the IP** (a `macTarget`
+ * whenever advertised; `mac=` only when the **target is the IP** (a MAC
  * record's target already *is* the MAC, so a `mac=` key would be redundant). The
  * parenthesized detail carries no `key=value` shapes, so it stays inert and
  * never emits a `cdb/unknown-option` warning later.
@@ -491,7 +491,7 @@ export function formatMndpProvenanceComment(
 
 /**
  * True when a discovered neighbor's MAC already names a CDB entry — as the
- * `target` of a `macTarget` record or as a `mac=` lookup key on any record. MNDP
+ * `target` of a record or as a `mac=` lookup key on any record. MNDP
  * always carries the MAC and it is globally unique, so it is the de-dupe key
  * (`commands/discover/README.md`, `--save` de-dupe); `identity` is *not*, since
  * factory-default devices all report `MikroTik`.
@@ -540,7 +540,7 @@ export interface SaveDiscoveredNeighborsResult {
 
 /**
  * Persist discovered neighbors into the CDB via {@link addDevice}. De-dupe
- * rule: a neighbor whose **MAC** already names a CDB entry — as a `macTarget`
+ * rule: a neighbor whose **MAC** already names a CDB entry — as a
  * record's `target` or a `mac=` lookup key on any record (see
  * `neighborMacKnown`) — is skipped, never overwritten; a neighbor whose
  * `target` string already names an entry is likewise skipped. Hand-curated
@@ -585,9 +585,6 @@ export async function saveDiscoveredNeighbors(
 			detail.identity = neighbor.identity;
 		}
 
-		const recordType = neighbor.ipv4
-			? winBoxCdbRecordType.ipAdmin
-			: winBoxCdbRecordType.macTarget;
 		// Another writer may land between our load and this add (#581): on
 		// `cdb/conflict` reload and re-run the de-dupe against the fresh
 		// snapshot, so a record the other writer just added is skipped, not
@@ -603,7 +600,6 @@ export async function saveDiscoveredNeighbors(
 				return addDevice({
 					cdb: snapshot,
 					target,
-					recordType,
 					group,
 					comment: formatMndpProvenanceComment(neighbor, at),
 					writeOptions: args.writeOptions,

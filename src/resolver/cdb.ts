@@ -34,6 +34,7 @@ import {
 	type LoadedCdb,
 	loadCdb,
 	lookupDeviceRecord,
+	parseMatchSelector,
 	resolveDevicesSettings,
 } from "../devices.ts";
 import { CentrsError } from "../errors.ts";
@@ -189,8 +190,7 @@ export interface CdbResolveInput {
 	cdbPassword?: string;
 	cdbPasswordFile?: string;
 	/**
-	 * `--match` record selector (`user=<name>`, `target=<addr>`, or a record
-	 * type such as `ipUser`) for a `<router>` several CDB records share — the
+	 * `--match` record selector (`user=<name>` or `target=<addr>`) for a `<router>` several CDB records share — the
 	 * same selector `devices show --match` takes (#583). Given a `match`, the
 	 * call must resolve a CDB record: no CDB, a literal host, or a
 	 * `__default__`-only fallback fails `identity/no-match` instead of
@@ -219,12 +219,15 @@ export function assertNoMatchInFanout(match: string | undefined): void {
 }
 
 function matchWithoutRecord(input: CdbResolveInput, reason: string): never {
+	// A selector centrs does not take is the first thing to fix.
+	const target = redactTargetInput(input.targetInput);
+	parseMatchSelector(input.match ?? "", target ?? "");
 	throw new CentrsError({
 		code: "identity/no-match",
-		summary: `--match "${input.match}" needs a CDB record for "${input.targetInput ?? ""}", but ${reason}.`,
+		summary: `--match "${input.match}" needs a CDB record for "${target ?? ""}", but ${reason}.`,
 		remediation:
 			"Run `centrs devices list` to see the saved records and their users, then pass the `<router>` they are saved under with --match, or drop --match for an ad-hoc host.",
-		context: { target: input.targetInput, match: input.match },
+		context: { target, match: input.match },
 	});
 }
 

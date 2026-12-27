@@ -122,8 +122,8 @@ writer" holds.
 
 ## `--save` provenance and de-dupe
 
-- **Target:** a neighbor's CDB target is its advertised IPv4 when present
-  (record type `ipAdmin`), else its MAC (record type `macTarget`). One record
+- **Target:** a neighbor's CDB target is its advertised IPv4 when present,
+  else its MAC. One record
   per device — the connectable address — not a MAC record plus an IP record.
 - **Lookup keys:** the identifiers that are *not* the target are written as
   comment lookup keys so the device resolves by any of them (see
@@ -139,7 +139,7 @@ writer" holds.
 - **De-dupe rule:** keyed on the **MAC**, which MNDP always carries and which is
   globally unique — `identity` is *not* the de-dupe key, because factory-default
   devices all report `MikroTik`. A neighbor whose MAC already names a CDB entry
-  (as the `target` of a `macTarget` record or as a `mac=` lookup key on any
+  (as a record's `target` or as a `mac=` lookup key on any
   record) is **skipped, never overwritten** — hand-curated records win. A
   neighbor whose IP `target` already names an entry is likewise skipped, so a
   curated record is never clobbered. Only genuinely new devices are added. Writes
@@ -197,7 +197,7 @@ centrs's codec, cross-checks
 wire map (`ipv6Enabled` against `/ipv6/settings`, `running` on 7.20+,
 `ttlSeconds` against `discover-interval` on 7.24+, the raw `headerHex`;
 green on 7.25.1 and long-term 7.24.6), and `--save`s a
-`macTarget`/`group=discovered`/`source=mndp` record (examples 1, 2, 4). It runs
+MAC-target `group=discovered`/`source=mndp` record (examples 1, 2, 4). It runs
 under `bun run test:integration` (gated by `CENTRS_RUN_FAST_INTEGRATION`). The
 network-independent examples (3 port-in-use, 5 custom group, 6 de-dupe, 7
 encrypted CDB) are CDB/bind logic that is identical regardless of where the

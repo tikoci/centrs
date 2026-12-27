@@ -13,7 +13,6 @@ import {
 	encodeOpenWinBoxCdb,
 	encryptWinBoxCdb,
 	type WinBoxCdbRecord,
-	winBoxCdbRecordType,
 } from "../../src/data/winbox-cdb.ts";
 import { loadCdb, showDevice } from "../../src/devices.ts";
 import {
@@ -97,7 +96,7 @@ async function tempCdb(records: readonly WinBoxCdbRecord[]): Promise<{
 
 function seedRecord(target: string): WinBoxCdbRecord {
 	return buildWinBoxCdbEntryRecord({
-		recordType: winBoxCdbRecordType.ipAdmin,
+		rowId: 1,
 		target,
 		user: "admin",
 	});
@@ -393,7 +392,7 @@ describe("discover --save", () => {
 		}
 	});
 
-	test("uses macTarget record type when the neighbor has no IPv4", async () => {
+	test("saves the MAC as the target when the neighbor has no IPv4", async () => {
 		const { path, cleanup } = await tempCdb([seedRecord("198.51.100.1")]);
 		try {
 			const result = await saveDiscoveredNeighbors({
@@ -407,7 +406,7 @@ describe("discover --save", () => {
 			if (!shown.ok) {
 				return;
 			}
-			expect(shown.data.entry.recordType).toBe(winBoxCdbRecordType.macTarget);
+			expect(shown.data.entry.target).toBe("aa:bb:cc:dd:ee:ff");
 			// identity= is the only added lookup key (the MAC *is* the target, so no
 			// redundant mac= key); the record resolves by its advertised identity.
 			const kv = parseCommentKv(shown.data.entry.comment);
@@ -425,7 +424,7 @@ describe("discover --save", () => {
 		// key. A later announcement at a *different* IP but the same MAC must be
 		// recognized as the same device and skipped.
 		const seeded = buildWinBoxCdbEntryRecord({
-			recordType: winBoxCdbRecordType.ipAdmin,
+			rowId: 1,
 			target: "192.0.2.50",
 			user: "admin",
 			comment: "mac=AA:BB:CC:DD:EE:FF",

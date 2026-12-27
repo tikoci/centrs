@@ -16,7 +16,6 @@ import { runCli } from "../../src/cli.ts";
 import {
 	buildWinBoxCdbEntryRecord,
 	encodeOpenWinBoxCdb,
-	winBoxCdbRecordType,
 } from "../../src/data/winbox-cdb.ts";
 import {
 	isChrIntegrationEnabled,
@@ -95,7 +94,7 @@ describeFast("transfer honors a CDB record's via=ssh as sftp (#591)", () => {
 				cdbFile,
 				encodeOpenWinBoxCdb([
 					buildWinBoxCdbEntryRecord({
-						recordType: winBoxCdbRecordType.ipAdmin,
+						rowId: 1,
 						target: "127.0.0.1",
 						user: auth.username,
 						password: "",

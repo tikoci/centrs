@@ -87,7 +87,7 @@ New entries get `group=lab` instead of `discovered`.
 centrs discover --save --cdb-file $CDB
 ```
 
-A neighbor whose **MAC** already names a CDB entry — as a `macTarget` record's
+A neighbor whose **MAC** already names a CDB entry — as a record's
 target or a `mac=` lookup key on any record (and likewise any record sharing the
 neighbor's IP target) — is skipped, never overwritten. MAC is the de-dupe key
 because it is globally unique and always advertised; `identity` is not, since

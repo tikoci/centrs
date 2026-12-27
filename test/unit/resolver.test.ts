@@ -6,7 +6,6 @@ import {
 	buildWinBoxCdbEntryRecord,
 	encodeOpenWinBoxCdb,
 	retrieve,
-	winBoxCdbRecordType,
 } from "../../src/index.ts";
 import {
 	type CdbResolution,
@@ -764,7 +763,7 @@ describe("resolver CDB end-to-end through retrieve", () => {
 		const cdbPath = join(tmpDir, `${crypto.randomUUID()}.cdb`);
 		const bytes = encodeOpenWinBoxCdb([
 			buildWinBoxCdbEntryRecord({
-				recordType: winBoxCdbRecordType.ipAdmin,
+				rowId: 1,
 				target,
 				user: "admin",
 				password: "secret",
@@ -899,7 +898,7 @@ describe("resolver __default__ fallback", () => {
 		const bytes = encodeOpenWinBoxCdb(
 			specs.map((spec) =>
 				buildWinBoxCdbEntryRecord({
-					recordType: winBoxCdbRecordType.ipAdmin,
+					rowId: 1,
 					target: spec.target,
 					user: spec.user ?? "",
 					password: spec.password ?? "",
@@ -1018,7 +1017,7 @@ describe("resolver: an address that misses a pinned CDB is a literal (#427)", ()
 			cdbPath,
 			encodeOpenWinBoxCdb([
 				buildWinBoxCdbEntryRecord({
-					recordType: winBoxCdbRecordType.ipAdmin,
+					rowId: 1,
 					target: "10.9.9.5",
 					user: "owner",
 					password: "owner-pw",

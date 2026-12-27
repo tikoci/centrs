@@ -105,7 +105,7 @@ export function resolveRegisteredTarget(
 				code: error.code,
 				summary: error.summary,
 				remediation:
-					"Retry with one candidate's address from `context.matches[].target` as `target`. If the candidates share that address too, the CDB holds duplicate records for it: remove or edit the extra one with the `centrs_devices` tool (op `remove` or `set`).",
+					"Retry with one candidate's address from `context.matches[].target` as `target`. If the candidates share that address too, use a candidate's own `identity=`, `mac=` or `ip=` comment key (`centrs_devices` op `list` shows them). If none has one, ask the operator to remove or edit the extra record with the `centrs devices` CLI, or in WinBox if they share the user too.",
 				context: error.context,
 				cause: error,
 			});

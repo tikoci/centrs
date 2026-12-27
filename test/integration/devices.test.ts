@@ -22,7 +22,6 @@ import {
 	type WinBoxCdbField,
 	type WinBoxCdbRecord,
 	winBoxCdbFieldTag,
-	winBoxCdbRecordType,
 } from "../../src/data/winbox-cdb.ts";
 import { winBoxCdbLockPidScope } from "../../src/data/winbox-cdb-lock.ts";
 import { runCliProcess } from "./cli-process.ts";
@@ -89,7 +88,7 @@ function rawTailField(): WinBoxCdbField {
 function buildUnknownFieldFixtureBytes(): Uint8Array {
 	return encodeOpenWinBoxCdb([
 		buildWinBoxCdbEntryRecord({
-			recordType: winBoxCdbRecordType.ipAdmin,
+			rowId: 1,
 			target: "192.0.2.5",
 			user: "admin",
 			password: "secret",
@@ -103,7 +102,7 @@ function buildUnknownFieldFixtureBytes(): Uint8Array {
 function buildFixtureBytes(): Uint8Array {
 	const records: WinBoxCdbRecord[] = [
 		buildWinBoxCdbEntryRecord({
-			recordType: winBoxCdbRecordType.ipAdmin,
+			rowId: 1,
 			target: "192.0.2.5",
 			user: "admin",
 			password: "secret",
@@ -113,7 +112,7 @@ function buildFixtureBytes(): Uint8Array {
 			savedPassword: true,
 		}),
 		buildWinBoxCdbEntryRecord({
-			recordType: winBoxCdbRecordType.ipAdmin,
+			rowId: 1,
 			target: "192.0.2.6",
 			user: "admin",
 			password: "secret",
@@ -123,7 +122,7 @@ function buildFixtureBytes(): Uint8Array {
 			savedPassword: true,
 		}),
 		buildWinBoxCdbEntryRecord({
-			recordType: winBoxCdbRecordType.ipUser,
+			rowId: 1,
 			target: "198.51.100.1",
 			user: "ops",
 			password: "ops-pw",
@@ -133,7 +132,7 @@ function buildFixtureBytes(): Uint8Array {
 			savedPassword: true,
 		}),
 		buildWinBoxCdbEntryRecord({
-			recordType: winBoxCdbRecordType.macTarget,
+			rowId: 1,
 			target: "AA:BB:CC:DD:EE:01",
 			user: "mac-only",
 			comment: "mac-reached",
@@ -141,7 +140,7 @@ function buildFixtureBytes(): Uint8Array {
 			savedPassword: false,
 		}),
 		buildWinBoxCdbEntryRecord({
-			recordType: winBoxCdbRecordType.ipAdmin,
+			rowId: 1,
 			target: "198.51.100.50",
 			user: "discovered",
 			password: "",
@@ -156,14 +155,14 @@ function buildFixtureBytes(): Uint8Array {
 
 const ENCRYPTED_PASSWORD = "centrs-test";
 
-// Two entries that share the exact `target` string but differ by record type:
-// the same host saved once for admin access and once for user access. Exercises
+// Two entries that share the exact `target` string but differ by user:
+// the same host saved under two logins. Exercises
 // `devices show` ambiguity detection (example 5) and `--match` disambiguation
 // (example 6).
 function buildAmbiguousFixtureBytes(): Uint8Array {
 	return encodeOpenWinBoxCdb([
 		buildWinBoxCdbEntryRecord({
-			recordType: winBoxCdbRecordType.ipAdmin,
+			rowId: 1,
 			target: "2001:db8::5",
 			user: "admin-ip",
 			password: "secret",
@@ -172,7 +171,7 @@ function buildAmbiguousFixtureBytes(): Uint8Array {
 			savedPassword: true,
 		}),
 		buildWinBoxCdbEntryRecord({
-			recordType: winBoxCdbRecordType.ipUser,
+			rowId: 1,
 			target: "2001:db8::5",
 			user: "ops-ip",
 			password: "ops-pw",
@@ -197,7 +196,7 @@ async function writeAmbiguousFixture(name: string): Promise<string> {
 function buildLookupFixtureBytes(): Uint8Array {
 	return encodeOpenWinBoxCdb([
 		buildWinBoxCdbEntryRecord({
-			recordType: winBoxCdbRecordType.ipAdmin,
+			rowId: 1,
 			target: "192.0.2.60",
 			user: "admin",
 			password: "secret",
@@ -206,7 +205,7 @@ function buildLookupFixtureBytes(): Uint8Array {
 			savedPassword: true,
 		}),
 		buildWinBoxCdbEntryRecord({
-			recordType: winBoxCdbRecordType.macTarget,
+			rowId: 1,
 			target: "AA:BB:CC:DD:EE:22",
 			user: "l2",
 			comment: "identity=edge2 ip=192.0.2.61",
@@ -221,7 +220,7 @@ function buildLookupFixtureBytes(): Uint8Array {
 function buildDuplicateIdentityFixtureBytes(): Uint8Array {
 	return encodeOpenWinBoxCdb([
 		buildWinBoxCdbEntryRecord({
-			recordType: winBoxCdbRecordType.ipAdmin,
+			rowId: 1,
 			target: "10.0.0.1",
 			user: "admin",
 			password: "a",
@@ -230,7 +229,7 @@ function buildDuplicateIdentityFixtureBytes(): Uint8Array {
 			savedPassword: true,
 		}),
 		buildWinBoxCdbEntryRecord({
-			recordType: winBoxCdbRecordType.ipUser,
+			rowId: 1,
 			target: "10.0.0.2",
 			user: "ops",
 			password: "b",
@@ -467,7 +466,7 @@ describe("centrs devices (read-only)", () => {
 					matches?: Array<{
 						cdbRecordIndex: number;
 						target: string;
-						recordType: number;
+						user: string;
 					}>;
 				};
 			};
@@ -476,13 +475,10 @@ describe("centrs devices (read-only)", () => {
 		const matches = envelope.error.context?.matches ?? [];
 		expect(matches).toHaveLength(2);
 		expect(matches.every((entry) => entry.target === "2001:db8::5")).toBe(true);
-		expect(matches.map((entry) => entry.recordType).sort()).toEqual([
-			winBoxCdbRecordType.ipAdmin,
-			winBoxCdbRecordType.ipUser,
-		]);
+		expect(matches.map((entry) => entry.user)).toEqual(["admin-ip", "ops-ip"]);
 	});
 
-	test("example 6 --match disambiguates by record type", async () => {
+	test("example 6 --match disambiguates by user", async () => {
 		const cdbPath = await writeAmbiguousFixture("example-6-match");
 		const result = await runWithCapture([
 			"devices",
@@ -491,17 +487,16 @@ describe("centrs devices (read-only)", () => {
 			"--cdb-file",
 			cdbPath,
 			"--match",
-			"ipUser",
+			"user=ops-ip",
 			"--json",
 		]);
 		expect(result.exitCode).toBe(0);
 		const envelope = JSON.parse(result.stdout) as {
 			ok: boolean;
-			data: { entry: { user: string; recordType: number } };
+			data: { entry: { user: string } };
 			meta: { target: { resolvedTarget?: string } };
 		};
 		expect(envelope.ok).toBe(true);
-		expect(envelope.data.entry.recordType).toBe(winBoxCdbRecordType.ipUser);
 		expect(envelope.data.entry.user).toBe("ops-ip");
 		expect(envelope.meta.target.resolvedTarget).toBe("2001:db8::5");
 	});
@@ -538,7 +533,7 @@ describe("centrs devices (read-only)", () => {
 		const envelope = JSON.parse(result.stdout) as {
 			data: Array<{
 				group: string;
-				memberEntries: Array<{ target: string }>;
+				memberEntries: Array<{ target: string; user: string }>;
 			}>;
 		};
 		const prod = envelope.data.find((entry) => entry.group === "prod-edge");
@@ -616,7 +611,7 @@ describe("centrs devices (read-only)", () => {
 		).toBe(true);
 	});
 
-	test("example 10 add writes an ipAdmin entry and backup", async () => {
+	test("example 10 add writes an entry and backup", async () => {
 		const cdbPath = await copyCdbFixture("example-10-add");
 		const result = await runWithCapture([
 			"devices",

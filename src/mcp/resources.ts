@@ -29,7 +29,6 @@ export interface DeviceResourceItem {
 	target: string;
 	group: string;
 	user: string;
-	recordType: number;
 	writePolicy: "ro" | "rw";
 }
 
@@ -56,7 +55,6 @@ export async function buildDevicesResource(
 			target: entry.target,
 			group: entry.group,
 			user: entry.user,
-			recordType: entry.recordType,
 			writePolicy: readWritePolicy(entry.comment),
 		});
 	}
