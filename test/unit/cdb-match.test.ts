@@ -131,6 +131,23 @@ describe("resolveCdb --match (#583)", () => {
 			),
 		);
 		expect(noCdbStale.code).toBe("input/invalid-match");
+		// Neither error echoes userinfo, even percent-encoded (#478).
+		for (const [match, code] of [
+			["ipAdmin", "input/invalid-match"],
+			["user=bob", "identity/no-match"],
+		] as const) {
+			const masked = await failure(() =>
+				resolveCdb(
+					{ targetInput: "admin%3Acanary@192.0.2.10", match },
+					{ CENTRS_CDB_FILE: undefined, HOME: dir, XDG_CONFIG_HOME: dir },
+				),
+			);
+			expect(masked.code).toBe(code);
+			expect(masked.context?.["target"]).toBe("***@192.0.2.10");
+			expect(JSON.stringify([masked.summary, masked.context])).not.toContain(
+				"canary",
+			);
+		}
 		// No <router> (e.g. --host only).
 		const noTarget = await failure(() =>
 			resolveCdb({ cdbFile, match: "user=bob" }, {}),

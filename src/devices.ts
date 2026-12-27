@@ -1573,7 +1573,7 @@ function encryptWithFor(cdb: LoadedCdb): { password: string } | undefined {
 
 /** `--match` compares target and user, so it cannot separate these records. */
 export const IDENTICAL_RECORDS_REMEDIATION =
-	"These records have the same target and user, so --match cannot tell them apart. Delete or edit the extra one in WinBox, then re-run.";
+	"These records have the same target and user, so --match cannot tell them apart. If one has its own identity=, mac= or ip= key, pass that as `<router>`; otherwise delete or edit the extra one in WinBox, then re-run.";
 
 function ambiguousTargetError(
 	target: string,

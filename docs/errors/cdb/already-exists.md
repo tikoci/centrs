@@ -25,7 +25,7 @@ target and user already exists. Nothing was written.
 - From `set --user`: that user already has a record for this target. Edit that
   record with `--match user=<name>`, or remove one of the two first. If the
   file already holds several records with that target and user, `--match` cannot
-  separate them: edit or delete the extra ones in WinBox.
+  separate them: see [`identity/ambiguous`](../identity/ambiguous.md).
 
 ## Related
 

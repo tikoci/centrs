@@ -103,8 +103,8 @@ to `@next`; `@latest` stays on 0.1.10.
     `winBoxCdbFieldTag.recordType` is `target`, and `winBoxCdbRecordType`,
     `recordTypeName` and `recordTypeFromName` are removed. New:
     `nextWinBoxCdbRowId`.
-- **`devices set --user` refuses a user the target is already saved under**, with
-  `cdb/already-exists` (#734). It used to write a second identical record that
+- **`devices set --user` refuses a user that another record for the target
+  already has**, with `cdb/already-exists` (#734). It used to write a second identical record that
   `--match` could not select.
 - **A CDB with more than 255 rows loads.** centrs read only one-byte row
   numbers and failed the whole file with `cdb/parse-failed` (#734). Earlier

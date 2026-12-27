@@ -27,11 +27,13 @@ which one you meant. Nothing was changed, and no router was contacted.
 - Over MCP, which has no `--match`, pass one candidate's address from
   `context.matches[].target`. This works only when the candidates have
   different addresses. When they share one, as in the same-address case above,
+  pass a candidate's own `identity=`, `mac=` or `ip=` key. If none has one,
   remove the duplicate with the CLI first, then retry over MCP.
 - To remove the duplicate for good: `centrs devices remove <router> --match …`.
 - When the candidates have the same target *and* user, `--match` cannot tell
-  them apart. Delete or edit the extra one in WinBox. `devices add` and
-  `devices set` refuse to create such a pair.
+  them apart. If one has its own `identity=`, `mac=` or `ip=` key, pass that as
+  `<router>`. Otherwise delete or edit the extra one in WinBox. `devices add`
+  and `devices set` refuse to create such a pair.
 
 ## Related
 

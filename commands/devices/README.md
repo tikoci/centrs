@@ -89,7 +89,8 @@ or a duplicated `identity=`):
   `user`). The caller pins the choice with `--match user=<name>` or
   `--match target=<addr>`, which must leave exactly one record: `target=` does
   not separate two users on one address. Records that share both target and
-  user can only be told apart in WinBox.
+  user need a lookup key of their own (`identity=`, `mac=` or `ip=`) as
+  `<router>`; without one, only WinBox can tell them apart.
   `--match` takes the same selector on `devices show`/`set`/`remove` and on
   every command that resolves a `<router>` from the CDB: `retrieve`,
   `execute`, `api`, `transfer`, `terminal` and `btest client` (#583). It is a

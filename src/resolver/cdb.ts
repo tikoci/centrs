@@ -212,13 +212,14 @@ export function assertNoMatchInFanout(match: string | undefined): void {
 
 function matchWithoutRecord(input: CdbResolveInput, reason: string): never {
 	// A selector centrs does not take is the first thing to fix.
-	parseMatchSelector(input.match ?? "", input.targetInput ?? "");
+	const target = redactTargetInput(input.targetInput);
+	parseMatchSelector(input.match ?? "", target ?? "");
 	throw new CentrsError({
 		code: "identity/no-match",
-		summary: `--match "${input.match}" needs a CDB record for "${input.targetInput ?? ""}", but ${reason}.`,
+		summary: `--match "${input.match}" needs a CDB record for "${target ?? ""}", but ${reason}.`,
 		remediation:
 			"Run `centrs devices list` to see the saved records and their users, then pass the `<router>` they are saved under with --match, or drop --match for an ad-hoc host.",
-		context: { target: input.targetInput, match: input.match },
+		context: { target, match: input.match },
 	});
 }
 
