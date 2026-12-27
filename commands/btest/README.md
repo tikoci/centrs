@@ -137,15 +137,23 @@ Positive feedback restores adaptive pacing. For UDP uploads, the JSON and
 YAML client summary includes `data.peerRxBytes`, the sum of peer-reported
 interval bytes. The last partial interval can go unreported.
 
-**UDP send limit.** centrs sends at most four datagrams per timer tick, and a
-tick is a little over 1 ms. UDP it sends therefore tops out near 3,600
-datagrams per second, about 28 Mbps at 1000 bytes, on any link. With
-`--local-tx-speed` it sends at most one datagram per tick: about 900 per
-second, or 7 Mbps at 1000 bytes, even when the option asks for more. A lower
-speed is kept: 1 Mbps at 1000 bytes is at most 125 per second. A larger
-`--local-udp-tx-size` raises both ceilings in proportion. The limit is centrs's
-own, so do not read it as the link's capacity: use TCP for a faster link. UDP
-that centrs receives is not paced (#652).
+**UDP send limit.** centrs paces its own UDP with a timer that wakes a little
+over 1 ms apart, so each session has a ceiling on any link. These figures are
+for 1000-byte datagrams, measured with Bun on Linux:
+
+- **No speed cap:** up to four datagrams per wakeup once the peer reports
+  enough received bytes. That is roughly 3,500 per second, or 28 Mbps.
+- **With a speed cap:** at most one datagram per wakeup, roughly 900 per second
+  or 7 Mbps, even when the cap is higher. On `btest client`, `--local-tx-speed`
+  caps what the client sends, and `--remote-tx-speed` asks the server to cap
+  what it sends, which a centrs server does.
+
+A cap below that ceiling sets the spacing: 1 Mbps is one datagram every 8 ms,
+about 125 per second. Spacing over 500 ms becomes 1 second, so a very low cap is
+only approximate. Larger datagrams raise both ceilings in proportion.
+
+The limit is centrs's own, so do not read it as the link's capacity: use TCP for
+a faster link. UDP that centrs receives is not paced (#652).
 
 ### Authentication (EC-SRP5)
 
