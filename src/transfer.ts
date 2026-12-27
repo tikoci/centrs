@@ -1223,7 +1223,13 @@ export function selectTransferMethod(
 		) {
 			return { method: "sftp", protocol: "ssh", via };
 		}
-		return { method: "rest", protocol: "rest-api", via };
+		// Auto picks the method; it never drops the TLS a record's `via=` asks for.
+		return {
+			method: "rest",
+			protocol: "rest-api",
+			via,
+			...(cdb?.overrides.viaTls ? { tls: true } : {}),
+		};
 	}
 
 	const choice = parseVia(requested === "native" ? "native-api" : requested);

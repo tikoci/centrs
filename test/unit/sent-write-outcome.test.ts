@@ -71,6 +71,23 @@ describe("a write that failed after it was sent says its outcome is unknown (#44
 		expect(warned(refused)).toBe(false);
 	});
 
+	test("execute: a TLS failure over REST cannot prove the write was not sent (#131)", async () => {
+		// Bun reports this same EPROTO when TLS breaks after the request went out.
+		const write = await executeEnvelope(
+			{
+				...common,
+				via: "https",
+				port: server.port,
+				command: '/system/note/set note="x"',
+			},
+			ENV,
+		);
+		expect(!write.ok && write.error.code).toBe(
+			"transport/tls-handshake-failed",
+		);
+		expect(warned(write)).toBe(true);
+	});
+
 	test("api: a sent PUT warns; a sent GET does not", async () => {
 		const patch = await apiEnvelope(
 			{

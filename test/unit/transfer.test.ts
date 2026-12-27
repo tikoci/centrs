@@ -194,7 +194,7 @@ describe("selectTransferMethod", () => {
 
 	test("a record's via=https stays encrypted (#131)", async () => {
 		const env = await cdbEnv([{ target: "192.0.2.7", comment: "via=https" }]);
-		for (const via of [undefined, "rest"]) {
+		for (const via of [undefined, "rest", "auto"]) {
 			const resolved = await resolveTransferRequest(
 				{ targetInput: "192.0.2.7", verb: "list", via },
 				env,

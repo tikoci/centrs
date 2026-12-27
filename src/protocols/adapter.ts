@@ -760,7 +760,8 @@ class RestAdapter implements ProtocolAdapter {
 			});
 		}
 
-		if (codes.includes("eproto")) {
+		// Once a reply has started, the handshake is long done.
+		if (codes.includes("eproto") && status === undefined) {
 			return new CentrsError({
 				code: "transport/tls-handshake-failed",
 				summary: `${formatEndpoint(host, port)} did not complete a TLS handshake for REST.`,

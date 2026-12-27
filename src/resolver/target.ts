@@ -287,7 +287,12 @@ export function resolveTarget(
 		throw new CentrsError({
 			code: "usage/conflicting-flags",
 			summary: `The chosen \`via\` ${input.tls ? "requires TLS" : "is plain HTTP"}, but the target is written with \`${explicitScheme}://\`.`,
-			remediation: `Drop the scheme from the target, or use \`via=${via}\`, which follows the target's scheme.`,
+			// A bare `via=rest-api` or `native-api` would keep a record's saved TLS.
+			remediation: `Drop \`${explicitScheme}://\` from the target or write \`${pinnedScheme}://\`. To connect ${input.tls ? "without" : "with"} TLS instead, ${
+				via === "rest-api"
+					? `use \`via=${explicitScheme}\``
+					: "use `via=native-api`, and change a CDB record that saves `via=api-ssl`"
+			}.`,
 			context: { via, scheme: explicitScheme, tls: input.tls },
 		});
 	}

@@ -420,6 +420,13 @@ describe("resolveTransport", () => {
 				code: "usage/conflicting-flags",
 			});
 		}
+		// `via=rest-api` would keep the record's TLS, so it is not the advice.
+		await expect(
+			resolve({ targetInput: "http://192.0.2.1" }, { comment: "via=https" }),
+		).rejects.toMatchObject({
+			code: "usage/conflicting-flags",
+			remediation: expect.stringContaining("use `via=http`"),
+		});
 		const same = await resolve({
 			targetInput: "https://192.0.2.1",
 			via: "https",
@@ -708,7 +715,19 @@ describe("quickchr endpoints", () => {
 		expect(resolve(services, { via: "api-ssl" }).target.port).toBe(9201);
 		expect(resolve(services, { via: "http" }).target.port).toBe(9200);
 		expect(() => resolve(services, { via: "https" })).toThrow(
-			expect.objectContaining({ code: "quickchr/unsupported-via" }),
+			expect.objectContaining({
+				code: "quickchr/unsupported-via",
+				remediation: expect.stringContaining(
+					"`--via http` / `--via native-api`",
+				),
+			}),
+		);
+		expect(() =>
+			resolve({ "native-api": available(9201) }, { via: "api-ssl" }),
+		).toThrow(
+			expect.objectContaining({
+				remediation: expect.stringContaining("`--via api`"),
+			}),
 		);
 	});
 

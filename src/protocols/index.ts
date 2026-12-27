@@ -131,7 +131,11 @@ export function parseVia(value: string | undefined): ViaChoice | undefined {
 	if (plannedProtocols.includes(value as RouterOsProtocol)) {
 		return { protocol: value as RouterOsProtocol };
 	}
-	return Object.hasOwn(viaAliases, value) ? viaAliases[value] : undefined;
+	const alias = Object.hasOwn(viaAliases, value)
+		? viaAliases[value]
+		: undefined;
+	// A copy: the table is shared by every request in the process.
+	return alias && { ...alias };
 }
 
 const protocolPlansById = Object.fromEntries(

@@ -1322,7 +1322,7 @@ function mapConnectError(error: unknown, endpoint: string): CentrsError {
 			code: "transport/tls-handshake-failed",
 			summary: `${endpoint} did not complete a TLS handshake for the RouterOS API.`,
 			remediation:
-				"The port probably belongs to a plaintext service. Use the `api-ssl` port (8729 by default), or `--via api` with the `api` port, which sends the login unencrypted.",
+				"The port probably belongs to a plaintext service. Use the `api-ssl` port (8729 by default), or `--via api` with the `api` port, which sends the login unencrypted (a CDB record saved with `via=api-ssl` keeps TLS until you change it).",
 			context: { via: "native-api", tls: true },
 			cause: error,
 		});

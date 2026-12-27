@@ -104,7 +104,7 @@ import { assertOfflineSyntax, type OfflineGateResult } from "./offline-gate.ts";
 import {
 	createProtocolAdapter,
 	type ProtocolAdapter,
-	type RouterOsProtocol,
+	parseVia,
 } from "./protocols/index.ts";
 import { classifyParseResult } from "./protocols/mac-telnet-console.ts";
 import { redactTargetInput, toCoreSource } from "./resolver/index.ts";
@@ -1359,10 +1359,9 @@ export function buildExecuteCmrErrorEnvelope(
 	error: unknown,
 ): ExecuteCmrErrorEnvelope {
 	const centrsError = asCmrError(error);
+	const requested = parseVia(request.via)?.protocol;
 	const via =
-		request.via === "rest-api" || request.via === "native-api"
-			? (request.via as RouterOsProtocol)
-			: null;
+		requested === "rest-api" || requested === "native-api" ? requested : null;
 	return {
 		ok: false,
 		error: serializeCentrsError(centrsError),

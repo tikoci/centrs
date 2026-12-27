@@ -523,7 +523,8 @@ Rules:
      A name that pins TLS also picks that service's port, and a target written
      with the other scheme is `usage/conflicting-flags`. A CDB record's
      `via=https` or `via=api-ssl` keeps TLS under `--via rest-api` or
-     `--via native-api` too; only a name that pins plaintext overrides it.
+     `--via native-api`, and under `transfer`'s `auto`; only a name that pins
+     plaintext overrides it.
   2. A native-only operation (`--follow`, `--stream`, `/listen`) is native-api.
   3. `execute` to an unresolved bare MAC is mac-telnet.
   4. An `http(s)://` target is rest-api.

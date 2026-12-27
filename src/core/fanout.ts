@@ -92,7 +92,9 @@ export function isRetryableFanoutError(error: unknown): boolean {
  * Transport failures that prove the request never reached RouterOS (or reached
  * it and was refused before running): the local client, connection, name,
  * route, trust or login failed. Any other transport failure after a send is
- * ambiguous.
+ * ambiguous. That includes `transport/tls-handshake-failed` over REST: Bun
+ * reports one `EPROTO` for a failed handshake and for TLS that breaks after the
+ * request went out. The native API records what it sent, so it needs no code.
  */
 export const NOT_SENT_TRANSPORT_CODES: readonly string[] = [
 	"transport/auth-failed",
@@ -104,7 +106,6 @@ export const NOT_SENT_TRANSPORT_CODES: readonly string[] = [
 	"transport/local-tool-missing",
 	"transport/provider-trust",
 	"transport/tls-certificate",
-	"transport/tls-handshake-failed",
 ];
 
 /**

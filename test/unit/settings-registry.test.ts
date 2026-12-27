@@ -3,6 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { CentrsError } from "../../src/errors.ts";
+import { plannedProtocols, viaAliasNames } from "../../src/protocols/index.ts";
 import { REFUSED_CONFIG_ENV_KEYS } from "../../src/resolver/index.ts";
 import {
 	settingsGet,
@@ -203,8 +204,8 @@ describe("settingsSet per-key validation", () => {
 		).rejects.toMatchObject({ code: "settings/invalid-timeout" });
 	});
 
-	test("via accepts every plannedProtocols entry, rejects an unknown identifier", async () => {
-		for (const value of ["rest-api", "native-api", "ssh", "https", "api-ssl"]) {
+	test("via accepts every protocol id and alias, rejects an unknown identifier", async () => {
+		for (const value of [...plannedProtocols, ...viaAliasNames]) {
 			const result = await settingsSet({ attr: "via", value, env: envWith() });
 			expect(result.data.value).toBe(value);
 		}

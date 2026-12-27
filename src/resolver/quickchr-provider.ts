@@ -468,6 +468,8 @@ function unsupportedVia(
 	via: RouterOsProtocol,
 	detail: string,
 	context: Record<string, unknown> = {},
+	/** The name that reaches the live endpoint of `via` itself, on a TLS mismatch. */
+	sameService?: string,
 ): CentrsError {
 	// Alternatives must be actually dialable: never re-suggest the `--via` that
 	// just failed, and only advertise `ssh` when its auth passes the same batch
@@ -485,7 +487,8 @@ function unsupportedVia(
 				(id !== "ssh" ||
 					hasUsableSshAuth(endpoint.auth as SshEndpointAuth | undefined)),
 		)
-		.map(([id]) => id);
+		.map(([id]) => id as string);
+	if (sameService !== undefined) available.unshift(sameService);
 	return new CentrsError({
 		code: "quickchr/unsupported-via",
 		summary: `quickchr machine "${resolution.name}" cannot serve \`--via ${via}\`: ${detail}.`,
@@ -797,10 +800,20 @@ export function quickchrConnection(
 	}
 	const connection = buildConnection(resolution, via, endpoint);
 	if (tls !== undefined && via !== "ssh" && endpoint.tls !== tls) {
+		const live =
+			via === "native-api"
+				? endpoint.tls
+					? "api-ssl"
+					: "api"
+				: endpoint.tls
+					? "https"
+					: "http";
 		throw unsupportedVia(
 			resolution,
 			via,
 			`its endpoint is ${endpoint.tls ? "over TLS" : "not over TLS"}, and the chosen \`via\` pins the other`,
+			{ tls: endpoint.tls },
+			live,
 		);
 	}
 	return connection;
