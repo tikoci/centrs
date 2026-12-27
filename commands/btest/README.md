@@ -137,6 +137,15 @@ Positive feedback restores adaptive pacing. For UDP uploads, the JSON and
 YAML client summary includes `data.peerRxBytes`, the sum of peer-reported
 interval bytes. The last partial interval can go unreported.
 
+**UDP send limit.** centrs sends at most four datagrams per timer tick, and a
+tick is a little over 1 ms. UDP it sends therefore tops out near 3,600
+datagrams per second, about 28 Mbps at 1000 bytes, on any link. With
+`--local-tx-speed` it sends one datagram per tick: about 900 per second, or
+7 Mbps at 1000 bytes, even when the option asks for more. A larger
+`--local-udp-tx-size` raises both figures in proportion. The limit is centrs's
+own, so do not read it as the link's capacity: use TCP for a faster link. UDP
+that centrs receives is not paced (#652).
+
 ### Authentication (EC-SRP5)
 
 RouterOS ≥ 6.43 (so 7.x, including the 7.23 target) authenticates btest with

@@ -482,6 +482,14 @@ done or declined. A nit that needs more explanation is an issue.
   RouterOS's UDP client also fans out over 20 source ports
   (`connection-count=20`). Measured on CHR 7.25.1 and 7.24.6 in the #172
   retest.
+- `btest` UDP: centrs's own sending stops near 28 Mbps, or 7 Mbps with
+  `--local-tx-speed` (`commands/btest/README.md` → UDP send limit). Larger or
+  adaptive batches would raise it (#652).
+- `btest server` UDP: no CHR test has centrs send to a RouterOS client. The
+  matched port window `test/integration/btest-client.test.ts` uses would allow
+  one (#172).
+- `qa.yaml` retries a failed integration file once and logs it, but the job
+  summary does not count the retries, so a flaky file is easy to miss (#172).
 - `execute --via ssh` sends a multi-line script as one prompt (CR line breaks,
   #576). An opt-in line-by-line mode (one prompt per line, as the console
   would run typed lines) could come later if a caller needs it.
