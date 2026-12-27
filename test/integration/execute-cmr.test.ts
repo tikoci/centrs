@@ -28,7 +28,11 @@ import {
 	executeCmr,
 } from "../../src/execute-cmr.ts";
 import { createProtocolAdapter } from "../../src/protocols/index.ts";
-import { isChrIntegrationEnabled, recordIntegrationEvidence } from "./chr.ts";
+import {
+	isChrIntegrationEnabled,
+	recordIntegrationEvidence,
+	routerOsDurationSeconds,
+} from "./chr.ts";
 import { CMR_LAB_VERSION, type CmrLab, startCmrLab } from "./cmr-lab.ts";
 
 const describeFast = isChrIntegrationEnabled() ? describe : describe.skip;
@@ -276,6 +280,15 @@ describeFast("execute --cmr against a CMR lab (#450)", () => {
 					password,
 					stdinIsTty: false,
 				});
+
+				// CMR18's reboots must be refused: over the whole loop the client's
+				// uptime grows with the clock, which a reboot would reset.
+				const uptime = async () =>
+					routerOsDurationSeconds(
+						(await client.read("/system/resource"))[0]?.["uptime"] ?? "",
+					) ?? Number.NaN;
+				const uptimeBefore = await uptime();
+				const uptimeReadAt = Date.now();
 
 				for (const via of ["native-api", "rest-api"] as const) {
 					const base: ExecuteCmrRequest = {
@@ -682,9 +695,6 @@ describeFast("execute --cmr against a CMR lab (#450)", () => {
 							});
 						}
 					}
-					expect((await client.read("/cmr/client"))[0]?.["status"]).toBe(
-						"paired,connected",
-					);
 					const directAdmin = await executeEnvelope({
 						quickchr: controller.name,
 						via,
@@ -696,6 +706,10 @@ describeFast("execute --cmr against a CMR lab (#450)", () => {
 						"cmr/client-script-not-validated",
 					]);
 				}
+
+				await Bun.sleep(5_000);
+				const elapsed = (Date.now() - uptimeReadAt) / 1_000;
+				expect(await uptime()).toBeGreaterThan(uptimeBefore + elapsed - 5);
 
 				// CMR8. The CLI reports a mixed result as exit code 2.
 				const log = console.log;

@@ -114,23 +114,28 @@ export const CMR_FLEET_POLICIES = ["read", "write", "test", "reboot"] as const;
 
 /**
  * `execute --cmr` with a login that may not run fleet commands. The refusal is
- * RouterOS's own answer to the first preflight call, so nothing was sent to a
- * client and no version or policy is guessed here.
+ * RouterOS's own answer, so no version or policy is guessed here. It normally
+ * answers the preflight, and then nothing ran on any client. A login that lost
+ * a policy after that is refused per `member`, which was not sent the command.
  */
 export function cmrLoginRefused(
 	cause: CentrsError,
 	username: string | undefined,
+	member?: { id: string; identity: string },
 ): CentrsError {
 	const needed = CMR_FLEET_POLICIES.map((name) => `\`${name}\``).join(", ");
 	return new CentrsError({
 		code: "routeros/permission-denied",
-		summary: `The controller refused \`${CMR_RUN_SCRIPT_PATH}\` to ${username ? `the login \`${username}\`` : "this login"}: \`not enough permissions (9)\`. Nothing was run on any client.`,
+		summary: `The controller refused \`${CMR_RUN_SCRIPT_PATH}\` to ${username ? `the login \`${username}\`` : "this login"}: \`not enough permissions (9)\`. ${member ? `The command was not sent to ${member.identity}.` : "Nothing was run on any client."}`,
 		remediation: `CMR needs all of ${needed} on the controller login's group (\`/user/group\`), for a read as well as a write. Use a login that has them, or grant them knowing that such a login has close to full control of every client it can select. Retrying will not help.`,
 		context: {
 			...cause.context,
 			path: CMR_RUN_SCRIPT_PATH,
 			requiredPolicies: [...CMR_FLEET_POLICIES],
 			...(username ? { username } : {}),
+			...(member
+				? { id: member.id, identity: member.identity, dispatched: false }
+				: {}),
 		},
 		cause,
 	});
