@@ -137,13 +137,13 @@ Positive feedback restores adaptive pacing. For UDP uploads, the JSON and
 YAML client summary includes `data.peerRxBytes`, the sum of peer-reported
 interval bytes. The last partial interval can go unreported.
 
-**UDP send limit.** centrs paces its own UDP with a timer that wakes a little
+**UDP send limit.** centrs paces its own UDP with a timer that ticks a little
 over 1 ms apart, so each session has a ceiling on any link. These figures are
 for 1000-byte datagrams, measured with Bun on Linux:
 
-- **No speed cap:** up to four datagrams per wakeup once the peer reports
+- **No speed cap:** up to four datagrams per timer tick once the peer reports
   enough received bytes. That is roughly 3,500 per second, or 28 Mbps.
-- **With a speed cap:** at most one datagram per wakeup, roughly 900 per second
+- **With a speed cap:** at most one datagram per timer tick, roughly 900 per second
   or 7 Mbps, even when the cap is higher. On `btest client`, `--local-tx-speed`
   caps what the client sends, and `--remote-tx-speed` asks the server to cap
   what it sends, which a centrs server does.
