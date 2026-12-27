@@ -619,8 +619,13 @@ Close WinBox before conversion. If it shares this path, it must reopen it using
 the CDB password; WinBox does not take the centrs lock, so a running WinBox can
 save its in-memory list over the conversion. Concurrent centrs writers are safe:
 conversion takes the CDB lock and refuses a stale snapshot with `cdb/conflict`
-(see "Concurrent writers" below). Password rotation and decryption are outside this slice. WinBox manual
-interoperability verification remains open (see Residual risks).
+(see "Concurrent writers" below). Password rotation and decryption are outside this slice.
+
+WinBox 4.5 opens encrypted files that centrs created or converted, including one
+with a non-ASCII password, and centrs reads the file back after WinBox edits and
+saves it (checked by hand on macOS, 2026-12-26, #262).
+`test/unit/winbox-cdb.test.ts` keeps the WinBox-saved file as a fixture and
+reproduces its bytes.
 
 ## CDB write strategy
 
@@ -799,11 +804,6 @@ When an item ships with CHR examples, fold it into the matrix and delete the row
 
 ## Residual risks
 
-- **Encrypted-CDB writes have not been verified against WinBox.** centrs
-  decrypts → mutates → re-encrypts with a fresh salt, and the bytes round-trip
-  through centrs' own decoder. The "open in WinBox after a centrs write"
-  manual proof still needs to happen; until then, treat encrypted writes as
-  centrs-only and keep the backup the write layer leaves behind.
 - **Unknown-tcode preservation is opaque past the first unknown tcode.** The
   decoder captures one `rawTail` blob; fields that follow the unknown tcode
   inside the same record are kept inside that blob and cannot be surfaced
