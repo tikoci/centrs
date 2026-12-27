@@ -21,6 +21,7 @@ import {
 	cmrFleetCommand,
 	resolveCmrFleetScope,
 } from "../../src/core/cmr-fleet.ts";
+import { fanoutExitCode } from "../../src/core/fanout.ts";
 import { executeEnvelope } from "../../src/execute.ts";
 import {
 	type ExecuteCmrEnvelope,
@@ -75,7 +76,7 @@ async function note(router: CmrLab["controller"]): Promise<string> {
 
 describeFast("execute --cmr against a CMR lab (#450)", () => {
 	test(
-		"device contract, then CMR1–CMR18 over native-api and rest-api",
+		"device contract, then CMR1–CMR20 over native-api and rest-api",
 		async () => {
 			const lab = await startCmrLab(
 				`centrs-cmr-${crypto.randomUUID().slice(0, 6)}`,
@@ -714,11 +715,85 @@ describeFast("execute --cmr against a CMR lab (#450)", () => {
 				});
 				expect(exit).toBe(2);
 
+				// CMR19. A client that lost its pairing (its CMR client was turned off
+				// and on) is a failed member. CMR20. One the controller never approved
+				// (its row was removed, so it came back as a new one) is a warning.
+				// RouterOS leaves both out without a word (#657).
+				const unpairedRuns = async (marker: string) => {
+					const runs = [];
+					for (const via of ["native-api", "rest-api"] as const) {
+						for (const command of [
+							":put x",
+							`/system/note/set note="${marker}-${via}"`,
+						]) {
+							const all = await executeCmr({
+								quickchr: controller.name,
+								via,
+								labels: "all",
+								command,
+								yes: true,
+							});
+							const miss = await executeCmr({
+								quickchr: controller.name,
+								via,
+								labels: controller.identity,
+								command: ":put x",
+							});
+							runs.push({
+								results: codes(all),
+								warnings: all.warnings.map((w) => w.code),
+								exit: fanoutExitCode(all),
+								miss: [codes(miss), miss.warnings],
+							});
+						}
+					}
+					return runs;
+				};
+				const noteBefore = await note(client);
+				await client.run("/cmr/client/set enabled=no");
+				await Bun.sleep(2_000);
+				await client.run("/cmr/client/set enabled=yes");
+				await lab.waitUnpaired();
+				const lost = await unpairedRuns("centrs-cmr19");
+				expect(lost).toEqual(
+					Array(4).fill({
+						results: ["ok", "cmr/client-not-paired"],
+						warnings: [],
+						exit: 2,
+						miss: [["ok"], []],
+					}),
+				);
+				await controller.run(
+					`/cmr/device/remove [find identity=${client.identity}]`,
+				);
+				await Bun.sleep(2_000);
+				await lab.waitUnpaired();
+				const unapproved = await unpairedRuns("centrs-cmr20");
+				expect(unapproved).toEqual(
+					Array(4).fill({
+						results: ["ok"],
+						warnings: ["cmr/client-not-paired"],
+						exit: 0,
+						miss: [["ok"], []],
+					}),
+				);
+				expect(await note(client)).toBe(noteBefore);
+				await lab.pair();
+				const repaired = await executeCmr({
+					quickchr: controller.name,
+					labels: client.identity,
+					command: ":put x",
+				});
+				expect(codes(repaired)).toEqual(["ok"]);
+				const newId = (await lab.devices()).find(
+					(d) => d["identity"] === client.identity,
+				)?.[".id"];
+
 				// CMR9. A client that is down is skipped, never sent the command.
 				await client.stop();
 				const deadline = Date.now() + 120_000;
 				while (Date.now() < deadline) {
-					const row = (await lab.devices()).find((d) => d[".id"] === clientId);
+					const row = (await lab.devices()).find((d) => d[".id"] === newId);
 					if (row?.["connected"] === "false") break;
 					await Bun.sleep(2_000);
 				}
@@ -731,7 +806,7 @@ describeFast("execute --cmr against a CMR lab (#450)", () => {
 				expect(codes(down)).toEqual(["cmr/client-disconnected"]);
 				expect(down.meta.operation?.cmr.dispatched).toBe(0);
 
-				// CMR1–CMR7 and CMR10–CMR18 ran over both controller transports; CMR8
+				// CMR1–CMR7 and CMR10–CMR20 ran over both controller transports; CMR8
 				// (CLI default) and CMR9 over native-api only. api CMR1 over both.
 				const proven = {
 					"native-api": [
@@ -753,6 +828,8 @@ describeFast("execute --cmr against a CMR lab (#450)", () => {
 						"CMR16",
 						"CMR17",
 						"CMR18",
+						"CMR19",
+						"CMR20",
 					],
 					"rest-api": [
 						"CMR1",
@@ -771,6 +848,8 @@ describeFast("execute --cmr against a CMR lab (#450)", () => {
 						"CMR16",
 						"CMR17",
 						"CMR18",
+						"CMR19",
+						"CMR20",
 					],
 				};
 				for (const [protocol, exampleIds] of Object.entries(proven)) {

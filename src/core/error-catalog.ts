@@ -365,6 +365,11 @@ export const errorCatalog: readonly ErrorCatalogEntry[] = [
 			"Warning: a caller-addressed `/cmr/device/run-script` was validated as a controller request; its script was not validated on the clients.",
 	},
 	{
+		code: "cmr/client-not-paired",
+		summary:
+			"A CMR client matches the labels but is not paired, so RouterOS leaves it out; the command was not sent. A warning when the controller never approved the device.",
+	},
+	{
 		code: "cmr/client-disconnected",
 		summary:
 			"CMR skipped a client that is not connected to its controller; the command was not sent.",

@@ -397,7 +397,16 @@ when the target is itself a CMR client.
   the labels is refused up front instead of run.
 - **Preflight, per inventory row:** the call sends `:put [:parse <command>]`
   followed by `:put "<nonce>"`, or the nonce alone with `--no-validate`.
-  - A refusal (`no devices selected`) means the device is not a member.
+  - A refusal (`no devices selected`) means the device is not a member, unless
+    its row says it is not paired and its labels match the expression. RouterOS
+    refuses both the same way, and leaves an unpaired client out of a larger
+    selection silently, so centrs names it as `cmr/client-not-paired` (#657):
+    - a client that **lost its pairing** (`remote-pending`, or a `state` left
+      on the row) is a failed member, like a disconnected one. The others run;
+    - a device the controller **never approved** (`pending`) is a warning, and
+      the exit code does not change: any device that reaches the controller can
+      appear so, under an identity it chose. When it is the only match, a write
+      is the outer error `cmr/client-not-paired`.
   - Any row means it is a member; its validation result must be **complete**
     before it is classified:
     - status `success`;

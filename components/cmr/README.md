@@ -1,7 +1,7 @@
 # cmr
 
 Status: `CHR-passed` on 7.26rc4, through the `execute` rest-api and
-native-api cells; its examples are CMR0–CMR18 in
+native-api cells; its examples are CMR0–CMR20 in
 [`commands/execute/examples.md`](../../commands/execute/examples.md#cmr-clients-through-a-controller-450).
 The suite also passes on 7.26rc2, the oldest build centrs supports (see
 [Builds](#builds)). Matches
@@ -68,6 +68,7 @@ What centrs relies on, asserted by the suite:
 | `run-script` and `reboot` need `read`, `write`, `test` and `reboot` on the controller login, for any script. | CMR15, CMR18 |
 | A script is not held to that login's policies on the client; `/export file=` is refused. | CMR11, CMR11b, CMR11c |
 | A paired row has `connected=true`, no `pending` or `remote-pending`, and no `state`. The client's own `paired,connected` is not proof. | `cmr-lab.ts` |
+| An unpaired client is left out of a selection with no row and no error; a disconnected one is `skipped`. | CMR9, CMR19, CMR20 |
 | `/cmr/vlan/add` needs `port-labels`. | CMR17 |
 
 The lab uses x86 CHRs and IPv4 only.

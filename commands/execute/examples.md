@@ -982,7 +982,7 @@ the unknown machine's inner error is `quickchr/machine-not-found`. Exit code 2
 `test/integration/execute-cmr.test.ts` runs these on a two-CHR CMR lab
 (`test/integration/cmr-lab.ts`): `$CTL` is a 7.26rc4 controller with the
 `cmr` package, paired with one client over a socket link. Examples CMR1–CMR7
-and CMR10–CMR18 run over **both** `--via native-api` and `--via rest-api` to
+and CMR10–CMR20 run over **both** `--via native-api` and `--via rest-api` to
 the controller, with validation on. The same test first asserts the device
 behaviour the design depends on (CMR-D1–D9 in the test file).
 
@@ -1222,6 +1222,29 @@ centrs execute 127.0.0.1 --port $API --username $READER --password $PW --yes -- 
 Both are `ok: false`, `routeros/permission-denied` (`not enough permissions
 (9)`), and the client stays up. The `run-script` as the lab's admin login is
 `ok` with the single warning `cmr/client-script-not-validated`.
+
+### CMR19. A client that lost its pairing (#657)
+
+On the client, `/cmr/client/set enabled=no` and then `enabled=yes`. It
+reconnects, but the controller's row is `remote-pending`:
+
+```bash
+centrs execute --quickchr $CTL --cmr --labels all -- ':put x'
+centrs execute --quickchr $CTL --cmr --labels all --yes -- '/system/note/set note="<marker>"'
+```
+
+Each runs on the controller and reports the client as `cmr/client-not-paired`.
+Exit code 2, and the client's note is unchanged. With labels that match only
+the controller, the client is not mentioned.
+
+### CMR20. A device the controller never approved (#657)
+
+On the controller, `/cmr/device/remove [find identity=<client>]`. The client
+comes back as a new row that is `pending`. The commands of CMR19 then run on the
+controller with the warning `cmr/client-not-paired` naming the client. Exit code
+0, and the client's note is unchanged.
+
+After `/cmr/device/pair` the client is a member again.
 
 ## Per-service CDB ports (#618)
 

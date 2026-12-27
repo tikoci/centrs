@@ -64,6 +64,11 @@ to `@next`; `@latest` stays on 0.1.10.
   this, is retired, with the library's `CmrCallerPolicy` type and
   `CmrController.callerPolicy`. `cmr/policy-denied` no longer lists `/user/add`
   as refused: a CMR script can run it.
+- **`execute --cmr` names a client that matches the labels but is not paired**
+  (#657). RouterOS leaves it out silently, and centrs reported full success. A
+  client that lost its pairing is now a failed member, `cmr/client-not-paired`,
+  and the run exits 2; the other clients still run. A device the controller
+  never approved is a warning with the same code.
 - **native-api is the default transport of `retrieve` and `api`**, as it was of
   `execute`, and all three fall back to rest-api (#588). The fallback happens
   only when the API service never answered: refused, unreachable, no connection
@@ -478,9 +483,6 @@ regression from 0.1.10.
   dialing read the CDB separately, so a concurrent record edit can change the
   target, credentials or write policy in between. Avoid CDB edits during MCP
   device calls.
-- [#657](https://github.com/tikoci/centrs/issues/657): `execute --cmr` drops a
-  connected client that RouterOS will not select (half-paired or pending) as
-  if no label matched.
 
 ## 0.1.10 — 2026-11-05
 

@@ -301,6 +301,136 @@ describe("execute --cmr: selection and binding", () => {
 		});
 	}
 
+	describe("a client that matches but is not paired (#657)", () => {
+		// The two rows a 7.26rc4 controller showed; RouterOS refuses both with
+		// `no devices selected`, like a label miss.
+		const LOST: CmrDevice = {
+			...C1,
+			labels: new Set(["lab", "c1"]),
+			pending: false,
+			remotePending: true,
+			state: "pair: device:password required, cmr:ok",
+		};
+		const NEVER: CmrDevice = {
+			...C3,
+			labels: new Set(["lab", "c3"]),
+			pending: true,
+			remotePending: true,
+			state: "pair: device:password required, cmr:waiting confirmation",
+		};
+		const WRITE = '/system/note/set note="x"';
+
+		for (const command of ["/system/identity/print", WRITE]) {
+			test(`lost its pairing: a failed member, the others run: ${command}`, async () => {
+				const f = fake({
+					inventory: [[CTL, LOST]],
+					preflight: { "*2": notSelected },
+				});
+				const envelope = await runFake(f, { command, yes: true });
+				expect(codes(envelope)).toEqual(["ok", "cmr/client-not-paired"]);
+				const target = envelope.data.targets[1];
+				expect(target).toMatchObject({
+					error: { context: { identity: "c1", state: LOST.state } },
+				});
+				expect(envelope.meta.operation?.cmr).toMatchObject({
+					selected: 2,
+					dispatched: 1,
+				});
+				expect(f.dispatch.map((c) => c.numbers)).toEqual(["*1"]);
+				expect(fanoutExitCode(envelope)).toBe(2);
+			});
+
+			test(`never approved: a warning, the exit code does not change: ${command}`, async () => {
+				const f = fake({
+					inventory: [[CTL, NEVER]],
+					preflight: { "*3": notSelected },
+				});
+				const envelope = await runFake(f, { command, yes: true });
+				expect(codes(envelope)).toEqual(["ok"]);
+				expect(envelope.warnings).toMatchObject([
+					{
+						code: "cmr/client-not-paired",
+						context: { devices: [{ id: "*3", identity: "c3" }] },
+					},
+				]);
+				expect(f.dispatch.map((c) => c.numbers)).toEqual(["*1"]);
+				expect(fanoutExitCode(envelope)).toBe(0);
+			});
+
+			test(`an unpaired client the labels do not match is not mentioned: ${command}`, async () => {
+				const f = fake({
+					inventory: [[CTL, LOST, NEVER]],
+					preflight: { "*2": notSelected, "*3": notSelected },
+				});
+				const envelope = await runFake(f, {
+					command,
+					labels: "other",
+					yes: true,
+				});
+				expect(codes(envelope)).toEqual(["ok"]);
+				expect(envelope.warnings).toEqual([]);
+			});
+		}
+
+		test("the write gate counts a lost pairing as excluded, and a refusal keeps the warning", async () => {
+			const f = fake({
+				inventory: [[CTL, LOST, NEVER]],
+				preflight: { "*2": notSelected, "*3": notSelected },
+			});
+			const error = await rejection(runFake(f, { command: WRITE }));
+			expect(error.code).toBe("usage/confirmation-required");
+			expect(error.context).toMatchObject({ routers: 1, excluded: 1 });
+			expect(
+				buildExecuteCmrErrorEnvelope(
+					{ targetInput: "192.0.2.1", via: "native-api" },
+					error,
+				).warnings.map((w) => w.code),
+			).toEqual(["cmr/client-not-paired"]);
+			expect(f.dispatch).toEqual([]);
+		});
+
+		test("the only match lost its pairing: named, not an empty selection", async () => {
+			const f = fake({
+				inventory: [[LOST]],
+				preflight: { "*2": notSelected },
+			});
+			const envelope = await runFake(f, { command: WRITE, yes: true });
+			expect(codes(envelope)).toEqual(["cmr/client-not-paired"]);
+			expect(envelope.warnings).toEqual([]);
+			expect(fanoutExitCode(envelope)).toBe(1);
+		});
+
+		test("the only match was never approved: a read warns, a write is an error", async () => {
+			const options = {
+				inventory: [[NEVER]],
+				preflight: { "*3": notSelected },
+			};
+			const read = await runFake(fake(options));
+			expect(read.data.summary.total).toBe(0);
+			expect(read.warnings.map((w) => w.code)).toEqual([
+				"cmr/client-not-paired",
+			]);
+			const error = await rejection(
+				runFake(fake(options), { command: WRITE, yes: true }),
+			);
+			expect(error).toMatchObject({
+				code: "cmr/client-not-paired",
+				context: { write: true, devices: [{ identity: "c3" }] },
+			});
+		});
+
+		test("a pairing lost between the first read and the preflight is still seen", async () => {
+			const f = fake({
+				inventory: [
+					[CTL, { ...C1, labels: LOST.labels }],
+					[CTL, LOST],
+				],
+				preflight: { "*2": notSelected },
+			});
+			expect(codes(await runFake(f))).toEqual(["ok", "cmr/client-not-paired"]);
+		});
+	});
+
 	// The two ways a missing `/cmr/device` arrives (7.24.5 CHR, no `cmr` package).
 	const missingMenu: Array<[string, CentrsError]> = [
 		[
