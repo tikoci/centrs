@@ -1620,11 +1620,7 @@ async function withCmrFleetScope(
 	if (!command || !cmrFleetReadable(resolved.via.value)) return resolved;
 	const adapter = openTransport(resolved);
 	try {
-		const cmrFleet = await readCmrFleet(
-			command,
-			adapter,
-			resolved.auth.username,
-		);
+		const cmrFleet = await readCmrFleet(command, adapter);
 		return {
 			...resolved,
 			cmrFleet,

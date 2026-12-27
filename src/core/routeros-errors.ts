@@ -138,7 +138,7 @@ export const routerOsErrorRules: readonly RouterOsErrorRule[] = [
 		build: (_match, raw) => ({
 			summary: `RouterOS refused the command for lack of permission: ${raw.trim()}`,
 			remediation:
-				"Grant the missing policy to the RouterOS user's group (`/user/group`): `read` for reads, `write` for changes. If every REST request fails with `not allowed (9)`, the group has `rest-api` without `api`; before RouterOS 7.26beta3, REST needs both. Retrying will not help.",
+				"Grant the missing policy to the RouterOS user's group (`/user/group`): `read` for reads, `write` for changes, and all of `read`, `write`, `test` and `reboot` for a CMR fleet command (`/cmr/device/run-script`, `reboot`, `upgrade`, `pair`). If every REST request fails with `not allowed (9)`, the group has `rest-api` without `api`; before RouterOS 7.26beta3, REST needs both. Retrying will not help.",
 		}),
 	},
 	{

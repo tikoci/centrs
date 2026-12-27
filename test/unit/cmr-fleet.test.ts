@@ -326,77 +326,34 @@ describe("cmrFleetWarnings", () => {
 });
 
 describe("readCmrFleet", () => {
-	const adapter = (fail: Set<string> = new Set()) => ({
-		apiRequest: async (request: { path: string }) => {
-			if (fail.has(request.path)) {
-				throw Object.assign(new Error("boom"), { code: "transport/network" });
-			}
-			const data: Record<string, Row[]> = {
-				"/cmr/device": INVENTORY,
-				"/user": [{ name: "reader", group: "readers" }],
-				"/user/group": [
-					{ name: "readers", policy: "read,test,api,!write,!reboot" },
-				],
-			};
-			return { data: data[request.path] ?? [] } as never;
-		},
-	});
-
-	test("an unreachable controller is not asked again for the policy", async () => {
+	test("only the inventory is read: the login's policy is RouterOS's to check", async () => {
 		const calls: string[] = [];
-		const fail = (code: string) => ({
-			apiRequest: async (request: { path: string }) => {
-				calls.push(request.path);
-				if (request.path === "/cmr/device") {
-					throw Object.assign(new Error("boom"), { code });
-				}
-				return { data: [] } as never;
+		const read = await readCmrFleet(
+			command("/cmr/device/run-script", { labels: "edge" }),
+			{
+				apiRequest: async (request: { path: string }) => {
+					calls.push(request.path);
+					return { data: INVENTORY } as never;
+				},
 			},
-		});
-		await readCmrFleet(
-			command("/cmr/device/reboot", { labels: "all" }),
-			fail("transport/timeout"),
-			"reader",
 		);
 		expect(calls).toEqual(["/cmr/device"]);
-		calls.length = 0;
-		// A refusal that is not about reaching the controller keeps the policy read.
-		await readCmrFleet(
-			command("/cmr/device/reboot", { labels: "all" }),
-			fail("routeros/permission-denied"),
-			"reader",
-		);
-		expect(calls).toEqual(["/cmr/device", "/user"]);
+		expect(read.scope.devices?.map((d) => d.identity)).toEqual(["lab-c1"]);
+		expect(read.warnings).toEqual([]);
 	});
 
 	test("a failed inventory read leaves the scope unresolved, never throws", async () => {
 		const read = await readCmrFleet(
 			command("/cmr/device/reboot", { labels: "all" }),
-			adapter(new Set(["/cmr/device"])),
-			undefined,
+			{
+				apiRequest: async () => {
+					throw Object.assign(new Error("boom"), { code: "transport/network" });
+				},
+			},
 		);
 		expect(read.scope.devices).toBeUndefined();
 		expect(read.scope.unresolved).toContain("transport/network");
 		expect(read.warnings).toEqual([]);
-	});
-
-	test("reboot and run-script warn when the login lacks what they run with", async () => {
-		const codes = async (path: string) =>
-			(
-				await readCmrFleet(
-					command(path, { labels: "edge" }),
-					adapter(),
-					"reader",
-				)
-			).warnings.map((w) => [w.code, w.context?.["missing"]]);
-		expect(await codes("/cmr/device/reboot")).toEqual([
-			["cmr/caller-policy-not-enforced", ["reboot"]],
-		]);
-		expect(await codes("/cmr/device/run-script")).toEqual([
-			["cmr/caller-policy-not-enforced", ["write", "reboot"]],
-		]);
-		// Not measured for upgrade (#456), so no claim is made.
-		expect(await codes("/cmr/device/upgrade")).toEqual([]);
 	});
 });
 
@@ -405,7 +362,6 @@ describe("cmrFleetGate wording", () => {
 		const read = await readCmrFleet(
 			command("/cmr/upgrade/job/run-next", { number: "*1" }),
 			{ apiRequest: async () => ({ data: [] }) as never },
-			undefined,
 		);
 		const gate = cmrFleetGate(read, "lab-ctl");
 		expect(gate.summary).toBe(
@@ -425,7 +381,6 @@ describe("cmrFleetGate wording", () => {
 			{
 				apiRequest: async () => ({ data: INVENTORY }) as never,
 			},
-			undefined,
 		);
 		const gate = cmrFleetGate(read, "lab-ctl");
 		expect(gate.prompt).toContain(

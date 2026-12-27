@@ -2,14 +2,15 @@
  * `execute --cmr`: run one validated RouterOS command on CMR clients through
  * their controller (#450).
  *
- * CMR (RouterOS 7.26beta1+) keeps a device inventory on a controller and runs
+ * CMR (RouterOS 7.26+) keeps a device inventory on a controller and runs
  * scripts on paired clients with `/cmr/device/run-script`. centrs talks only to
  * the controller, with the controller's credentials; a client's address is
  * never dialed. CMR is a selection source here, not a protocol: `--via` pins
  * the controller transport.
  *
- * Grounded on 7.26beta1 x86 CHR (#441 and the #450 probes; the device facts
- * this module relies on are asserted in `test/integration/execute-cmr.test.ts`):
+ * Grounded on x86 CHR (#441 and the #450 probes on 7.26beta1; the device facts
+ * this module relies on are re-asserted on the current CMR lab build in
+ * `test/integration/execute-cmr.test.ts`):
  *
  *   - `run-script` rows are `{.section, device, status, output}` progress
  *     snapshots. They carry NO device id, and `device` is the controller's
@@ -28,31 +29,25 @@
  *   - Output is clipped at ~60 KiB with an in-band `...(+N B)` and status
  *     `success`. A validation result therefore passes a completeness gate (a
  *     trailing nonce line) before its `:parse` text is classified.
- *   - Scripts run with only the `read`, `write`, `test` and `reboot` policies
- *     (no user session). `/user/add` and `/tool/sniffer` fail at RUN time with
- *     `not enough permissions (9)` although `:parse` accepted them, so that is
- *     a dispatch outcome (`cmr/policy-denied`), never a validation result.
- *   - A client cannot check its own key: inside `run-script`,
- *     `/cmr/client get local-id` reads `*****` (no `sensitive` policy), and
- *     `numbers=` takes `.id` or identity but not `ids`. So binding is a
- *     host-side `/cmr/device` read just before each call, not an atomic check.
+ *   - A script is not held to the login's policies, nor to the four the manual
+ *     names: `/user/add` runs and `/cmr/client get local-id` prints in full.
+ *     `/export file=` is still refused at RUN time with `not enough
+ *     permissions (9)` although `:parse` accepted it, so that is a dispatch
+ *     outcome (`cmr/policy-denied`), never a validation result (7.26rc2 and
+ *     rc4; quickchr examples/cmr/FINDINGS.md).
+ *   - Binding is a host-side `/cmr/device` read just before each call, not an
+ *     atomic check: `numbers=` takes `.id` or identity but not `ids`.
  *   - `freeze-frame-interval=20ms` brings a trivial call from ~1 s to ~25 ms;
  *     `strategy`/`fail-policy` are pinned and `order` is never sent (it adds
  *     `pending` and policy-`skipped` statuses).
- *   - The caller's policy is not checked against the script (#456):
- *     `run-script` needs only `read` + `api` on the controller login, and a
- *     `!write !reboot` login wrote to and rebooted clients, the controller's
- *     own row included. The write gate here is the only one; a write run by
- *     such a login carries `cmr/caller-policy-not-enforced`.
+ *   - The controller login needs `read,write,test,reboot` even for a script
+ *     that only reads; RouterOS refuses `run-script` otherwise (7.26rc4, #527).
  */
 
 import {
 	assertNotCmrDashboardIl,
 	CMR_RUN_SCRIPT_PATH,
-	CMR_SCRIPT_POLICIES,
-	type CmrCallerPolicy,
-	cmrCallerPolicyWarning,
-	readCmrCallerPolicy,
+	cmrLoginRefused,
 } from "./core/cmr.ts";
 import type {
 	CentrsErrorEnvelope,
@@ -130,7 +125,7 @@ const TRUNCATION_MARKER = /\.\.\.\(\+(\d+) B\)\s*$/;
 const TIMEOUT_OUTPUT =
 	/^(?:timed out \(\d+\)|std failure: timeout \(\d+\))\s*$/;
 const NO_DEVICES_SELECTED = /no devices selected/i;
-/** run-script lacks `policy`, `sniff`, `sensitive` (…); `:parse` cannot see that. */
+/** A statement CMR scripts may not run (`/export file=`); `:parse` cannot see that. */
 const POLICY_DENIED = /^not enough permissions \(9\).*$/m;
 /** An invocation, optionally after a relative menu change (`/ip/address/;(evl …`). */
 const ACCEPTED_IL = /^(?:\/[^\s;()]*;)?\(evl\s/;
@@ -197,8 +192,6 @@ export interface CmrController {
 	devices(): Promise<CmrDevice[]>;
 	/** Explain a missing `/cmr/device`; each read is best effort. */
 	absence?(): Promise<CmrAbsence>;
-	/** The login's own group policy; `undefined` when it cannot be read. */
-	callerPolicy?(): Promise<CmrCallerPolicy | undefined>;
 	runScript(
 		call: CmrScriptCall,
 		signal: AbortSignal,
@@ -329,6 +322,10 @@ export async function executeCmr(
 				preflight[index]?.row === undefined,
 		);
 		if (unknownMembership.length > 0) {
+			const refused = preflight.find(
+				(outcome) => outcome?.error?.code === "routeros/permission-denied",
+			)?.error;
+			if (refused) throw cmrLoginRefused(refused, resolved.auth.username);
 			throw new CentrsError({
 				code: "cmr/selection-incomplete",
 				summary: `The controller did not say whether ${unknownMembership.length} CMR device(s) match \`${labels}\`, so nothing was run.`,
@@ -389,14 +386,9 @@ export async function executeCmr(
 			}
 		}
 
-		// 3. One write gate, naming the blast radius. The login's policy is read
-		// once, best effort: a failed read only loses the warning.
+		// 3. One write gate, naming the blast radius.
 		const runnable = members.filter((m) => !m.result);
 		if (write && runnable.length > 0) {
-			const caller = await controller.callerPolicy?.().catch(() => undefined);
-			const notEnforced =
-				caller && cmrCallerPolicyWarning(caller, CMR_SCRIPT_POLICIES);
-			if (notEnforced) warnings.push(notEnforced);
 			await confirmCmrWrite(
 				request,
 				signal,
@@ -404,7 +396,6 @@ export async function executeCmr(
 				controllerName,
 				runnable.length,
 				members.length - runnable.length,
-				notEnforced,
 			);
 		}
 
@@ -487,8 +478,7 @@ export async function executeCmr(
 			},
 		});
 	} catch (error) {
-		// An outer error keeps the warnings gathered before it, such as
-		// `cmr/caller-policy-not-enforced` on a refused confirmation.
+		// An outer error keeps the warnings gathered before it.
 		if (error instanceof CentrsError && warnings.length > 0) {
 			OUTER_ERROR_WARNINGS.set(error, [...warnings]);
 		}
@@ -646,9 +636,9 @@ function judgeDispatch(
 				resolved,
 				new CentrsError({
 					code: "cmr/policy-denied",
-					summary: `${device.identity} refused a statement: CMR runs scripts with only the read, write, test and reboot policies (\`${denied[0].trim()}\`). Any statements before it already ran.`,
+					summary: `${device.identity} refused a statement that a CMR script may not run (\`${denied[0].trim()}\`). Any statements before it already ran.`,
 					remediation:
-						"A statement that needs another policy (`/user`, `/tool/sniffer`) cannot run through CMR. Check what the earlier statements changed (the output is in `context.output`), then run only the refused statement and the ones after it directly on the device, e.g. `centrs execute <device> -- '<command>'`.",
+						"RouterOS decides this on the client (`/export file=` is one it refuses), so granting the controller login more policies does not help. Check what the earlier statements changed (the output is in `context.output`), then run only the refused statement and the ones after it directly on the device, e.g. `centrs execute <device> -- '<command>'`.",
 					context: {
 						id: device.id,
 						identity: device.identity,
@@ -891,13 +881,17 @@ async function readInventory(controller: CmrController): Promise<CmrDevice[]> {
 	}
 }
 
-/** CMR first shipped in 7.26beta1 (manual; the quickchr CMR lab). */
+/**
+ * The oldest build centrs supports CMR on: the betas before it had other pairing
+ * and policy rules (#527). Read only when `/cmr/device` is missing, so a beta
+ * that has the package is not refused.
+ */
 const CMR_CONTROLLER: CapabilityRequirement = {
 	capability: "cmr-controller",
-	summary: "be a CMR controller (`/cmr` first shipped in 7.26beta1, a beta)",
-	supported: [{ min: "7.26beta1" }],
+	summary: "be a CMR controller (centrs supports CMR from RouterOS 7.26rc2)",
+	supported: [{ min: "7.26rc2" }],
 	remediation:
-		"Upgrade the controller to a RouterOS build with CMR (7.26beta1 or later), install the optional `cmr` package, and run `/cmr set enabled=yes`.",
+		"Upgrade the controller to a RouterOS build with CMR (7.26 or later), install the optional `cmr` package, and run `/cmr set enabled=yes`.",
 };
 
 /**
@@ -931,7 +925,7 @@ async function noCmrError(
 				? `RouterOS ${found.version} supports CMR, but the target has no \`/cmr/device\`: the optional \`cmr\` package is not installed.${client}`
 				: "The target did not answer `/cmr/device`; it is not a CMR controller.",
 		remediation:
-			"Point `--cmr` at the router running the optional `cmr` package (RouterOS 7.26beta1+) with `/cmr set enabled=yes`, or install that package on this router.",
+			"Point `--cmr` at the router running the optional `cmr` package (RouterOS 7.26+) with `/cmr set enabled=yes`, or install that package on this router.",
 		context: {
 			detail,
 			...(found.version !== undefined ? { version: found.version } : {}),
@@ -1108,11 +1102,9 @@ async function confirmCmrWrite(
 	controllerName: string,
 	runnable: number,
 	excluded: number,
-	notEnforced: Warning | undefined,
 ): Promise<void> {
 	if (resolved.yes) return;
 	const scope = `${runnable} CMR client(s) via controller ${controllerName}${excluded > 0 ? ` (${excluded} excluded)` : ""}`;
-	const policyNote = notEnforced ? ` ${notEnforced.message}` : "";
 	if (request.stdinIsTty ?? process.stdin.isTTY) {
 		// The prompt reads stdin and cannot see `signal`, so race it: a cancel at
 		// the prompt returns here and the dispatch loop reports every member
@@ -1123,7 +1115,7 @@ async function confirmCmrWrite(
 		});
 		const confirmed = await Promise.race([
 			(request.confirm ?? promptForWriteConfirmation)(
-				`Run write-shaped \`${resolved.command}\` on ${scope}?${policyNote} Type yes to continue: `,
+				`Run write-shaped \`${resolved.command}\` on ${scope}? Type yes to continue: `,
 			),
 			cancelled,
 		]);
@@ -1131,7 +1123,7 @@ async function confirmCmrWrite(
 	}
 	throw new CentrsError({
 		code: "usage/confirmation-required",
-		summary: `A write-shaped \`${resolved.command}\` would run on ${scope} and needs explicit confirmation.${policyNote}`,
+		summary: `A write-shaped \`${resolved.command}\` would run on ${scope} and needs explicit confirmation.`,
 		remediation:
 			"Pass `--yes` after reviewing the selection, or answer `yes` at the TTY prompt. Clients that failed validation are never sent the command.",
 		context: {
@@ -1139,7 +1131,6 @@ async function confirmCmrWrite(
 			routers: runnable,
 			excluded,
 			controller: controllerName,
-			...(notEnforced ? { callerPolicy: notEnforced.context } : {}),
 		},
 	});
 }
@@ -1210,10 +1201,6 @@ function adapterController(
 				controllerAddress: client?.["controller-address"] || undefined,
 			};
 		},
-		callerPolicy: () =>
-			resolved.auth.username
-				? readCmrCallerPolicy(shared, resolved.auth.username)
-				: Promise.resolve(undefined),
 		close: () => shared.close(),
 	};
 }

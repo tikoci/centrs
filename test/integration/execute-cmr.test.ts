@@ -28,15 +28,7 @@ import {
 	executeCmr,
 } from "../../src/execute-cmr.ts";
 import { createProtocolAdapter } from "../../src/protocols/index.ts";
-import {
-	CMR_CLIENT_LOCAL_ID_UNMASKED_SINCE,
-	CMR_RUN_SCRIPT_NEEDS_WRITE_REBOOT_SINCE,
-	CMR_SCRIPT_USER_ADD_ALLOWED_SINCE,
-	CMR_VLAN_PORT_LABELS_REQUIRED_SINCE,
-	isChrIntegrationEnabled,
-	recordIntegrationEvidence,
-	routerOsAtLeast,
-} from "./chr.ts";
+import { isChrIntegrationEnabled, recordIntegrationEvidence } from "./chr.ts";
 import { CMR_LAB_VERSION, type CmrLab, startCmrLab } from "./cmr-lab.ts";
 
 const describeFast = isChrIntegrationEnabled() ? describe : describe.skip;
@@ -100,33 +92,29 @@ describeFast("execute --cmr against a CMR lab (#450)", () => {
 				expect(ctlRow?.[".id"]).toBeDefined();
 				expect(clientRow?.["ids"]).toMatch(/^[0-9A-F]+\/[0-9A-F]+$/);
 				const clientId = clientRow?.[".id"] ?? "";
-				// #527 version splits, declared in chr.ts.
-				const restrictedRefused = routerOsAtLeast(
-					controller.version,
-					CMR_RUN_SCRIPT_NEEDS_WRITE_REBOOT_SINCE,
-				);
-				const userAddAllowed = routerOsAtLeast(
-					client.version,
-					CMR_SCRIPT_USER_ADD_ALLOWED_SINCE,
-				);
-				const portLabelsRequired = routerOsAtLeast(
-					controller.version,
-					CMR_VLAN_PORT_LABELS_REQUIRED_SINCE,
-				);
 
-				// A controller login with the field site's group (#456): no write,
-				// no reboot, no sensitive, no policy.
-				const restricted = {
-					group: "centrs-reader",
-					user: "centrs-reader-u",
+				// Controller logins that each lack part of what RouterOS wants for a
+				// fleet command (read, write, test and reboot; #527). The first is the
+				// field site's reader group (#456).
+				const restricted = Object.entries({
+					reader: "read,test",
+					"no-write": "read,test,reboot",
+					"no-test": "read,write,reboot",
+					"no-reboot": "read,write,test",
+				}).map(([name, policy]) => ({
+					policy,
+					group: `centrs-${name}`,
+					user: `centrs-${name}-u`,
 					password: `Reader-${crypto.randomUUID().slice(0, 8)}`,
-				};
-				await controller.run(
-					`/user/group/add name=${restricted.group} policy=read,test,api,rest-api,!write,!reboot,!sensitive,!policy`,
-				);
-				await controller.run(
-					`/user/add name=${restricted.user} group=${restricted.group} password="${restricted.password}"`,
-				);
+				}));
+				for (const { group, policy, user, password } of restricted) {
+					await controller.run(
+						`/user/group/add name=${group} policy=${policy},api,rest-api`,
+					);
+					await controller.run(
+						`/user/add name=${user} group=${group} password="${password}"`,
+					);
+				}
 
 				// CMR-D1. Rows carry no device id; `device` is a display key.
 				const d1 = await runScriptRest(lab, {
@@ -206,10 +194,8 @@ describeFast("execute --cmr against a CMR lab (#450)", () => {
 				).toStartWith("syntax error");
 
 				// CMR-D7. Binding stays a host-side read: `numbers=` refuses `ids`.
-				// `local-id` (whose first 64 hex are the device key in `ids`) is
-				// masked inside run-script before CMR_CLIENT_LOCAL_ID_UNMASKED_SINCE
-				// (so a client could not check its own key) and printed in full
-				// from it (#527).
+				// `local-id` (whose first 64 hex are the device key in `ids`) prints in
+				// full inside run-script.
 				const localId =
 					(await client.read("/cmr/client"))[0]?.["local-id"] ?? "";
 				expect(localId.slice(0, 64)).toBe(
@@ -221,12 +207,7 @@ describeFast("execute --cmr against a CMR lab (#450)", () => {
 				});
 				expect(lastRows(d7.body)[0]).toMatchObject({
 					status: "success",
-					output: routerOsAtLeast(
-						client.version,
-						CMR_CLIENT_LOCAL_ID_UNMASKED_SINCE,
-					)
-						? `${localId}\r\n`
-						: "*****\r\n",
+					output: `${localId}\r\n`,
 				});
 				expect(
 					(
@@ -282,6 +263,19 @@ describeFast("execute --cmr against a CMR lab (#450)", () => {
 						selected: resolved?.devices?.map((d) => d.identity).sort(),
 					}).toEqual({ labels, selected: onDevice.sort() });
 				}
+
+				/** Dial the controller as another login, by address. */
+				const login = (
+					via: "native-api" | "rest-api",
+					{ user, password }: { user: string; password: string },
+				) => ({
+					targetInput: via === "rest-api" ? controller.restUrl : "127.0.0.1",
+					...(via === "native-api" ? { port: controller.ports.api } : {}),
+					via,
+					username: user,
+					password,
+					stdinIsTty: false,
+				});
 
 				for (const via of ["native-api", "rest-api"] as const) {
 					const base: ExecuteCmrRequest = {
@@ -388,65 +382,68 @@ describeFast("execute --cmr against a CMR lab (#450)", () => {
 					await Bun.sleep(6_000);
 					expect(await clientLogHas(lab, cancelMarker)).toBe(true);
 
-					// CMR11. A command needing a policy CMR scripts lack passes `:parse`
-					// on the client, then is refused there at run time; nothing changes.
-					// From CMR_SCRIPT_USER_ADD_ALLOWED_SINCE CMR scripts may add a
-					// user, so it runs; the user is removed again for CMR11b.
-					const user = `centrs-cmr11-${via === "native-api" ? "n" : "r"}`;
-					const userExists = async () =>
-						(await client.read("/user")).some((u) => u["name"] === user);
+					// CMR11. A statement a CMR script may not run passes `:parse` on the
+					// client, then is refused there at run time; no file is written.
+					const file = `centrs-cmr11-${via === "native-api" ? "n" : "r"}`;
+					const fileExists = async () =>
+						(await client.read("/file")).some((f) =>
+							f["name"]?.startsWith(file),
+						);
 					const denied = await run({
 						labels: client.identity,
-						command: `/user/add name=${user} group=read password=centrs-cmr11-x`,
+						command: `/export file=${file}`,
 						yes: true,
 					});
-					expect(codes(denied)).toEqual([
-						userAddAllowed ? "ok" : "cmr/policy-denied",
-					]);
+					expect(codes(denied)).toEqual(["cmr/policy-denied"]);
 					expect(denied.data.targets[0]?.meta.validation).toMatchObject({
 						result: "passed",
 					});
-					expect(await userExists()).toBe(userAddAllowed);
-					if (userAddAllowed) {
-						await client.run(`/user/remove [find name=${user}]`);
-					}
+					expect(await fileExists()).toBe(false);
 
 					// CMR11b. After earlier output: the statements before the refused one
-					// ran and stay; the script stopped at it. Where the user add is
-					// allowed, every statement runs.
+					// ran and stay; the script stopped at it.
 					const mark = `centrs-cmr11b-${via === "native-api" ? "n" : "r"}`;
 					const partial = await run({
 						labels: client.identity,
 						command: [
 							":put before",
 							`/system/note/set note="${mark}-before"`,
-							`/user/add name=${user} group=read password=centrs-cmr11-x`,
+							`/export file=${file}`,
 							`/system/note/set note="${mark}-after"`,
 						].join("\n"),
 						yes: true,
 					});
 					const partialTarget = partial.data.targets[0];
-					if (userAddAllowed) {
-						expect(codes(partial)).toEqual(["ok"]);
-						expect(
-							partialTarget?.ok &&
-								(partialTarget.data as { ret: string }).ret.replaceAll(
-									"\r\n",
-									"\n",
-								),
-						).toBe("before\n");
-						expect(await note(client)).toBe(`${mark}-after`);
-						expect(await userExists()).toBe(true);
-						await client.run(`/user/remove [find name=${user}]`);
-					} else {
-						expect(codes(partial)).toEqual(["cmr/policy-denied"]);
-						expect(
-							partialTarget?.ok === false &&
-								String(partialTarget.error.context?.["output"]),
-						).toMatch(/^before\r?\nnot enough permissions \(9\)/);
-						expect(await note(client)).toBe(`${mark}-before`);
-						expect(await userExists()).toBe(false);
-					}
+					expect(codes(partial)).toEqual(["cmr/policy-denied"]);
+					expect(
+						partialTarget?.ok === false &&
+							String(partialTarget.error.context?.["output"]),
+					).toMatch(/^before\r?\nnot enough permissions \(9\)/);
+					expect(await note(client)).toBe(`${mark}-before`);
+					expect(await fileExists()).toBe(false);
+
+					// CMR11c. A script is not held to the login's policies: a login
+					// without `policy` adds a user on the client.
+					const added = `centrs-cmr11c-${via === "native-api" ? "n" : "r"}`;
+					const fleet = `${added}-login`;
+					const fleetPassword = `Fleet-${crypto.randomUUID().slice(0, 8)}`;
+					await controller.run(
+						`/user/group/add name=${fleet} policy=read,write,test,reboot,api,rest-api`,
+					);
+					await controller.run(
+						`/user/add name=${fleet} group=${fleet} password="${fleetPassword}"`,
+					);
+					const userAdd = await executeCmr({
+						...login(via, { user: fleet, password: fleetPassword }),
+						labels: client.identity,
+						command: `/user/add name=${added} group=read password=centrs-cmr11-x`,
+						yes: true,
+					});
+					expect(codes(userAdd)).toEqual(["ok"]);
+					expect(
+						(await client.read("/user")).some((u) => u["name"] === added),
+					).toBe(true);
+					await client.run(`/user/remove [find name=${added}]`);
 
 					// CMR13. Plain execute on the controller: a relative-menu dashboard is
 					// refused from its `:parse` return and never sent; a string that only
@@ -468,7 +465,7 @@ describeFast("execute --cmr against a CMR lab (#450)", () => {
 						"CMR device dashboard",
 					);
 
-					// CMR14. `--cmr` pointed at the client (7.26beta1, no `cmr` package)
+					// CMR14. `--cmr` pointed at the client (no `cmr` package)
 					// names the missing package and the controller it is paired to.
 					const atClient = await executeCmr({
 						quickchr: client.name,
@@ -517,63 +514,41 @@ describeFast("execute --cmr against a CMR lab (#450)", () => {
 					expect(emptyWrite.context).toMatchObject({ write: true });
 					expect(await note(client)).not.toBe(`centrs-cmr7-${via}`);
 
-					// CMR15. A login without write or reboot still writes through CMR
-					// (#456), so the result says the login is not the limit. From
-					// CMR_RUN_SCRIPT_NEEDS_WRITE_REBOOT_SINCE RouterOS refuses its
-					// run-script: nothing is dispatched and the note is unchanged.
-					const marker15 = `centrs-cmr15-${via}`;
+					// CMR15. RouterOS refuses run-script to a login that lacks any one of
+					// write, test or reboot, for a read and for a write; nothing is
+					// dispatched and the note is unchanged (#527).
 					const note15 = await note(client);
-					const viaReader = await executeCmr({
-						targetInput: via === "rest-api" ? controller.restUrl : "127.0.0.1",
-						...(via === "native-api" ? { port: controller.ports.api } : {}),
-						via,
-						username: restricted.user,
-						password: restricted.password,
-						labels: client.identity,
-						command: `/system/note/set note="${marker15}"`,
-						yes: true,
-						stdinIsTty: false,
-					}).then(
-						(envelope) => ({ envelope, error: undefined }),
-						(error: { code?: string; context?: Record<string, unknown> }) => ({
-							envelope: undefined,
-							error,
-						}),
-					);
-					if (restrictedRefused) {
-						expect(viaReader.error?.code).toBe("cmr/selection-incomplete");
-						expect(viaReader.error?.context).toMatchObject({
-							labels: client.identity,
-							causes: [
-								"routeros/permission-denied",
-								"routeros/permission-denied",
-							],
-						});
-						expect(await note(client)).toBe(note15);
-					} else {
-						expect(viaReader.error).toBeUndefined();
-						const envelope = viaReader.envelope as ExecuteCmrEnvelope;
-						expect(codes(envelope)).toEqual(["ok"]);
-						expect(await note(client)).toBe(marker15);
-						expect(
-							envelope.warnings.find(
-								(w) => w.code === "cmr/caller-policy-not-enforced",
-							)?.context,
-						).toMatchObject({
-							username: restricted.user,
-							group: restricted.group,
-							missing: ["write", "reboot"],
-						});
+					for (const { user, password } of restricted) {
+						for (const command of [
+							":put x",
+							`/system/note/set note="centrs-cmr15-${via}"`,
+						]) {
+							const refusal = await executeCmr({
+								...login(via, { user, password }),
+								labels: client.identity,
+								command,
+								yes: true,
+							}).then(
+								() => undefined,
+								(error: { code?: string; context?: object }) => error,
+							);
+							expect({
+								user,
+								command,
+								code: refusal?.code,
+								context: refusal?.context,
+							}).toMatchObject({
+								user,
+								command,
+								code: "routeros/permission-denied",
+								context: {
+									username: user,
+									requiredPolicies: ["read", "write", "test", "reboot"],
+								},
+							});
+						}
 					}
-					// The full admin login gets no such warning.
-					const asAdmin = await run({
-						labels: client.identity,
-						command: `/system/note/set note="${marker15}-admin"`,
-						yes: true,
-					});
-					expect(asAdmin.warnings.map((w) => w.code)).not.toContain(
-						"cmr/caller-policy-not-enforced",
-					);
+					expect(await note(client)).toBe(note15);
 
 					// CMR16. #453: the gate of a fleet command names the devices it
 					// reaches, the controller's own row included. Nothing is sent.
@@ -625,12 +600,10 @@ describeFast("execute --cmr against a CMR lab (#450)", () => {
 						identities: [client.identity],
 					});
 
-					// CMR17. A VLAN rule with no labels and no port-labels warns; added
-					// disabled, so nothing is provisioned. Its removal reads the rule.
-					// From CMR_VLAN_PORT_LABELS_REQUIRED_SINCE RouterOS refuses the add
-					// (the warning still stands, it is centrs's), so the removal half
-					// uses a rule with only `port-labels`: reading the rule, the removal
-					// does not warn every device.
+					// CMR17. A VLAN rule with no labels and no port-labels warns, and
+					// RouterOS refuses the add (the warning is centrs's). The removal half
+					// uses a rule with only `port-labels`, added disabled so nothing is
+					// provisioned: reading the rule, it does not warn every device.
 					const marker17 = `centrs-cmr17-${via}`;
 					const vlanRule = () =>
 						controller
@@ -645,29 +618,25 @@ describeFast("execute --cmr against a CMR lab (#450)", () => {
 					expect(rule.warnings.map((w) => w.code)).toContain(
 						"cmr/rule-selects-every-device",
 					);
-					if (portLabelsRequired) {
-						expect(!rule.ok && rule.error.code).toBe(
-							via === "native-api"
-								? "routeros/api-trap"
-								: "routeros/request-failed",
-						);
-						expect(!rule.ok && rule.error.context?.["detail"]).toBe(
-							"missing =port-labels=",
-						);
-						expect(await vlanRule()).toBeUndefined();
-						const narrowed = await executeEnvelope({
-							quickchr: controller.name,
-							via,
-							command: `/cmr/vlan/add vlan-ids=4001 port-labels=${marker17} disabled=yes comment=${marker17}`,
-							yes: true,
-						});
-						expect(narrowed.ok).toBe(true);
-						expect(narrowed.warnings.map((w) => w.code)).not.toContain(
-							"cmr/rule-selects-every-device",
-						);
-					} else {
-						expect(rule.ok).toBe(true);
-					}
+					expect(!rule.ok && rule.error.code).toBe(
+						via === "native-api"
+							? "routeros/api-trap"
+							: "routeros/request-failed",
+					);
+					expect(!rule.ok && rule.error.context?.["detail"]).toBe(
+						"missing =port-labels=",
+					);
+					expect(await vlanRule()).toBeUndefined();
+					const narrowed = await executeEnvelope({
+						quickchr: controller.name,
+						via,
+						command: `/cmr/vlan/add vlan-ids=4001 port-labels=${marker17} disabled=yes comment=${marker17}`,
+						yes: true,
+					});
+					expect(narrowed.ok).toBe(true);
+					expect(narrowed.warnings.map((w) => w.code)).not.toContain(
+						"cmr/rule-selects-every-device",
+					);
 					const ruleId = (await vlanRule())?.[".id"];
 					expect(ruleId).toBeDefined();
 					const removed = await executeEnvelope({
@@ -678,50 +647,43 @@ describeFast("execute --cmr against a CMR lab (#450)", () => {
 					});
 					expect(removed.ok).toBe(true);
 					const removedCodes = removed.warnings.map((w) => w.code);
-					if (portLabelsRequired) {
-						expect(removedCodes).not.toContain("cmr/rule-selects-every-device");
-						expect(removedCodes).toContain("cmr/selection-includes-controller");
-					} else {
-						expect(removedCodes).toContain("cmr/rule-selects-every-device");
-					}
+					expect(removedCodes).not.toContain("cmr/rule-selects-every-device");
+					expect(removedCodes).toContain("cmr/selection-includes-controller");
 					expect(
 						(await controller.read("/cmr/vlan")).some(
 							(r) => r["comment"] === marker17,
 						),
 					).toBe(false);
 
-					// CMR18. `run-script` called directly by the restricted login (#456,
-					// #453): it runs, and the result says the login is not the limit.
-					// From CMR_RUN_SCRIPT_NEEDS_WRITE_REBOOT_SINCE RouterOS refuses it;
-					// centrs's warnings are the same either way.
+					// CMR18. Fleet commands called directly: RouterOS refuses them to a
+					// login that lacks one of the four policies, `test` included. The
+					// reboot names the real client, which stays up.
 					const runScript18 = `/cmr/device/run-script labels=${client.identity} script=":put centrs-cmr18"`;
-					const direct = await executeEnvelope({
-						targetInput: via === "rest-api" ? controller.restUrl : "127.0.0.1",
-						...(via === "native-api" ? { port: controller.ports.api } : {}),
-						via,
-						username: restricted.user,
-						password: restricted.password,
-						command: runScript18,
-						yes: true,
-						stdinIsTty: false,
-					});
-					if (restrictedRefused) {
-						expect(!direct.ok && direct.error.code).toBe(
-							"routeros/permission-denied",
-						);
-						expect(!direct.ok && direct.error.context?.["detail"]).toBe(
-							"not enough permissions (9)",
-						);
-					} else {
-						expect(direct.ok).toBe(true);
+					for (const { user, password } of restricted) {
+						for (const command of [
+							runScript18,
+							`/cmr/device/reboot labels=${client.identity}`,
+						]) {
+							const direct = await executeEnvelope({
+								...login(via, { user, password }),
+								command,
+								yes: true,
+							});
+							expect({
+								user,
+								command,
+								code: !direct.ok && direct.error.code,
+								detail: !direct.ok && direct.error.context?.["detail"],
+							}).toEqual({
+								user,
+								command,
+								code: "routeros/permission-denied",
+								detail: "not enough permissions (9)",
+							});
+						}
 					}
-					expect(
-						direct.warnings.find(
-							(w) => w.code === "cmr/caller-policy-not-enforced",
-						)?.context,
-					).toMatchObject({ missing: ["write", "reboot"] });
-					expect(direct.warnings.map((w) => w.code)).toContain(
-						"cmr/client-script-not-validated",
+					expect((await client.read("/cmr/client"))[0]?.["status"]).toBe(
+						"paired,connected",
 					);
 					const directAdmin = await executeEnvelope({
 						quickchr: controller.name,
@@ -730,12 +692,9 @@ describeFast("execute --cmr against a CMR lab (#450)", () => {
 						yes: true,
 					});
 					expect(directAdmin.ok).toBe(true);
-					expect(directAdmin.warnings.map((w) => w.code)).not.toContain(
-						"cmr/caller-policy-not-enforced",
-					);
-					expect(directAdmin.warnings.map((w) => w.code)).not.toContain(
-						"cmr/selection-includes-controller",
-					);
+					expect(directAdmin.warnings.map((w) => w.code)).toEqual([
+						"cmr/client-script-not-validated",
+					]);
 				}
 
 				// CMR8. The CLI reports a mixed result as exit code 2.

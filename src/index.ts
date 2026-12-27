@@ -74,7 +74,6 @@ export {
 	renderBtestClientEnvelope,
 	renderBtestServerEnvelope,
 } from "./btest.ts";
-export type { CmrCallerPolicy } from "./core/cmr.ts";
 export type {
 	CmrFleetDevice,
 	CmrFleetRead,

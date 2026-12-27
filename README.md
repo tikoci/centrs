@@ -174,7 +174,7 @@ Remove the key from the `.env`, or pass it as a flag (`--password-file`).
   metadata) with a granular exit code (`0` all ok / `2` partial / `1` all failed);
   a multi-target write is gated once by `--yes` naming the blast radius. See
   `docs/CONSTITUTION.md` (Target selection grammar).
-- **CMR fleets** (RouterOS 7.26beta1+) are selected on the controller instead:
+- **CMR fleets** (RouterOS 7.26+) are selected on the controller instead:
   `execute <controller> --cmr --labels <expr> -- '<command>'` validates the
   command on each client through CMR and runs it there, using only the
   controller's credentials. See `commands/execute/README.md` (CMR).

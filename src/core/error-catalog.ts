@@ -357,7 +357,7 @@ export const errorCatalog: readonly ErrorCatalogEntry[] = [
 	{
 		code: "cmr/caller-policy-not-enforced",
 		summary:
-			"Warning: the controller login lacks a policy the CMR command runs with on the clients, and RouterOS does not check it.",
+			"Retired: 0.1.9 and 0.1.10 warned that RouterOS 7.26beta1 did not check the controller login's policies for a CMR command; later builds do.",
 	},
 	{
 		code: "cmr/client-script-not-validated",
@@ -402,7 +402,7 @@ export const errorCatalog: readonly ErrorCatalogEntry[] = [
 	{
 		code: "cmr/policy-denied",
 		summary:
-			"A CMR client refused a statement because CMR scripts run without the policy it needs; earlier statements already ran.",
+			"A CMR client refused a statement that CMR scripts may not run, such as `/export file=`; earlier statements already ran.",
 	},
 	{
 		code: "cmr/rule-selects-every-device",
