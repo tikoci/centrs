@@ -140,9 +140,10 @@ interval bytes. The last partial interval can go unreported.
 **UDP send limit.** centrs sends at most four datagrams per timer tick, and a
 tick is a little over 1 ms. UDP it sends therefore tops out near 3,600
 datagrams per second, about 28 Mbps at 1000 bytes, on any link. With
-`--local-tx-speed` it sends one datagram per tick: about 900 per second, or
-7 Mbps at 1000 bytes, even when the option asks for more. A larger
-`--local-udp-tx-size` raises both figures in proportion. The limit is centrs's
+`--local-tx-speed` it sends at most one datagram per tick: about 900 per
+second, or 7 Mbps at 1000 bytes, even when the option asks for more. A lower
+speed is kept: 1 Mbps at 1000 bytes is at most 125 per second. A larger
+`--local-udp-tx-size` raises both ceilings in proportion. The limit is centrs's
 own, so do not read it as the link's capacity: use TCP for a faster link. UDP
 that centrs receives is not paced (#652).
 
