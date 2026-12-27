@@ -94,6 +94,21 @@ describe("WinBox CDB", () => {
 		expect(encodeWinBoxCdbRecord(built).slice(6, 21)).toEqual(bytes.slice(6));
 	});
 
+	// Saved by WinBox 4.5 (macOS) from a centrs-written file with row ids 1, 255
+	// and 300. These are WinBox's bytes for those rows; the entry added in WinBox,
+	// row 561, held a password and is cut from the end.
+	test("reads the 32-bit row ids WinBox saves in a small file", () => {
+		const file = parseFixture("saved-by-winbox-4.5-row-ids-above-255.cdb");
+		if (file.mode !== "open") throw new Error("Expected an open CDB.");
+		const entries = decodeWinBoxCdbEntries(file);
+		expect(entries.map(({ rowId, target }) => [rowId, target])).toEqual([
+			[558, "198.51.100.1"],
+			[559, "198.51.100.2"],
+			[560, "198.51.100.3"],
+		]);
+		expect(nextWinBoxCdbRowId(entries)).toBe(1);
+	});
+
 	test("a tag-1 number under another marker is not the row id", () => {
 		const record = parseWinBoxCdbRecord(wideRowRecord(0x42));
 		expect(() => decodeWinBoxCdbEntry(record)).toThrow(
@@ -533,6 +548,7 @@ const openFixtureNames = [
 	"min.cdb",
 	"romon-mac-saved-with-no-password-enabled-with-winbox-proxy-using-claude-saved.cdb",
 	"romon-mac-saved-with-winbox-proxy-using-claude-saved-with-password.cdb",
+	"saved-by-winbox-4.5-row-ids-above-255.cdb",
 	"user-with-no-saved-password-profile-own-with-group-mygroup-with-comment-mycomment.cdb",
 	"user-with-saved-123-password-profile-none.cdb",
 	"user-with-saved-123-password-profile-own-with-group-mygroup-with-comment-mycomment-and-admin-nopassword-on-same-ip-address-shows-two-entries.cdb",

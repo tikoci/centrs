@@ -15,7 +15,7 @@ export const WINBOX_CDB_SAVED_PASSWORD_FLAG = 0x0100;
 /**
  * String-field tags (marker 0x00). Tag 1 is the target; the numeric field that
  * shares tag 1 under marker 0xfe is the row id (M2 key 0xfe0001), not a record
- * type: WinBox 4.5 renumbers it 1..n when it saves (#734).
+ * type: WinBox 4.5 can renumber it when it saves (#734).
  */
 export const winBoxCdbFieldTag = {
 	target: 1,
@@ -605,8 +605,8 @@ export function buildWinBoxCdbEntryRecord(
 
 /**
  * The lowest row number, from 1, that no record in `entries` uses. Filling gaps
- * keeps a file on one-byte ids, all that centrs before 0.2.0 can read, until it
- * holds more than 255 rows.
+ * keeps the ids centrs adds to one byte, all that centrs before 0.2.0 can read,
+ * for the first 255 rows. WinBox can write wider ids in a file of any size.
  */
 export function nextWinBoxCdbRowId(
 	entries: readonly Pick<WinBoxCdbEntry, "rowId">[],

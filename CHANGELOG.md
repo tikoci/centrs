@@ -106,10 +106,11 @@ to `@next`; `@latest` stays on 0.1.10.
 - **`devices set --user` refuses a user that another record for the target
   already has**, with `cdb/already-exists` (#734). It used to write a second identical record that
   `--match` could not select.
-- **A CDB with more than 255 rows loads.** centrs read only one-byte row
-  numbers and failed the whole file with `cdb/parse-failed` (#734). Earlier
-  versions still do, so upgrade every centrs that shares a CDB before it grows
-  past 255 rows.
+- **A CDB with a row number above 255 loads.** centrs read only one-byte row
+  numbers and failed the whole file with `cdb/parse-failed` (#734). WinBox can
+  write such a number in a file of any size: 4.5 gave a four-row file 558 to
+  561. Earlier versions still fail, so upgrade every centrs that reads a CDB
+  WinBox saves.
 - A port typed in `--host` or the target outranks the CDB record's port keys and
   a configured `CENTRS_PORT`, which used to win.
 - `retrieve` honors `CENTRS_HOST` and `CENTRS_PORT` from `centrs.env`; it used to

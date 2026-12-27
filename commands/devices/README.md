@@ -739,17 +739,20 @@ mutating that file with centrs.
 ### Row numbers
 
 Each record carries a number that centrs called a record type (`ipAdmin`,
-`macTarget`, …) before 0.2.0. It is WinBox's row id, M2 key `0xfe0001`: WinBox
-4.5 renumbered a file 1 to n when it saved it (#734). So:
+`macTarget`, …) before 0.2.0. It is WinBox's row id, M2 key `0xfe0001`, and
+WinBox 4.5 can renumber a file when it saves it (#734). The numbers need not
+start at 1: three files saved one after another held 1 to 257, 257 to 558, and
+558 to 561 in a file of four rows. So:
 
 - Nothing selects or labels a record by it. An address is a MAC, IP or name by
   its own form.
 - `set` and `add --force` keep a record's number; `add` takes the lowest number
   the file does not use.
 - It is one byte up to 255 and 32 bits above that. centrs before 0.2.0 cannot
-  read a file that holds a 32-bit number, so upgrade every centrs that shares a
-  CDB before it grows past 255 rows. Files that centrs wrote
-  before 0.2.0 repeat numbers; WinBox 4.5 opens them and renumbers them on save.
+  read a file that holds a 32-bit number, and a small file can hold one, so
+  upgrade every centrs that reads a CDB WinBox saves.
+- Files that centrs wrote before 0.2.0 repeat numbers; WinBox 4.5 opens them and
+  renumbers them on save.
 
 ### Unknown CDB fields
 
