@@ -1034,7 +1034,8 @@ export async function resolveTransferRequest(
 		sizeHint,
 		env,
 		config,
-		cdbResolution,
+		cdbResolution?.overrides.via,
+		cdbResolution?.overrides.viaTls,
 	);
 
 	const format = resolveTransferFormat(request, env, config);
@@ -1169,7 +1170,9 @@ export function selectTransferMethod(
 	uploadBytes: number | undefined,
 	env: Record<string, string | undefined>,
 	config: Record<string, string | undefined> = {},
-	cdb?: Pick<CdbResolution, "overrides">,
+	cdbVia?: ResolvedSetting<RouterOsProtocol>,
+	/** The record's `via=` named a TLS or plain variant, such as `https`. */
+	savedTls?: boolean,
 ): {
 	method: TransferMethod;
 	protocol: RouterOsProtocol;
@@ -1177,7 +1180,6 @@ export function selectTransferMethod(
 	/** TLS pinned on or off by the `via` name, or by the record's. */
 	tls?: boolean;
 } {
-	const cdbVia = cdb?.overrides.via;
 	const via = resolveStringSetting(
 		request.via,
 		env,
@@ -1228,13 +1230,13 @@ export function selectTransferMethod(
 			method: "rest",
 			protocol: "rest-api",
 			via,
-			...(cdb?.overrides.viaTls ? { tls: true } : {}),
+			...(savedTls ? { tls: true } : {}),
 		};
 	}
 
 	const choice = parseVia(requested === "native" ? "native-api" : requested);
 	if (choice?.protocol === "rest-api" || choice?.protocol === "native-api") {
-		const tls = pinnedTls(choice, via.source, cdb);
+		const tls = pinnedTls(choice, via.source, savedTls);
 		return {
 			method: choice.protocol === "rest-api" ? "rest" : "native",
 			protocol: choice.protocol,

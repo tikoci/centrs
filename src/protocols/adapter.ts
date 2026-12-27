@@ -562,6 +562,9 @@ class RestAdapter implements ProtocolAdapter {
 		} = {
 			...init,
 			headers,
+			// RouterOS REST never redirects. Following one could resend a write in
+			// plaintext, or lose track of whether the first server got it.
+			redirect: "manual",
 			// A caller's signal abandons the request; the timeout still applies.
 			signal: AbortSignal.any([
 				controller.signal,
@@ -613,6 +616,23 @@ class RestAdapter implements ProtocolAdapter {
 		headers: Headers,
 	): CentrsError {
 		const { protocol, host, port } = this.config;
+		if (status >= 300 && status <= 399) {
+			const location = redirectOrigin(headers, this.config.baseUrl);
+			return new CentrsError({
+				code: "transport/network",
+				summary: `${formatEndpoint(host, port)} answered with a redirect (HTTP ${status}), which centrs does not follow.`,
+				remediation:
+					"RouterOS REST does not redirect, so a proxy or another web server answered. Target the final address directly; if it only moved to HTTPS, use `--via https` without `http://` in the target.",
+				context: {
+					via: protocol,
+					host,
+					port,
+					path,
+					status,
+					...(location !== undefined ? { location } : {}),
+				},
+			});
+		}
 		if (status === 401 || status === 403) {
 			if (!isRouterOsAuthReply(status, data, headers)) {
 				return new CentrsError({
@@ -766,7 +786,7 @@ class RestAdapter implements ProtocolAdapter {
 				code: "transport/tls-handshake-failed",
 				summary: `${formatEndpoint(host, port)} did not complete a TLS handshake for REST.`,
 				remediation:
-					"Either the port belongs to a plaintext service, or `www-ssl` has no certificate (`/ip/service/set www-ssl certificate=<name>`). Use the `www-ssl` port, or `--via http` with the `www` port, which sends the login unencrypted.",
+					"Either the port belongs to a plaintext service, or `www-ssl` has no certificate (`/ip/service/set www-ssl certificate=<name>`). Use the `www-ssl` port, or `--via http` with the `www` port and no `https://` in the target, which sends the login unencrypted.",
 				context: { via: protocol, host, port, path, tls: true },
 				cause: error,
 			});
@@ -777,7 +797,7 @@ class RestAdapter implements ProtocolAdapter {
 				code: "transport/network",
 				summary: `${formatEndpoint(host, port)} answered, but not with HTTP.`,
 				remediation:
-					"The port may belong to another service: use `--via https` for a `www-ssl` port, or `--via native-api` for an API port.",
+					"The port may belong to another service: use `--via https` without `http://` in the target for a `www-ssl` port, or `--via native-api` for an API port.",
 				context: { via: protocol, host, port, path, ...answered },
 				cause: error,
 			});
@@ -1585,6 +1605,14 @@ function edgeEvidence(headers: Headers): {
 	if (contentType) evidence.contentType = contentType;
 	if (headers.has("cf-ray")) evidence.cfRay = "present";
 	return evidence;
+}
+
+/** Where a redirect points, without its path or query: those can hold tokens. */
+function redirectOrigin(headers: Headers, base: string): string | undefined {
+	const location = headers.get("location");
+	if (location === null || !URL.canParse(location, base)) return undefined;
+	const { protocol, host } = new URL(location, base);
+	return `${protocol}//${host}`;
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {

@@ -88,6 +88,54 @@ describe("a write that failed after it was sent says its outcome is unknown (#44
 		expect(warned(write)).toBe(true);
 	});
 
+	test("execute: a redirect is refused, not followed, and the write warns (#131)", async () => {
+		const reached: string[] = [];
+		const next = Bun.serve({
+			hostname: "127.0.0.1",
+			port: 0,
+			fetch: () => {
+				reached.push("next");
+				return new Response("{}");
+			},
+		});
+		const redirecting = Bun.serve({
+			hostname: "127.0.0.1",
+			port: 0,
+			fetch: () => {
+				reached.push("first");
+				return new Response(null, {
+					status: 307,
+					headers: { Location: `http://127.0.0.1:${next.port}/?token=x` },
+				});
+			},
+		});
+		try {
+			const write = await executeEnvelope(
+				{
+					...common,
+					port: redirecting.port,
+					command: '/system/note/set note="x"',
+				},
+				ENV,
+			);
+			expect(write).toMatchObject({
+				ok: false,
+				error: {
+					code: "transport/network",
+					context: {
+						status: 307,
+						location: `http://127.0.0.1:${next.port}`,
+					},
+				},
+			});
+			expect(warned(write)).toBe(true);
+			expect(reached).toEqual(["first"]);
+		} finally {
+			next.stop(true);
+			redirecting.stop(true);
+		}
+	});
+
 	test("api: a sent PUT warns; a sent GET does not", async () => {
 		const patch = await apiEnvelope(
 			{

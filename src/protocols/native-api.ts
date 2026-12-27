@@ -1239,7 +1239,7 @@ function unansweredLoginError(error: unknown, endpoint: string): unknown {
 		code: error.code,
 		summary: `${endpoint} closed the RouterOS API connection without answering the login.`,
 		remediation:
-			"The port may belong to another service: use `--via api-ssl` for an `api-ssl` port, or `--via rest-api` for a REST port. Otherwise check the `address=` list of the `api` service.",
+			"The port may belong to another service: use `--via api-ssl` without `http://` in the target for an `api-ssl` port, or `--via rest-api` for a REST port. Otherwise check the `address=` list of the `api` service.",
 		cause: error.cause,
 	});
 }
@@ -1322,7 +1322,7 @@ function mapConnectError(error: unknown, endpoint: string): CentrsError {
 			code: "transport/tls-handshake-failed",
 			summary: `${endpoint} did not complete a TLS handshake for the RouterOS API.`,
 			remediation:
-				"The port probably belongs to a plaintext service. Use the `api-ssl` port (8729 by default), or `--via api` with the `api` port, which sends the login unencrypted (a CDB record saved with `via=api-ssl` keeps TLS until you change it).",
+				"The port probably belongs to a plaintext service. Use the `api-ssl` port (8729 by default), or `--via api` with the `api` port and no `https://` in the target, which sends the login unencrypted (a CDB record saved with `via=api-ssl` or `via=https` keeps TLS until you change it).",
 			context: { via: "native-api", tls: true },
 			cause: error,
 		});

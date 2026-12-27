@@ -127,7 +127,7 @@ export function selectTransport(input: {
 	if (pinned) {
 		const choice = parseVia(pinned.value);
 		if (choice === undefined) return { via: pinned, fallback: false };
-		const tls = pinnedTls(choice, pinned.source, cdb);
+		const tls = pinnedTls(choice, pinned.source, cdb?.overrides.viaTls);
 		return {
 			via: { ...pinned, value: choice.protocol },
 			fallback: false,
@@ -187,20 +187,19 @@ export function selectTransport(input: {
 
 /**
  * The TLS variant a `via` pins. One that names only the protocol keeps a
- * record's TLS, so `--via rest-api` does not turn a record saved with
- * `via=https` into plain HTTP.
+ * record's TLS, even for the other API: neither `--via rest-api` nor `--via
+ * native-api` sends the login of a `via=https` record in plaintext.
  */
 export function pinnedTls(
 	choice: ViaChoice,
 	source: ResolvedSetting<unknown>["source"],
-	cdb: Pick<CdbResolution, "overrides"> | undefined,
+	savedTls: boolean | undefined,
 ): boolean | undefined {
-	const saved = cdb?.overrides;
-	if (source.kind === "comment-kv") return saved?.viaTls;
+	if (source.kind === "comment-kv") return savedTls;
 	if (choice.tls !== undefined) return choice.tls;
-	return saved?.viaTls && saved.via?.value === choice.protocol
-		? true
-		: undefined;
+	const hasTls =
+		choice.protocol === "rest-api" || choice.protocol === "native-api";
+	return savedTls && hasTls ? true : undefined;
 }
 
 /**

@@ -201,17 +201,28 @@ describe("selectTransferMethod", () => {
 			);
 			expect(resolved.target.baseUrl).toStartWith("https://192.0.2.7");
 		}
+		const native = await cdbEnv([
+			{ target: "192.0.2.8", comment: "via=api-ssl" },
+		]);
+		for (const [via, url] of [
+			["rest", "https://192.0.2.8:443"],
+			["auto", "https://192.0.2.8:443"],
+			["native", "api-ssl://192.0.2.8:8729"],
+			["http", "http://192.0.2.8:80"],
+		] as const) {
+			const resolved = await resolveTransferRequest(
+				{ targetInput: "192.0.2.8", verb: "list", via },
+				native,
+			);
+			expect(resolved.target.baseUrl).toStartWith(url);
+		}
 	});
 
 	describe("a CDB record's via= preference (#591)", () => {
 		const cdbVia = (value: "ssh" | "rest-api" | "native-api" | "mac-telnet") =>
 			({
-				overrides: {
-					via: {
-						value,
-						source: { kind: "comment-kv", key: "record:1:via" },
-					},
-				},
+				value,
+				source: { kind: "comment-kv", key: "record:1:via" },
 			}) as const;
 
 		test("maps the transport name to the transfer method", () => {

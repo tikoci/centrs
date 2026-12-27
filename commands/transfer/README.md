@@ -130,6 +130,9 @@ it to a method (#591):
 | `native-api` (also `--via native`, `api`, `api-ssl`) | `native` |
 | `mac-telnet`, `romon`, `winbox-terminal`, `snmp`, `mndp`, `btest` | none — `settings/invalid-via` |
 
+`transfer` reads `CENTRS_TRANSFER_VIA`, not `CENTRS_VIA`, and `--via rest` does
+not infer HTTPS from `--port 443`: use `--via https` or an `https://` target.
+
 `--via ssh` (and `CENTRS_TRANSFER_VIA=ssh`) is accepted as an alias of
 `sftp`. A record whose `via=` cannot carry files fails `settings/invalid-via`
 naming the record, rather than being ignored; pass `--via sftp|rest|native`

@@ -291,7 +291,7 @@ export function resolveTarget(
 			remediation: `Drop \`${explicitScheme}://\` from the target or write \`${pinnedScheme}://\`. To connect ${input.tls ? "without" : "with"} TLS instead, ${
 				via === "rest-api"
 					? `use \`via=${explicitScheme}\``
-					: "use `via=native-api`, and change a CDB record that saves `via=api-ssl`"
+					: "use `via=native-api`, and change a CDB record that saves `via=api-ssl` or `via=https`"
 			}.`,
 			context: { via, scheme: explicitScheme, tls: input.tls },
 		});

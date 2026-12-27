@@ -162,7 +162,13 @@ describe("selectTransport", () => {
 		expect(tls("rest-api")).toBe(true);
 		expect(tls("rest")).toBe(true);
 		expect(tls("http")).toBe(false);
-		expect(tls("native-api")).toBeUndefined();
+		expect(tls("native-api")).toBe(true);
+		expect(tls("api")).toBe(true);
+		expect(tls("ssh")).toBeUndefined();
+		const native = await cdbResolution("via=api-ssl");
+		expect(
+			select({ targetInput: TARGET, via: "rest-api" }, { cdb: native }).tls,
+		).toBe(true);
 	});
 
 	test("a given port decides the service and leaves no fallback", () => {

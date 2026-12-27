@@ -11,6 +11,10 @@ OS-level error is kept in the error's cause data (`--format json`).
 - REST: the port answered with something other than HTTP. A `www-ssl` port does
   this to a plaintext request; pass `--via https`, and drop `http://` from the
   target if you wrote it. *(CHR 7.25.3)*
+- REST: the port answered with a redirect, which centrs does not follow: the
+  next server could be plaintext, and a write could run twice or unseen. A proxy
+  or another web server sent it. `context.location` is where it points, without
+  the path. Target that server directly. *(code)*
 - Native API: writing to an open connection, or opening a `listen`, failed.
 - SSH and SFTP: `ssh`/`sftp` exited with an error that names no connect or
   login cause (`context` carries the exit code).

@@ -23,7 +23,8 @@ write that fails this way can carry
   `/ip/service/set www-ssl certificate=<name>`.
 - `--via http` or `--via api` with the plaintext port also works, but sends the
   login unencrypted. Drop `https://` from the target if you wrote it. A CDB
-  record saved with `via=api-ssl` keeps TLS under `--via api`: change the record.
+  record saved with `via=api-ssl` or `via=https` keeps TLS under `--via api`:
+  change the record.
 
 A certificate that the client does not trust is
 [`transport/tls-certificate`](tls-certificate.md) instead.
