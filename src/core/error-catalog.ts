@@ -234,8 +234,7 @@ export const errorCatalog: readonly ErrorCatalogEntry[] = [
 	},
 	{
 		code: "input/invalid-match",
-		summary:
-			"The --match value is not user=, target= or a record type. Nothing was changed.",
+		summary: "The --match value is not user= or target=. Nothing was changed.",
 	},
 	{
 		code: "input/invalid-path",

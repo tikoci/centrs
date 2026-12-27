@@ -217,7 +217,7 @@ The server publishes two read-only MCP **resources** and points its
 `instructions` at them so a client discovers them without guessing:
 
 - `centrs://devices` — the known devices in the active CDB (the allowlist
-  itself): target, group, user, record type, and the resolved `mcp` write policy
+  itself): target, group, user, and the resolved `mcp` write policy
   per record. No passwords. This is how an agent learns what it may act on.
 - `centrs://errors` — the centrs error-code catalog: each known `family/code`
   with its stable details URL (`https://tikoci.dev/centrs/errors/<code>/`),

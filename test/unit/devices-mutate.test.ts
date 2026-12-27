@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { chmod, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
 	buildWinBoxCdbEntryRecord,
 	encodeOpenWinBoxCdb,
@@ -9,7 +10,6 @@ import {
 	type WinBoxCdbField,
 	type WinBoxCdbRecord,
 	winBoxCdbFieldTag,
-	winBoxCdbRecordType,
 } from "../../src/data/winbox-cdb.ts";
 import {
 	addDevice,
@@ -40,7 +40,7 @@ function rawTailField(): WinBoxCdbField {
 
 function adminRecord(comment = ""): WinBoxCdbRecord {
 	return buildWinBoxCdbEntryRecord({
-		recordType: winBoxCdbRecordType.ipAdmin,
+		rowId: 1,
 		target: "192.0.2.5",
 		user: "admin",
 		password: "old",
@@ -55,7 +55,7 @@ function adminRecord(comment = ""): WinBoxCdbRecord {
 // flag/romon-agent preservation.
 function unsavedPasswordRecord(): WinBoxCdbRecord {
 	return buildWinBoxCdbEntryRecord({
-		recordType: winBoxCdbRecordType.ipAdmin,
+		rowId: 1,
 		target: "192.0.2.9",
 		user: "admin",
 		password: "stored-secret",
@@ -65,17 +65,17 @@ function unsavedPasswordRecord(): WinBoxCdbRecord {
 	});
 }
 
-// A non-ipAdmin record with a deliberately minimal/non-canonical field layout,
+// A record with a deliberately minimal/non-canonical field layout,
 // to prove edits preserve the on-disk field order instead of reshaping it to the
-// ipAdmin canonical order.
+// canonical order.
 function romonRecordWithLayout(): WinBoxCdbRecord {
 	return buildWinBoxCdbEntryRecord({
-		recordType: winBoxCdbRecordType.romonTarget,
+		rowId: 1,
 		target: "AA:BB:CC:DD:EE:FF",
 		user: "svc",
 		comment: "romon-note",
 		fieldOrder: [
-			winBoxCdbFieldTag.recordType,
+			winBoxCdbFieldTag.target,
 			winBoxCdbFieldTag.comment,
 			winBoxCdbFieldTag.user,
 		],
@@ -87,12 +87,12 @@ function romonRecordWithLayout(): WinBoxCdbRecord {
 // comment tag it writes so the kv-soup is not silently dropped.
 function noCommentRecord(): WinBoxCdbRecord {
 	return buildWinBoxCdbEntryRecord({
-		recordType: winBoxCdbRecordType.ipAdmin,
+		rowId: 1,
 		target: "192.0.2.7",
 		user: "admin",
 		password: "old",
 		fieldOrder: [
-			winBoxCdbFieldTag.recordType,
+			winBoxCdbFieldTag.target,
 			winBoxCdbFieldTag.user,
 			winBoxCdbFieldTag.password,
 		],
@@ -534,7 +534,7 @@ describe("devices mutation", () => {
 		}
 	});
 
-	test("a field set on a non-ipAdmin record preserves its field layout", async () => {
+	test("a field set on a non-canonical record preserves its field layout", async () => {
 		const { path, cleanup } = await tempCdb([romonRecordWithLayout()]);
 		try {
 			const cdb = await reload(path);
@@ -550,7 +550,7 @@ describe("devices mutation", () => {
 			const afterTags = (after.entries[0]?.record.fields ?? [])
 				.filter((field) => field.rawTail !== true)
 				.map((field) => field.tag);
-			// #11: the set must not reshape a non-ipAdmin record to the ipAdmin
+			// #11: the set must not reshape a record to the builder's
 			// canonical layout.
 			expect(afterTags).toEqual(priorTags);
 			const entry = showDevice({
@@ -631,17 +631,92 @@ describe("devices mutation", () => {
 	});
 });
 
+// The row number WinBox keeps in every record (#734): centrs must not reuse one
+// for a new record, nor change one on an edit.
+describe("CDB row ids", () => {
+	const rowIds = (cdb: { entries: readonly { rowId: number }[] }) =>
+		cdb.entries.map((entry) => entry.rowId);
+
+	test("add takes an unused row id, and set and add --force keep theirs", async () => {
+		const { path, cleanup } = await tempCdb([
+			buildWinBoxCdbEntryRecord({ rowId: 7, target: "192.0.2.1", user: "a" }),
+			buildWinBoxCdbEntryRecord({ rowId: 3, target: "192.0.2.2", user: "b" }),
+		]);
+		try {
+			await addDevice({ cdb: await reload(path), target: "192.0.2.3" });
+			expect(rowIds(await reload(path))).toEqual([7, 3, 8]);
+			await setDevice({
+				cdb: await reload(path),
+				target: "192.0.2.2",
+				group: "lab",
+			});
+			await addDevice({
+				cdb: await reload(path),
+				target: "192.0.2.1",
+				user: "a",
+				force: true,
+			});
+			expect(rowIds(await reload(path))).toEqual([7, 3, 8]);
+		} finally {
+			await cleanup();
+		}
+	});
+
+	test("reads and extends a CDB with more than 255 rows", async () => {
+		const { path, cleanup } = await tempCdb(
+			Array.from({ length: 256 }, (_, index) =>
+				buildWinBoxCdbEntryRecord({
+					rowId: index + 1,
+					target: `host${index + 1}.example.net`,
+				}),
+			),
+		);
+		try {
+			await addDevice({ cdb: await reload(path), target: "192.0.2.3" });
+			const cdb = await reload(path);
+			expect(cdb.entries).toHaveLength(257);
+			expect(cdb.entries.at(-1)).toMatchObject({
+				rowId: 257,
+				target: "192.0.2.3",
+			});
+		} finally {
+			await cleanup();
+		}
+	});
+
+	test("a file WinBox renumbered resolves by address and user, not row id", async () => {
+		const cdb = await loadCdb({
+			cdbFile: fileURLToPath(
+				new URL(
+					"../fixtures/winbox-cdb/encrypted-saved-by-winbox-4.5-test-one.cdb",
+					import.meta.url,
+				),
+			),
+			cdbPassword: "test-one",
+			env: {},
+		});
+		expect(rowIds(cdb)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+		const shown = showDevice({
+			cdb,
+			target: "192.0.2.10",
+			match: "user=second",
+		});
+		expect(shown.data.entry.comment).toBe("same address, second user");
+		expect(Object.keys(shown.data.entry)).not.toContain("recordType");
+	});
+});
+
 function dupTargetRecords(): readonly WinBoxCdbRecord[] {
 	return [
 		buildWinBoxCdbEntryRecord({
-			recordType: winBoxCdbRecordType.ipAdmin,
+			rowId: 1,
 			target: "2001:db8::5",
 			user: "admin-ip",
 			password: "secret",
 			group: "prod",
 		}),
 		buildWinBoxCdbEntryRecord({
-			recordType: winBoxCdbRecordType.ipUser,
+			rowId: 1,
 			target: "2001:db8::5",
 			user: "ops-ip",
 			password: "ops-pw",
@@ -662,63 +737,63 @@ describe("showDevice --match disambiguation", () => {
 			const matches = (error.context?.["matches"] ?? []) as Array<{
 				cdbRecordIndex: number;
 				target: string;
-				recordType: number;
+				user: string;
 			}>;
-			expect(matches).toHaveLength(2);
-			expect(matches.map((entry) => entry.recordType).sort()).toEqual([
-				winBoxCdbRecordType.ipAdmin,
-				winBoxCdbRecordType.ipUser,
+			expect(matches).toEqual([
+				{ cdbRecordIndex: 0, target: "2001:db8::5", user: "admin-ip" },
+				{ cdbRecordIndex: 1, target: "2001:db8::5", user: "ops-ip" },
 			]);
 		} finally {
 			await cleanup();
 		}
 	});
 
-	test("--match selects the entry with the named record type", async () => {
+	test("--match selects the entry with the named user", async () => {
 		const { path, cleanup } = await tempCdb(dupTargetRecords());
 		try {
 			const cdb = await reload(path);
 			const result = showDevice({
 				cdb,
 				target: "2001:db8::5",
-				match: "ipUser",
+				match: "user=ops-ip",
 			});
 			expect(result.ok).toBe(true);
-			expect(result.data.entry.recordType).toBe(winBoxCdbRecordType.ipUser);
 			expect(result.data.entry.user).toBe("ops-ip");
 			expect(result.meta.target.resolvedTarget).toBe("2001:db8::5");
 
 			const admin = showDevice({
 				cdb,
 				target: "2001:db8::5",
-				match: "ipAdmin",
+				match: "user=admin-ip",
 			});
-			expect(admin.data.entry.recordType).toBe(winBoxCdbRecordType.ipAdmin);
 			expect(admin.data.entry.user).toBe("admin-ip");
 		} finally {
 			await cleanup();
 		}
 	});
 
-	test("--match with an unknown record type errors with input/invalid-match", async () => {
+	test("--match with a bare token or a record type errors with input/invalid-match", async () => {
 		const { path, cleanup } = await tempCdb(dupTargetRecords());
 		try {
 			const cdb = await reload(path);
-			const error = await catchError(async () =>
-				showDevice({ cdb, target: "2001:db8::5", match: "bogus" }),
-			);
-			expect(error.code).toBe("input/invalid-match");
+			for (const match of ["bogus", "ipAdmin", "macTarget"]) {
+				const error = await catchError(async () =>
+					showDevice({ cdb, target: "2001:db8::5", match }),
+				);
+				expect(error.code).toBe("input/invalid-match");
+				expect(error.remediation).toContain("--match user=<name>");
+			}
 		} finally {
 			await cleanup();
 		}
 	});
 
-	test("--match for an absent record type errors with identity/no-match", async () => {
+	test("--match for an absent user errors with identity/no-match", async () => {
 		const { path, cleanup } = await tempCdb(dupTargetRecords());
 		try {
 			const cdb = await reload(path);
 			const error = await catchError(async () =>
-				showDevice({ cdb, target: "2001:db8::5", match: "macTarget" }),
+				showDevice({ cdb, target: "2001:db8::5", match: "user=nobody" }),
 			);
 			expect(error.code).toBe("identity/no-match");
 		} finally {
@@ -732,14 +807,14 @@ describe("showDevice --match disambiguation", () => {
 function lookupKeyRecords(): WinBoxCdbRecord[] {
 	return [
 		buildWinBoxCdbEntryRecord({
-			recordType: winBoxCdbRecordType.ipAdmin,
+			rowId: 1,
 			target: "192.0.2.50",
 			user: "admin",
 			password: "secret",
 			comment: "edge site identity=edge1 mac=AA:BB:CC:DD:EE:11",
 		}),
 		buildWinBoxCdbEntryRecord({
-			recordType: winBoxCdbRecordType.macTarget,
+			rowId: 1,
 			target: "AA:BB:CC:DD:EE:22",
 			user: "l2",
 			comment: "identity=edge2 ip=192.0.2.51",
@@ -854,7 +929,7 @@ describe("listDevices lookup-key projection (#378)", () => {
 				listDevices({ cdb }),
 				"text",
 			).split("\n");
-			expect(header).toBe("INDEX\tTARGET\tIDENTITY\tTYPE\tUSER\tGROUP");
+			expect(header).toBe("INDEX\tTARGET\tIDENTITY\tUSER\tGROUP");
 			expect(first?.split("\t").slice(0, 3)).toEqual([
 				"0",
 				"192.0.2.50",
@@ -872,14 +947,14 @@ describe("listDevices lookup-key projection (#378)", () => {
 function duplicateIdentityRecords(): WinBoxCdbRecord[] {
 	return [
 		buildWinBoxCdbEntryRecord({
-			recordType: winBoxCdbRecordType.ipAdmin,
+			rowId: 1,
 			target: "10.0.0.1",
 			user: "admin",
 			password: "a",
 			comment: "identity=dup",
 		}),
 		buildWinBoxCdbEntryRecord({
-			recordType: winBoxCdbRecordType.ipUser,
+			rowId: 1,
 			target: "10.0.0.2",
 			user: "ops",
 			password: "b",
@@ -976,7 +1051,7 @@ describe("devices tips", () => {
 	test("show emits tip/credentials-missing for a passwordless record", async () => {
 		const { path, cleanup } = await tempCdb([
 			buildWinBoxCdbEntryRecord({
-				recordType: winBoxCdbRecordType.macTarget,
+				rowId: 1,
 				target: "AA:BB:CC:DD:EE:01",
 				user: "mac-only",
 				savedPassword: false,
@@ -996,13 +1071,13 @@ describe("devices tips", () => {
 	test("a __default__ record suppresses the credentials-missing tip", async () => {
 		const { path, cleanup } = await tempCdb([
 			buildWinBoxCdbEntryRecord({
-				recordType: winBoxCdbRecordType.ipAdmin,
+				rowId: 1,
 				target: "__default__",
 				user: "fallback",
 				password: "fallback-pw",
 			}),
 			buildWinBoxCdbEntryRecord({
-				recordType: winBoxCdbRecordType.macTarget,
+				rowId: 1,
 				target: "AA:BB:CC:DD:EE:02",
 				user: "mac-only",
 				savedPassword: false,

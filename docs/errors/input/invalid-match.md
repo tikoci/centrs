@@ -14,10 +14,10 @@ router was contacted.
 
 - `user=<name>`: the record with that user.
 - `target=<address>`: the record with that target.
-- A record type: `ipAdmin`, `ipUser`, `macTarget` and the other names in
-  `remediation`.
 
-Any other `key=` is refused. To select devices by a property, use `--where`
+Any other `key=` is refused. So are the record types (`ipAdmin`, `macTarget`
+and so on) that centrs took before 0.2.0: they matched WinBox's row number,
+which could pick the wrong record. To select devices by a property, use `--where`
 on a fan-out instead.
 
 ## Related

@@ -20,7 +20,6 @@ import {
 	type LoadedCdb,
 	listDevices,
 	listGroups,
-	recordTypeFromName,
 	removeDevice,
 	retryOnCdbConflict,
 	setDevice,
@@ -441,10 +440,6 @@ export const devicesInputShape = {
 		.describe(
 			"CDB base comment for op=add; op=set edits the comment via updates.",
 		),
-	recordType: z
-		.string()
-		.optional()
-		.describe("CDB record type for op=add, e.g. ipAdmin or macTarget."),
 	savedPassword: z
 		.boolean()
 		.optional()
@@ -566,23 +561,6 @@ function parseMcpWhereClauses(
 	});
 }
 
-function resolveRecordType(recordType: string | undefined): number | undefined {
-	if (recordType === undefined) {
-		return undefined;
-	}
-	const resolved = recordTypeFromName(recordType);
-	if (resolved !== undefined) {
-		return resolved;
-	}
-	throw new CentrsError({
-		code: "input/invalid-command",
-		summary: `Unknown CDB recordType "${recordType}".`,
-		remediation:
-			"Use a WinBox CDB record type name such as ipAdmin, ipUser, or macTarget.",
-		context: { recordType },
-	});
-}
-
 /** Inspect or mutate the CDB device registry — the allowlist itself. */
 export async function handleDevices(
 	args: DevicesArgs,
@@ -652,7 +630,6 @@ export async function handleDevices(
 						addDevice({
 							cdb: snapshot,
 							target,
-							recordType: resolveRecordType(args.recordType),
 							user: args.user,
 							password: args.password,
 							group: args.group,

@@ -13,7 +13,6 @@ import {
 import {
 	buildWinBoxCdbEntryRecord,
 	encodeOpenWinBoxCdb,
-	winBoxCdbRecordType,
 } from "../../src/data/winbox-cdb.ts";
 import { CentrsError } from "../../src/errors.ts";
 
@@ -106,19 +105,19 @@ describe("buildTargetSelectionTips", () => {
 	test("populated registry lists saved handles (identity over target)", async () => {
 		const { path, cleanup } = await cdbFile([
 			buildWinBoxCdbEntryRecord({
-				recordType: winBoxCdbRecordType.ipAdmin,
+				rowId: 1,
 				target: "192.0.2.10",
 				user: "admin",
 				comment: "identity=edge-router",
 			}),
 			buildWinBoxCdbEntryRecord({
-				recordType: winBoxCdbRecordType.ipAdmin,
+				rowId: 1,
 				target: "192.0.2.11",
 				user: "admin",
 			}),
 			// The reserved fallback record must not be offered as a <router>.
 			buildWinBoxCdbEntryRecord({
-				recordType: winBoxCdbRecordType.ipAdmin,
+				rowId: 1,
 				target: "__default__",
 				user: "admin",
 			}),
@@ -141,7 +140,7 @@ describe("buildTargetSelectionTips", () => {
 	test("registry with only reserved fallback record tips toward discover --save", async () => {
 		const { path, cleanup } = await cdbFile([
 			buildWinBoxCdbEntryRecord({
-				recordType: winBoxCdbRecordType.ipAdmin,
+				rowId: 1,
 				target: "__default__",
 				user: "admin",
 			}),

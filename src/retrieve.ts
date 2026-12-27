@@ -114,7 +114,7 @@ export interface RetrieveRequest {
 	cdbPasswordFile?: string;
 	/**
 	 * `--match` selector for a `<router>` several CDB records share
-	 * (`user=<name>`, `target=<addr>`, or a record type): the same selector
+	 * (`user=<name>` or `target=<addr>`): the same selector
 	 * `devices show --match` takes. Single-target only (#583).
 	 */
 	match?: string;

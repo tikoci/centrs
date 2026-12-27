@@ -6,8 +6,7 @@ which one you meant. Nothing was changed, and no router was contacted.
 ## Context
 
 - `target`: the `<router>` string.
-- `matches`: each candidate's `cdbRecordIndex`, `target`, `user` and
-  `recordType`.
+- `matches`: each candidate's `cdbRecordIndex`, `target` and `user`.
 
 ## Typical triggers
 
@@ -19,8 +18,8 @@ which one you meant. Nothing was changed, and no router was contacted.
 
 ## Fix
 
-- On a single target, pick one record with `--match`: `--match user=<name>`,
-  `--match target=<addr>`, or a record type (`--match ipAdmin`).
+- On a single target, pick one record with `--match`: `--match user=<name>`
+  or `--match target=<addr>`.
 - In a fan-out, `--match` is refused. Run that target on its own with
   `--match`, or select it with `--group` or `--where`.
 - Over MCP, which has no `--match`, pass one candidate's address from

@@ -13,7 +13,6 @@ import { runCli } from "../../src/cli.ts";
 import {
 	buildWinBoxCdbEntryRecord,
 	encodeOpenWinBoxCdb,
-	winBoxCdbRecordType,
 } from "../../src/data/winbox-cdb.ts";
 import {
 	isChrIntegrationEnabled,
@@ -70,7 +69,7 @@ describeFast("--match selects a CDB record on CHR (#583)", () => {
 		);
 		const record = (user: string, password: string) =>
 			buildWinBoxCdbEntryRecord({
-				recordType: winBoxCdbRecordType.ipAdmin,
+				rowId: 1,
 				target: chr.restUrl,
 				user,
 				password,

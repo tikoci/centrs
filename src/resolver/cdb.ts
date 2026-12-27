@@ -181,8 +181,7 @@ export interface CdbResolveInput {
 	cdbPassword?: string;
 	cdbPasswordFile?: string;
 	/**
-	 * `--match` record selector (`user=<name>`, `target=<addr>`, or a record
-	 * type such as `ipUser`) for a `<router>` several CDB records share — the
+	 * `--match` record selector (`user=<name>` or `target=<addr>`) for a `<router>` several CDB records share — the
 	 * same selector `devices show --match` takes (#583). Given a `match`, the
 	 * call must resolve a CDB record: no CDB, a literal host, or a
 	 * `__default__`-only fallback fails `identity/no-match` instead of

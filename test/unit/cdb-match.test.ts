@@ -12,7 +12,6 @@ import { runCli } from "../../src/cli.ts";
 import {
 	buildWinBoxCdbEntryRecord,
 	encodeOpenWinBoxCdb,
-	winBoxCdbRecordType,
 } from "../../src/data/winbox-cdb.ts";
 import { CentrsError } from "../../src/errors.ts";
 import {
@@ -33,7 +32,7 @@ beforeAll(async () => {
 	cdbFile = join(dir, "two-users.cdb");
 	const record = (user: string, password: string) =>
 		buildWinBoxCdbEntryRecord({
-			recordType: winBoxCdbRecordType.ipAdmin,
+			rowId: 1,
 			target: TARGET,
 			user,
 			password,
@@ -136,7 +135,7 @@ test("MA4. a __default__-only fallback does not satisfy --match", async () => {
 		defaultOnly,
 		encodeOpenWinBoxCdb([
 			buildWinBoxCdbEntryRecord({
-				recordType: winBoxCdbRecordType.ipAdmin,
+				rowId: 1,
 				target: "__default__",
 				user: "bob",
 				password: "fallback",

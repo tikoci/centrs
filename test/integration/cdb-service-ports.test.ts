@@ -17,7 +17,6 @@ import { runCli } from "../../src/cli.ts";
 import {
 	buildWinBoxCdbEntryRecord,
 	encodeOpenWinBoxCdb,
-	winBoxCdbRecordType,
 } from "../../src/data/winbox-cdb.ts";
 import {
 	isChrIntegrationEnabled,
@@ -119,7 +118,7 @@ describeFast("CDB per-service port keys on CHR (#618)", () => {
 			cdbFile,
 			encodeOpenWinBoxCdb([
 				buildWinBoxCdbEntryRecord({
-					recordType: winBoxCdbRecordType.ipAdmin,
+					rowId: 1,
 					target: "127.0.0.1",
 					user: auth.username,
 					password: auth.password,

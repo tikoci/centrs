@@ -28,7 +28,7 @@ mutated in place. `$CDB` is the per-test path.
 centrs devices list --cdb-file $CDB
 ```
 
-Envelope: `ok: true`, `data` is an array of `{ target, recordType, group?,
+Envelope: `ok: true`, `data` is an array of `{ target, group?,
 user, identity?, mac?, ip?, sources }` — the lookup keys appear only when the
 record's comment sets them. No `meta.timing.request`.
 
@@ -64,7 +64,7 @@ centrs devices show 192.0.2.5 --cdb-file $CDB
 ### 5. Show ambiguous target (non-TTY)
 
 The CDB holds two entries with the same `target` (`2001:db8::5`) — the same
-host saved once as an `ipAdmin` record and once as an `ipUser` record. With no
+host saved under two users. With no
 disambiguator and no interactive prompt available, `show` refuses to guess.
 
 ```bash
@@ -72,20 +72,20 @@ centrs devices show 2001:db8::5 --cdb-file $CDB </dev/null
 ```
 
 `identity/ambiguous`. `error.context.matches` is an array of
-`{ cdbRecordIndex, target, recordType }`, one per colliding entry.
+`{ cdbRecordIndex, target, user }`, one per colliding entry.
 
 ### 6. Show with --match disambiguation
 
-`--match <record-type>` selects among duplicate targets by record type (one of
-the `winBoxCdbRecordType` names: `ipAdmin`, `ipUser`, `macTarget`, …).
+`--match user=<name>` selects among records that share a target.
 
 ```bash
-centrs devices show 2001:db8::5 --cdb-file $CDB --match ipUser
+centrs devices show 2001:db8::5 --cdb-file $CDB --match user=ops-ip
 ```
 
-`ok: true`. The returned entry is the `ipUser` record; `meta.target.resolvedTarget`
-is `2001:db8::5`. A `--match` token that names no colliding entry errors with
-`identity/no-match`; an unknown record-type token errors with `input/invalid-match`.
+`ok: true`. The returned entry is the `ops-ip` record; `meta.target.resolvedTarget`
+is `2001:db8::5`. A `--match` that fits no colliding entry errors with
+`identity/no-match`; anything but `user=` or `target=` errors with
+`input/invalid-match`.
 
 ### 7. Show --explain dumps raw record
 
@@ -113,11 +113,11 @@ centrs devices groups --cdb-file $CDB
 centrs devices groups --cdb-file $CDB --members
 ```
 
-`data` is an array of `{ group, members: [{ target, recordType }] }`.
+`data` is an array of `{ group, members: [{ target, user }] }`.
 
 ## add
 
-### 10. Add an ipAdmin entry
+### 10. Add an entry
 
 ```bash
 centrs devices add 198.51.100.10 --user admin --password secret \
@@ -348,8 +348,8 @@ centrs devices list --cdb-file $CDB --group discovered
 `<router>` resolves against the `target` field **and** the `identity=` / `mac=` /
 `ip=` comment lookup keys (see `README.md`, Identity model). MAC values compare
 case- and separator-insensitively. These run against a dedicated lookup fixture
-(`$CDB_LOOKUP`): one `ipAdmin` record `192.0.2.60` with
-`comment="identity=edge1 mac=AA:BB:CC:DD:EE:11"`, and one `macTarget` record
+(`$CDB_LOOKUP`): one record `192.0.2.60` with
+`comment="identity=edge1 mac=AA:BB:CC:DD:EE:11"`, and one
 `AA:BB:CC:DD:EE:22` with `comment="identity=edge2 ip=192.0.2.61"`.
 
 ### 32. Resolve by the identity= lookup key
@@ -394,8 +394,8 @@ centrs devices show dup --cdb-file $CDB_DUP_IDENTITY </dev/null
 centrs devices show dup --match user=ops --cdb-file $CDB_DUP_IDENTITY
 ```
 
-`ok: true`; selects the `ops` record. `--match target=<addr>` and
-`--match <record-type>` are the other selectors.
+`ok: true`; selects the `ops` record. `--match target=<addr>` is the
+other selector.
 
 ## (target, user) identity
 

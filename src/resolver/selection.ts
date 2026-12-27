@@ -328,7 +328,7 @@ export function expandLoadedSelection(
 				throw new CentrsError({
 					code: error.code,
 					summary: error.summary,
-					remediation: `In a fan-out each positional must name one CDB record. Run "${positional}" on its own with --match user=<name>, --match target=<addr>, or --match <record-type>, or select the records with --group / --where instead.`,
+					remediation: `In a fan-out each positional must name one CDB record. Run "${positional}" on its own with --match user=<name> or --match target=<addr>, or select the records with --group / --where instead.`,
 					context: error.context,
 					cause: error,
 				});

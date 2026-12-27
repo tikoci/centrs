@@ -7,6 +7,7 @@ import {
 	decryptWinBoxCdb,
 	encodeOpenWinBoxCdb,
 	encryptWinBoxCdb,
+	nextWinBoxCdbRowId,
 	parseWinBoxCdb,
 	parseWinBoxCdbRecord,
 	WINBOX_CDB_ENCRYPTED_SALT_LENGTH,
@@ -15,7 +16,6 @@ import {
 	type WinBoxCdbRecord,
 	WinBoxCdbWrongPasswordError,
 	winBoxCdbParseErrorContext,
-	winBoxCdbRecordType,
 } from "../../src/data/winbox-cdb.ts";
 
 // cspell:ignore nosaved owne mygroup mycomment nopassword
@@ -53,6 +53,27 @@ describe("WinBox CDB", () => {
 			throw new Error("Expected min.cdb to parse as an open WinBox CDB.");
 		}
 		expect(file.records).toHaveLength(0);
+	});
+
+	test("reads and writes row ids wider than one byte", () => {
+		for (const rowId of [0, 255, 256, 0xffff_ffff]) {
+			const bytes = encodeOpenWinBoxCdb([
+				buildWinBoxCdbEntryRecord({ rowId, target: "192.0.2.1" }),
+			]);
+			const file = parseWinBoxCdb(bytes);
+			if (file.mode !== "open") throw new Error("Expected an open CDB.");
+			const [entry] = decodeWinBoxCdbEntries(file);
+			expect(entry).toMatchObject({ rowId, target: "192.0.2.1" });
+			expect(encodeOpenWinBoxCdb(file.records)).toEqual(bytes);
+		}
+	});
+
+	test("the next row id is one no record uses", () => {
+		const rows = (...ids: number[]) => ids.map((rowId) => ({ rowId }));
+		expect(nextWinBoxCdbRowId([])).toBe(1);
+		expect(nextWinBoxCdbRowId(rows(5, 5, 2))).toBe(6);
+		expect(nextWinBoxCdbRowId(rows(255))).toBe(256);
+		expect(nextWinBoxCdbRowId(rows(1, 0xffff_ffff))).toBe(2);
 	});
 
 	test("detects encrypted files without pretending to decode them", () => {
@@ -95,7 +116,7 @@ describe("WinBox CDB", () => {
 		if (!entry) {
 			throw new Error("Expected representative fixture to contain one entry.");
 		}
-		expect(entry.recordType).toBe(winBoxCdbRecordType.ipUser);
+		expect(entry.rowId).toBe(6);
 		expect(entry.target).toBe("192.0.2.1");
 		expect(entry.user).toBe("user");
 		expect(entry.password).toBe("123");
@@ -120,7 +141,7 @@ describe("WinBox CDB", () => {
 
 	test("builds a new open CDB record and preserves its modeled fields", () => {
 		const record = buildWinBoxCdbEntryRecord({
-			recordType: winBoxCdbRecordType.ipUser,
+			rowId: 1,
 			target: "198.51.100.10",
 			user: "writer",
 			password: "secret",
@@ -139,7 +160,7 @@ describe("WinBox CDB", () => {
 		if (!entry) {
 			throw new Error("Expected generated file to contain one entry.");
 		}
-		expect(entry.recordType).toBe(winBoxCdbRecordType.ipUser);
+		expect(entry.rowId).toBe(1);
 		expect(entry.target).toBe("198.51.100.10");
 		expect(entry.user).toBe("writer");
 		expect(entry.password).toBe("secret");
@@ -153,7 +174,7 @@ describe("WinBox CDB", () => {
 
 	test("keeps known extra fields like session and preserves unknown string fields", () => {
 		const record = buildWinBoxCdbEntryRecord({
-			recordType: winBoxCdbRecordType.ipUser,
+			rowId: 1,
 			target: "203.0.113.50",
 			user: "extra",
 			session: "session-01",
@@ -180,7 +201,7 @@ describe("WinBox CDB", () => {
 	test("supports both short and long string encodings", () => {
 		const comment255 = "x".repeat(255);
 		const shortRecord = buildWinBoxCdbEntryRecord({
-			recordType: winBoxCdbRecordType.ipUser,
+			rowId: 1,
 			target: "203.0.113.60",
 			user: "long",
 			comment: comment255,
@@ -202,7 +223,7 @@ describe("WinBox CDB", () => {
 
 		const comment600 = "y".repeat(600);
 		const longRecord = buildWinBoxCdbEntryRecord({
-			recordType: winBoxCdbRecordType.ipUser,
+			rowId: 1,
 			target: "203.0.113.61",
 			user: "longer",
 			comment: comment600,
@@ -226,7 +247,7 @@ describe("WinBox CDB", () => {
 		expect(() =>
 			encodeOpenWinBoxCdb([
 				buildWinBoxCdbEntryRecord({
-					recordType: winBoxCdbRecordType.ipAdmin,
+					rowId: 1,
 					target: "203.0.113.62",
 					user: "too-long",
 					comment: "z".repeat(65536),

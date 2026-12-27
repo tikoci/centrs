@@ -186,7 +186,7 @@ export const transferCommand: CliCommandMetadata = {
 		},
 		{
 			flag: "--match",
-			valueName: "<user=name|target=addr|record-type>",
+			valueName: "<user=name|target=addr>",
 			description:
 				"Pick one of several CDB records saved for <router> (as `devices show --match`); single target only.",
 		},

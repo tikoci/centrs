@@ -78,17 +78,16 @@ or a MAC. On MCP every target must still be registered
 ### Ambiguity
 
 Because identity is `(target, user)`, one address legitimately maps to several
-records — the same host saved under two users, or `ipAdmin` + `ipUser` for one
-host. That is not an error in itself; it only becomes ambiguous when `<router>`
+records — the same host saved under two users. That is not an error in itself; it only becomes ambiguous when `<router>`
 alone cannot pick one (the caller named an address that several records share,
 or a duplicated `identity=`):
 
 - **TTY:** centrs prompts interactively, listing the matches and asking which
   to use.
 - **Non-TTY:** centrs errors with `identity/ambiguous`. The error envelope
-  lists all matching entries (by `cdbRecordIndex`, `target`, `user`, and
-  `recordType`). The caller pins the choice with `--match` by `user`
-  (`--match user=admin`), by record-type (`--match ipUser`), or by exact target.
+  lists all matching entries (by `cdbRecordIndex`, `target`, and
+  `user`). The caller pins the choice with `--match user=<name>` or
+  `--match target=<addr>`.
   `--match` takes the same selector on `devices show`/`set`/`remove` and on
   every command that resolves a `<router>` from the CDB: `retrieve`,
   `execute`, `api`, `transfer`, `terminal` and `btest client` (#583). It is a
@@ -395,7 +394,6 @@ centrs devices discover [--timeout 15s] [--group G]      # designed, not impleme
 centrs devices add <target> [--user U] [--password P|--password-stdin] [--group G]
                              [--profile P|--profile-none|--profile-own]
                              [--session S] [--comment "text k=v"]
-                             [--record-type ipAdmin|ipUser|macTarget|...]
                              [--gps lat,lon[,altitude[,altitude-type]]]
                              [--lat D] [--lon D] [--altitude M] [--altitude-type MSL|AGL]
                              [--show-password]
@@ -445,7 +443,7 @@ is no `update`.
   (and `centrs.env`'s) directory that did not exist is created `0700`
   whatever the umask: 0000 under RouterOS `/container/shell`, or one that
   clears owner bits. An existing directory keeps its mode.
-- `list` (alias `print`) shows resolved targets, their record type, group, and
+- `list` (alias `print`) shows resolved targets, their group, and
   a one-line provenance summary. Each row carries the `identity=`/`mac=`/`ip=`
   lookup keys it resolves by (when set), so one call maps names to records. No
   network IO. `--where attr=value`
@@ -733,6 +731,19 @@ not one landing between the check and the rename, and it cannot stop a running
 WinBox from later saving its in-memory address list over the file. This matters
 only when WinBox is pointed at the same file centrs uses. Close WinBox before
 mutating that file with centrs.
+
+### Row numbers
+
+Each record carries a number that centrs called a record type (`ipAdmin`,
+`macTarget`, …) before 0.2.0. It is WinBox's row id, M2 key `0xfe0001`: WinBox
+4.5 renumbered a file 1 to n when it saved it (#734). So:
+
+- Nothing selects or labels a record by it. An address is a MAC, IP or name by
+  its own form.
+- `set` and `add --force` keep a record's number; `add` takes one past the
+  highest in the file.
+- It is one byte up to 255 and 32 bits above that. Files that centrs wrote
+  before 0.2.0 repeat numbers; WinBox 4.5 opens them and renumbers them on save.
 
 ### Unknown CDB fields
 
