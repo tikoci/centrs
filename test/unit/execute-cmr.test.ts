@@ -431,6 +431,39 @@ describe("execute --cmr: selection and binding", () => {
 		});
 	});
 
+	test("a login refused only at dispatch is a definite refusal for that member, not an unknown outcome", async () => {
+		const f = fake({
+			inventory: [[CTL, C1]],
+			dispatch: {
+				"*2": {
+					selected: true,
+					sent: true,
+					error: new CentrsError({
+						code: "routeros/permission-denied",
+						summary: "x",
+						context: { detail: "not enough permissions (9)" },
+					}),
+				},
+			},
+		});
+		const envelope = await runFake(f, {
+			command: '/system/note/set note="x"',
+			yes: true,
+			username: "agent",
+		});
+		expect(codes(envelope)).toEqual(["ok", "routeros/permission-denied"]);
+		expect(envelope.meta.operation?.cmr.dispatched).toBe(1);
+		const target = envelope.data.targets[1];
+		expect(target).toMatchObject({
+			error: {
+				context: { username: "agent", identity: "c1", dispatched: false },
+			},
+		});
+		expect(target?.ok === false && target.error.summary).toContain(
+			"was not sent to c1",
+		);
+	});
+
 	// The two ways a missing `/cmr/device` arrives (7.24.5 CHR, no `cmr` package).
 	const missingMenu: Array<[string, CentrsError]> = [
 		[

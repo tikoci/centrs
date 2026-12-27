@@ -334,9 +334,7 @@ export async function executeCmr(
 				preflight[index]?.row === undefined,
 		);
 		if (unknownMembership.length > 0) {
-			const refused = preflight.find(
-				(outcome) => outcome?.error?.code === "routeros/permission-denied",
-			)?.error;
+			const refused = preflight.find(isRefusedLogin)?.error;
 			if (refused) throw cmrLoginRefused(refused, resolved.auth.username);
 			throw new CentrsError({
 				code: "cmr/selection-incomplete",
@@ -460,6 +458,16 @@ export async function executeCmr(
 					},
 					signal,
 				);
+				// The login lost a policy after preflight: refused, not unknown.
+				if (outcome.error && isRefusedLogin(outcome)) {
+					return unsent(
+						cmrLoginRefused(
+							outcome.error,
+							resolved.auth.username,
+							member.device,
+						),
+					);
+				}
 				return { member, outcome };
 			},
 		);
@@ -896,6 +904,17 @@ function internalUndecided(): CentrsError {
 		remediation:
 			"This is a centrs bug; report it with the command and labels used.",
 	});
+}
+
+/**
+ * RouterOS refused the `run-script` call itself for lack of permission, so no
+ * client got the script. A client that refuses a statement answers with a row.
+ */
+function isRefusedLogin(outcome: CmrScriptOutcome): boolean {
+	return (
+		outcome.row === undefined &&
+		outcome.error?.code === "routeros/permission-denied"
+	);
 }
 
 function isNoDevicesSelected(error: unknown): boolean {

@@ -17,8 +17,9 @@ the diagnostic, is in `context.output`.
 works.
 
 The manual says a script has only the `read`, `write`, `test` and `reboot`
-policies, so `/user/add` or `/tool/sniffer/start` should be refused too. On
-those builds they run.
+policies, so `/user/add` should be refused too. On those builds it runs. On
+7.26rc2 `/tool/sniffer/start` also returned success; whether the sniffer ran
+was not checked.
 
 ## Fix
 
