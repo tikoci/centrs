@@ -87,7 +87,9 @@ or a duplicated `identity=`):
 - **Non-TTY:** centrs errors with `identity/ambiguous`. The error envelope
   lists all matching entries (by `cdbRecordIndex`, `target`, and
   `user`). The caller pins the choice with `--match user=<name>` or
-  `--match target=<addr>`.
+  `--match target=<addr>`, which must leave exactly one record: `target=` does
+  not separate two users on one address. Records that share both target and
+  user can only be told apart in WinBox.
   `--match` takes the same selector on `devices show`/`set`/`remove` and on
   every command that resolves a `<router>` from the CDB: `retrieve`,
   `execute`, `api`, `transfer`, `terminal` and `btest client` (#583). It is a
@@ -471,8 +473,8 @@ is no `update`.
   (`--user`, `--password`, `--group`, `--profile[-none|-own]`, `--session`);
   comment lookup/override keys change via `k=v` positionals. The positional
   target and optional `--match` select the record. Against a missing target
-  it errors `cdb/not-found-target`; a `--user` the target is already saved
-  under is `cdb/already-exists`. Writing
+  it errors `cdb/not-found-target`; a `--user` that another record for the
+  target already has is `cdb/already-exists`. Writing
   a first-class field name as a `k=v` positional (e.g. `user=x`) stays refused
   with `cdb/reserved-key` — the flag is the only path. Unknown comment keys warn
   (`cdb/unknown-option`), or error under `--strict`. Deleting an unknown key
@@ -741,9 +743,11 @@ Each record carries a number that centrs called a record type (`ipAdmin`,
 
 - Nothing selects or labels a record by it. An address is a MAC, IP or name by
   its own form.
-- `set` and `add --force` keep a record's number; `add` takes one past the
-  highest in the file.
-- It is one byte up to 255 and 32 bits above that. Files that centrs wrote
+- `set` and `add --force` keep a record's number; `add` takes the lowest number
+  the file does not use.
+- It is one byte up to 255 and 32 bits above that. centrs before 0.2.0 cannot
+  read a file that holds a 32-bit number, so upgrade every centrs that shares a
+  CDB before it grows past 255 rows. Files that centrs wrote
   before 0.2.0 repeat numbers; WinBox 4.5 opens them and renumbers them on save.
 
 ### Unknown CDB fields

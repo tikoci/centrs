@@ -603,14 +603,15 @@ export function buildWinBoxCdbEntryRecord(
 	};
 }
 
-/** A row number no record in `entries` uses: one past the highest. */
+/**
+ * The lowest row number, from 1, that no record in `entries` uses. Filling gaps
+ * keeps a file on one-byte ids, all that centrs before 0.2.0 can read, until it
+ * holds more than 255 rows.
+ */
 export function nextWinBoxCdbRowId(
 	entries: readonly Pick<WinBoxCdbEntry, "rowId">[],
 ): number {
 	const used = new Set(entries.map((entry) => entry.rowId));
-	let highest = 0;
-	for (const id of used) highest = Math.max(highest, id);
-	if (highest < 0xffff_ffff) return highest + 1;
 	let id = 1;
 	while (used.has(id)) id += 1;
 	return id;

@@ -104,9 +104,11 @@ describe("WinBox CDB", () => {
 	test("the next row id is one no record uses", () => {
 		const rows = (...ids: number[]) => ids.map((rowId) => ({ rowId }));
 		expect(nextWinBoxCdbRowId([])).toBe(1);
-		expect(nextWinBoxCdbRowId(rows(5, 5, 2))).toBe(6);
-		expect(nextWinBoxCdbRowId(rows(255))).toBe(256);
+		expect(nextWinBoxCdbRowId(rows(1, 1, 2, 5))).toBe(3);
+		expect(nextWinBoxCdbRowId(rows(255))).toBe(1);
 		expect(nextWinBoxCdbRowId(rows(1, 0xffff_ffff))).toBe(2);
+		const full = Array.from({ length: 255 }, (_, index) => index + 1);
+		expect(nextWinBoxCdbRowId(rows(...full))).toBe(256);
 	});
 
 	test("detects encrypted files without pretending to decode them", () => {

@@ -29,6 +29,7 @@
 
 import { WINBOX_CDB_ABSENT_REVISION } from "../data/winbox-cdb-lock.ts";
 import {
+	IDENTICAL_RECORDS_REMEDIATION,
 	type LoadedCdb,
 	loadCdb,
 	lookupDeviceRecord,
@@ -323,8 +324,13 @@ export function expandLoadedSelection(
 				continue;
 			}
 			// The devices remediation names `--match`, which a fan-out refuses
-			// (it picks one record for one `<router>`, #583).
-			if (error instanceof CentrsError && error.code === "identity/ambiguous") {
+			// (it picks one record for one `<router>`, #583). For records only WinBox
+			// can separate, it already says so.
+			if (
+				error instanceof CentrsError &&
+				error.code === "identity/ambiguous" &&
+				error.remediation !== IDENTICAL_RECORDS_REMEDIATION
+			) {
 				throw new CentrsError({
 					code: error.code,
 					summary: error.summary,

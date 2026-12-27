@@ -23,7 +23,9 @@ target and user already exists. Nothing was written.
   `--user`. Each later command then needs `--match user=<name>` to pick one,
   or it fails as [`identity/ambiguous`](../identity/ambiguous.md).
 - From `set --user`: that user already has a record for this target. Edit that
-  record with `--match user=<name>`, or remove one of the two first.
+  record with `--match user=<name>`, or remove one of the two first. If the
+  file already holds several records with that target and user, `--match` cannot
+  separate them: edit or delete the extra ones in WinBox.
 
 ## Related
 

@@ -33,6 +33,7 @@ import {
 import { CentrsError } from "../../src/errors.ts";
 import { parseCommentKv } from "../../src/resolver/comment-kv.ts";
 import { runCliCaptured } from "./cli-capture.ts";
+import { HERMETIC_ENV } from "./hermetic-env.ts";
 
 // cspell:ignore neteng rawtail keepme
 
@@ -652,7 +653,7 @@ describe("CDB row ids", () => {
 		]);
 		try {
 			await addDevice({ cdb: await reload(path), target: "192.0.2.3" });
-			expect(rowIds(await reload(path))).toEqual([7, 3, 8]);
+			expect(rowIds(await reload(path))).toEqual([7, 3, 1]);
 			await setDevice({
 				cdb: await reload(path),
 				target: "192.0.2.2",
@@ -664,7 +665,7 @@ describe("CDB row ids", () => {
 				user: "a",
 				force: true,
 			});
-			expect(rowIds(await reload(path))).toEqual([7, 3, 8]);
+			expect(rowIds(await reload(path))).toEqual([7, 3, 1]);
 		} finally {
 			await cleanup();
 		}
@@ -701,7 +702,7 @@ describe("CDB row ids", () => {
 				),
 			),
 			cdbPassword: "test-one",
-			env: {},
+			env: HERMETIC_ENV,
 		});
 		expect(rowIds(cdb)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
 		const shown = showDevice({
@@ -862,6 +863,19 @@ describe("showDevice --match disambiguation", () => {
 				expect(error.code).toBe("identity/ambiguous");
 				expect(error.remediation).toContain("in WinBox");
 			}
+
+			// Moving a third record onto that pair cannot suggest --match either.
+			await addDevice({ cdb, target: twin.target, user: "other" });
+			const error = await catchError(async () =>
+				setDevice({
+					cdb: await reload(path),
+					target: twin.target,
+					match: "user=other",
+					user: twin.user,
+				}),
+			);
+			expect(error.code).toBe("cdb/already-exists");
+			expect(error.remediation).toContain("in WinBox");
 		} finally {
 			await cleanup();
 		}

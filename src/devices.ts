@@ -970,7 +970,7 @@ interface RouterMatchSelector {
  * (`ipAdmin`, `macTarget`, …) accepted before 0.2.0, which matched WinBox's row
  * number and could pick the wrong record (#734).
  */
-function parseMatchSelector(
+export function parseMatchSelector(
 	match: string,
 	contextTarget: string,
 ): RouterMatchSelector {
@@ -1572,7 +1572,7 @@ function encryptWithFor(cdb: LoadedCdb): { password: string } | undefined {
 }
 
 /** `--match` compares target and user, so it cannot separate these records. */
-const IDENTICAL_RECORDS_REMEDIATION =
+export const IDENTICAL_RECORDS_REMEDIATION =
 	"These records have the same target and user, so --match cannot tell them apart. Delete or edit the extra one in WinBox, then re-run.";
 
 function ambiguousTargetError(
@@ -2036,13 +2036,20 @@ export async function setDevice(
 	const prior = match.entry;
 	if (args.user !== undefined && args.user !== prior.user) {
 		// A second record with this (target, user) could not be selected again.
-		const taken = matchTargetUser(args.cdb.entries, prior.target, args.user)[0];
+		const collisions = matchTargetUser(
+			args.cdb.entries,
+			prior.target,
+			args.user,
+		);
+		const taken = collisions[0];
 		if (taken) {
 			throw new CentrsError({
 				code: "cdb/already-exists",
 				summary: `A CDB entry for target "${prior.target}" under user "${args.user}" already exists.`,
 				remediation:
-					"Edit that entry with `centrs devices set` and --match user=<name>, or remove one of the two first.",
+					collisions.length > 1
+						? IDENTICAL_RECORDS_REMEDIATION
+						: "Edit that entry with `centrs devices set` and --match user=<name>, or remove one of the two first.",
 				context: {
 					target: prior.target,
 					user: args.user,

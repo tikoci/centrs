@@ -34,6 +34,7 @@ import {
 	type LoadedCdb,
 	loadCdb,
 	lookupDeviceRecord,
+	parseMatchSelector,
 	resolveDevicesSettings,
 } from "../devices.ts";
 import { CentrsError } from "../errors.ts";
@@ -210,6 +211,8 @@ export function assertNoMatchInFanout(match: string | undefined): void {
 }
 
 function matchWithoutRecord(input: CdbResolveInput, reason: string): never {
+	// A selector centrs does not take is the first thing to fix.
+	parseMatchSelector(input.match ?? "", input.targetInput ?? "");
 	throw new CentrsError({
 		code: "identity/no-match",
 		summary: `--match "${input.match}" needs a CDB record for "${input.targetInput ?? ""}", but ${reason}.`,

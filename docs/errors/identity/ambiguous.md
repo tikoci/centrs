@@ -20,6 +20,8 @@ which one you meant. Nothing was changed, and no router was contacted.
 
 - On a single target, pick one record with `--match`: `--match user=<name>`
   or `--match target=<addr>`.
+- If a shared `identity=` leaves several records either way, pass one
+  candidate's address as `<router>` and add `--match user=<name>`.
 - In a fan-out, `--match` is refused. Run that target on its own with
   `--match`, or select it with `--group` or `--where`.
 - Over MCP, which has no `--match`, pass one candidate's address from

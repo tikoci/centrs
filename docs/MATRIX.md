@@ -469,6 +469,9 @@ A nit is a small item written in one or two sentences. It is a candidate for
 the next PR in its area, not required scope. Delete the line when the nit is
 done or declined. A nit that needs more explanation is an issue.
 
+- `devices`: records that share both target and user can only be repaired in
+  WinBox. A way to merge or drop exact duplicates in centrs, without selecting
+  by row number, would help where WinBox cannot open the file.
 - `execute`: a lone `print` sent through `execute` could get a tip that
   `retrieve` is the read-only verb a harness can allowlist. Agent sessions do
   this routinely (254 calls on one host), then read `.data.ret`, which is
