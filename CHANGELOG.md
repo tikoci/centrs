@@ -49,8 +49,8 @@ to `@next`; `@latest` stays on 0.1.10.
   `transport/tls-certificate` and suggested `--insecure`, which could not help;
   REST reported `transport/network`. A plaintext connection to a TLS port keeps
   its code and now says which `--via` to use.
-- **REST redirects are refused** (#131) with `transport/network` instead of
-  followed: one could resend a write over plain HTTP. RouterOS never sends one,
+- **REST redirects are refused** (#131) with the new
+  `transport/redirect-refused` instead of followed: one could resend a write over plain HTTP. RouterOS never sends one,
   and a redirect to another origin already lost the login.
 
 ### Changed

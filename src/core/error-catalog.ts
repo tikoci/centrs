@@ -726,6 +726,11 @@ export const errorCatalog: readonly ErrorCatalogEntry[] = [
 		summary: "A network request to the device failed.",
 	},
 	{
+		code: "transport/redirect-refused",
+		summary:
+			"The REST port answered with an HTTP redirect, which centrs does not follow.",
+	},
+	{
 		code: "transport/stream-overflow",
 		summary:
 			"More stream replies were waiting unread than the buffer allows, so centrs ended the stream rather than drop any.",

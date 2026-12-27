@@ -580,6 +580,11 @@ class RestAdapter implements ProtocolAdapter {
 		try {
 			const response = await fetch(url, fetchInit);
 			status = response.status;
+			if (status >= 300 && status <= 399) {
+				// The headers decide it; the body may never end.
+				void response.body?.cancel().catch(() => {});
+				throw this.redirectError(status, path, response.headers);
+			}
 			// A binary reply decodes as a byte string through Buffer's latin1;
 			// WHATWG latin1 is windows-1252 and loses 0x80–0x9f. Errors stay UTF-8
 			// text for the message.
@@ -608,6 +613,30 @@ class RestAdapter implements ProtocolAdapter {
 		}
 	}
 
+	private redirectError(
+		status: number,
+		path: string,
+		headers: Headers,
+	): CentrsError {
+		const { protocol, host, port, baseUrl } = this.config;
+		const location = redirectOrigin(headers, baseUrl);
+		const toHttps =
+			baseUrl.startsWith("http://") && location?.startsWith("https://");
+		return new CentrsError({
+			code: "transport/redirect-refused",
+			summary: `${formatEndpoint(host, port)} answered with a redirect (HTTP ${status}), which centrs does not follow.`,
+			remediation: `RouterOS REST does not redirect, so a proxy or another web server answered. Target the router's own REST service, or fix the proxy.${toHttps ? " If the router serves REST over HTTPS at this address, use `--via https` without `http://` in the target." : ""}`,
+			context: {
+				via: protocol,
+				host,
+				port,
+				path,
+				status,
+				...(location !== undefined ? { location } : {}),
+			},
+		});
+	}
+
 	private mapHttpFailure(
 		status: number,
 		text: string,
@@ -616,23 +645,6 @@ class RestAdapter implements ProtocolAdapter {
 		headers: Headers,
 	): CentrsError {
 		const { protocol, host, port } = this.config;
-		if (status >= 300 && status <= 399) {
-			const location = redirectOrigin(headers, this.config.baseUrl);
-			return new CentrsError({
-				code: "transport/network",
-				summary: `${formatEndpoint(host, port)} answered with a redirect (HTTP ${status}), which centrs does not follow.`,
-				remediation:
-					"RouterOS REST does not redirect, so a proxy or another web server answered. Target the final address directly; if it only moved to HTTPS, use `--via https` without `http://` in the target.",
-				context: {
-					via: protocol,
-					host,
-					port,
-					path,
-					status,
-					...(location !== undefined ? { location } : {}),
-				},
-			});
-		}
 		if (status === 401 || status === 403) {
 			if (!isRouterOsAuthReply(status, data, headers)) {
 				return new CentrsError({
@@ -797,7 +809,7 @@ class RestAdapter implements ProtocolAdapter {
 				code: "transport/network",
 				summary: `${formatEndpoint(host, port)} answered, but not with HTTP.`,
 				remediation:
-					"The port may belong to another service: use `--via https` without `http://` in the target for a `www-ssl` port, or `--via native-api` for an API port.",
+					"The port may belong to another service: use `--via https` without `http://` in the target for a `www-ssl` port, or `--via native-api` for an API port (the `api-ssl` one if a CDB record saves `via=https` or `via=api-ssl`).",
 				context: { via: protocol, host, port, path, ...answered },
 				cause: error,
 			});

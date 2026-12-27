@@ -103,10 +103,16 @@ describe("a write that failed after it was sent says its outcome is unknown (#44
 			port: 0,
 			fetch: () => {
 				reached.push("first");
-				return new Response(null, {
-					status: 307,
-					headers: { Location: `http://127.0.0.1:${next.port}/?token=x` },
-				});
+				// A body that never ends must not turn this into a timeout.
+				return new Response(
+					new ReadableStream({
+						start: (c) => c.enqueue(new Uint8Array([120])),
+					}),
+					{
+						status: 307,
+						headers: { Location: `http://127.0.0.1:${next.port}/?token=x` },
+					},
+				);
 			},
 		});
 		try {
@@ -121,7 +127,7 @@ describe("a write that failed after it was sent says its outcome is unknown (#44
 			expect(write).toMatchObject({
 				ok: false,
 				error: {
-					code: "transport/network",
+					code: "transport/redirect-refused",
 					context: {
 						status: 307,
 						location: `http://127.0.0.1:${next.port}`,
