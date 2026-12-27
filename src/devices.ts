@@ -1571,6 +1571,10 @@ function encryptWithFor(cdb: LoadedCdb): { password: string } | undefined {
 	return { password: cdb.settings.cdbPassword.value };
 }
 
+/** `--match` compares target and user, so it cannot separate these records. */
+const IDENTICAL_RECORDS_REMEDIATION =
+	"These records have the same target and user, so --match cannot tell them apart. Delete or edit the extra one in WinBox, then re-run.";
+
 function ambiguousTargetError(
 	target: string,
 	matches: readonly EntryMatch[],
@@ -1578,8 +1582,7 @@ function ambiguousTargetError(
 	return new CentrsError({
 		code: "identity/ambiguous",
 		summary: `Target "${target}" matches ${matches.length} CDB entries; refusing to mutate an ambiguous target.`,
-		remediation:
-			"Remove the duplicate entry, or narrow the CDB so a single record owns this target.",
+		remediation: IDENTICAL_RECORDS_REMEDIATION,
 		context: {
 			target,
 			matches: matches.map(({ entry, index }) => ({
@@ -2031,6 +2034,23 @@ export async function setDevice(
 ): Promise<DevicesMutationEnvelope> {
 	const match = requireSingleMatch(args.cdb.entries, args.target, args.match);
 	const prior = match.entry;
+	if (args.user !== undefined && args.user !== prior.user) {
+		// A second record with this (target, user) could not be selected again.
+		const taken = matchTargetUser(args.cdb.entries, prior.target, args.user)[0];
+		if (taken) {
+			throw new CentrsError({
+				code: "cdb/already-exists",
+				summary: `A CDB entry for target "${prior.target}" under user "${args.user}" already exists.`,
+				remediation:
+					"Edit that entry with `centrs devices set` and --match user=<name>, or remove one of the two first.",
+				context: {
+					target: prior.target,
+					user: args.user,
+					cdbRecordIndex: taken.index,
+				},
+			});
+		}
+	}
 	const warnings: DevicesWarning[] = [...args.cdb.warnings];
 	const updates = validateCommentKvUpdates(
 		args.updates ?? [],
@@ -2150,6 +2170,9 @@ function requireSingleMatch(
 	router: string,
 	match?: string,
 ): EntryMatch {
+	// Before the lookup, so a bad selector is reported even for an unsaved target.
+	const selector =
+		match === undefined ? undefined : parseMatchSelector(match, router);
 	const matches = matchRouter(entries, router);
 	if (matches.length === 0) {
 		throw new CentrsError({
@@ -2162,8 +2185,7 @@ function requireSingleMatch(
 	}
 
 	let selected = matches;
-	if (match !== undefined) {
-		const selector = parseMatchSelector(match, router);
+	if (selector !== undefined) {
 		selected = applyMatchSelector(matches, selector);
 		if (selected.length === 0) {
 			throw new CentrsError({
@@ -2177,11 +2199,18 @@ function requireSingleMatch(
 	}
 
 	if (selected.length > 1) {
+		const pairs = new Set(
+			selected.map(({ entry }) =>
+				JSON.stringify([canonicalRouterKey(entry.target), entry.user]),
+			),
+		);
 		throw new CentrsError({
 			code: "identity/ambiguous",
 			summary: `"${router}" matches ${selected.length} CDB entries.`,
 			remediation:
-				"Re-run with --match user=<name> or --match target=<addr> to select among the duplicates, or remove the duplicate CDB entry.",
+				pairs.size === 1
+					? IDENTICAL_RECORDS_REMEDIATION
+					: "Re-run with --match user=<name> or --match target=<addr> to select among the duplicates, or remove the duplicate CDB entry.",
 			context: { target: router, matches: describeMatches(selected) },
 		});
 	}

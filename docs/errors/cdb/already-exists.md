@@ -1,11 +1,12 @@
 # `cdb/already-exists`
 
-`devices add` refused: a saved device with that target and user already
-exists. Nothing was written.
+`devices add`, or `devices set --user`, refused: a saved device with that
+target and user already exists. Nothing was written.
 
 ## Emitted by
 
-`devices add`, and the MCP `centrs_devices` tool with `op: add` *(code)*.
+`devices add` and `devices set --user`, and the MCP `centrs_devices` tool with
+`op: add` or `op: set` *(code)*.
 
 ## Context
 
@@ -21,6 +22,8 @@ exists. Nothing was written.
 - To keep a second login for the same router, add it under a different
   `--user`. Each later command then needs `--match user=<name>` to pick one,
   or it fails as [`identity/ambiguous`](../identity/ambiguous.md).
+- From `set --user`: that user already has a record for this target. Edit that
+  record with `--match user=<name>`, or remove one of the two first.
 
 ## Related
 

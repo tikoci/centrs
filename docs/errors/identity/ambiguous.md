@@ -27,6 +27,9 @@ which one you meant. Nothing was changed, and no router was contacted.
   different addresses. When they share one, as in the same-address case above,
   remove the duplicate with the CLI first, then retry over MCP.
 - To remove the duplicate for good: `centrs devices remove <router> --match …`.
+- When the candidates have the same target *and* user, `--match` cannot tell
+  them apart. Delete or edit the extra one in WinBox. `devices add` and
+  `devices set` refuse to create such a pair.
 
 ## Related
 

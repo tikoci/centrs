@@ -113,7 +113,8 @@ centrs devices groups --cdb-file $CDB
 centrs devices groups --cdb-file $CDB --members
 ```
 
-`data` is an array of `{ group, members: [{ target, user }] }`.
+`data` is an array of `{ group, members, memberEntries: [{ target, user }] }`;
+`members` is still the count.
 
 ## add
 

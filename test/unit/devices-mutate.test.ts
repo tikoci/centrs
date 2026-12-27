@@ -1,5 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { chmod, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
+import {
+	chmod,
+	mkdtemp,
+	readdir,
+	readFile,
+	rm,
+	stat,
+	writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -782,6 +790,77 @@ describe("showDevice --match disambiguation", () => {
 				);
 				expect(error.code).toBe("input/invalid-match");
 				expect(error.remediation).toContain("--match user=<name>");
+			}
+		} finally {
+			await cleanup();
+		}
+	});
+
+	test("a record type is input/invalid-match for an unsaved target too", async () => {
+		const { path, cleanup } = await tempCdb(dupTargetRecords());
+		try {
+			const cdb = await reload(path);
+			const args = { cdb, target: "192.0.2.99", match: "ipAdmin" };
+			for (const run of [
+				async () => showDevice(args),
+				async () => removeDevice(args),
+				async () => setDevice({ ...args, group: "lab" }),
+			]) {
+				const error = await catchError(run);
+				expect(error.code).toBe("input/invalid-match");
+				expect(error.remediation).toContain("no longer accepted");
+			}
+		} finally {
+			await cleanup();
+		}
+	});
+
+	test("set --user refuses a user the target is already saved under", async () => {
+		const { path, cleanup } = await tempCdb(dupTargetRecords());
+		try {
+			const before = await readFile(path);
+			const cdb = await reload(path);
+			const match = "user=admin-ip";
+			const error = await catchError(() =>
+				setDevice({ cdb, target: "2001:db8::5", match, user: "ops-ip" }),
+			);
+			expect(error.code).toBe("cdb/already-exists");
+			expect(error.context).toMatchObject({
+				user: "ops-ip",
+				cdbRecordIndex: 1,
+			});
+			expect(await readFile(path)).toEqual(before);
+
+			// Its own user, and a free one, are still fine.
+			await setDevice({ cdb, target: "2001:db8::5", match, user: "admin-ip" });
+			await setDevice({
+				cdb: await reload(path),
+				target: "2001:db8::5",
+				match,
+				user: "third",
+			});
+			const users = (await reload(path)).entries.map((entry) => entry.user);
+			expect(users).toEqual(["third", "ops-ip"]);
+		} finally {
+			await cleanup();
+		}
+	});
+
+	test("records with the same target and user are not sent back to --match", async () => {
+		const twin = { target: "192.0.2.7", user: "admin" };
+		const { path, cleanup } = await tempCdb([
+			buildWinBoxCdbEntryRecord({ rowId: 1, ...twin }),
+			buildWinBoxCdbEntryRecord({ rowId: 2, ...twin }),
+		]);
+		try {
+			const cdb = await reload(path);
+			for (const run of [
+				() => removeDevice({ cdb, target: twin.target, match: "user=admin" }),
+				() => addDevice({ cdb, ...twin, force: true }),
+			]) {
+				const error = await catchError(run);
+				expect(error.code).toBe("identity/ambiguous");
+				expect(error.remediation).toContain("in WinBox");
 			}
 		} finally {
 			await cleanup();

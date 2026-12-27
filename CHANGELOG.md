@@ -95,6 +95,7 @@ to `@next`; `@latest` stays on 0.1.10.
   - `--match` takes only `user=<name>` or `target=<addr>`. A record type is
     `input/invalid-match`.
   - `devices add --record-type` and the MCP `recordType` input are removed.
+    `centrs_devices` now refuses any argument it does not know.
   - `recordType` and `recordTypeName` are gone from `devices` output, from
     `identity/ambiguous` and from `centrs://devices`. `groups --members` gives
     `target` and `user`.
@@ -102,6 +103,9 @@ to `@next`; `@latest` stays on 0.1.10.
     `winBoxCdbFieldTag.recordType` is `target`, and `winBoxCdbRecordType`,
     `recordTypeName` and `recordTypeFromName` are removed. New:
     `nextWinBoxCdbRowId`.
+- **`devices set --user` refuses a user the target is already saved under**, with
+  `cdb/already-exists` (#734). It used to write a second identical record that
+  `--match` could not select.
 - **A CDB with more than 255 rows loads.** centrs read only one-byte row
   numbers and failed the whole file with `cdb/parse-failed` (#734).
 - A port typed in `--host` or the target outranks the CDB record's port keys and

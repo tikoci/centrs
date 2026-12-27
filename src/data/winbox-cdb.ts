@@ -735,6 +735,7 @@ function rowIdField(fields: readonly WinBoxCdbField[]): number | undefined {
 	for (const field of fields) {
 		if (
 			field.tag === winBoxCdbFieldTag.target &&
+			field.marker === 0xfe &&
 			(field.tcode === 0x09 || field.tcode === 0x08) &&
 			typeof field.value === "number"
 		) {

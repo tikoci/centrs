@@ -393,7 +393,7 @@ export async function handleExecute(
 
 // --- centrs_devices ----------------------------------------------------------
 
-export const devicesInputShape = {
+const devicesInputShape = {
 	op: z
 		.enum(["list", "show", "groups", "add", "edit", "set", "remove"])
 		.describe(
@@ -493,8 +493,19 @@ export const devicesInputShape = {
 		.describe("Required true for CDB-mutating ops add/set/remove."),
 } as const;
 
-const devicesSchema = z.object(devicesInputShape);
-export type DevicesArgs = z.infer<typeof devicesSchema>;
+/**
+ * Strict, because this tool writes the CDB: an argument it does not know is
+ * refused, not dropped from a write that then succeeds without it.
+ */
+export const devicesInputSchema = z.strictObject(devicesInputShape, {
+	error: (issue) => {
+		if (issue.code !== "unrecognized_keys") return undefined;
+		return issue.keys.includes("recordType")
+			? "`recordType` was removed in centrs 0.2.0: it set WinBox's row number, not a type. Drop it and call again."
+			: `Unknown argument: ${issue.keys.join(", ")}. Nothing was changed; check the tool's input schema.`;
+	},
+});
+export type DevicesArgs = z.infer<typeof devicesInputSchema>;
 
 function requireDevicesTarget(
 	args: DevicesArgs,

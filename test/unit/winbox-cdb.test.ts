@@ -4,8 +4,10 @@ import {
 	analyzeEncryptedWinBoxCdb,
 	buildWinBoxCdbEntryRecord,
 	decodeWinBoxCdbEntries,
+	decodeWinBoxCdbEntry,
 	decryptWinBoxCdb,
 	encodeOpenWinBoxCdb,
+	encodeWinBoxCdbRecord,
 	encryptWinBoxCdb,
 	nextWinBoxCdbRowId,
 	parseWinBoxCdb,
@@ -66,6 +68,37 @@ describe("WinBox CDB", () => {
 			expect(entry).toMatchObject({ rowId, target: "192.0.2.1" });
 			expect(encodeOpenWinBoxCdb(file.records)).toEqual(bytes);
 		}
+	});
+
+	// Written by hand from the M2 grammar, not by the encoder: the row id
+	// 0x12345678 (tag 1, marker 0xfe, tcode 0x08, little-endian) and the target.
+	const wideRowRecord = (marker: number) =>
+		Uint8Array.from([
+			...[0x4d, 0x32, 0x02, 0x00, 0x00, 0x00],
+			...[0x01, 0x00, marker, 0x08, 0x78, 0x56, 0x34, 0x12],
+			...[0x01, 0x00, 0x00, 0x21, 0x02, 0x72, 0x31],
+		]);
+
+	test("decodes and re-encodes hand-written 32-bit row id bytes", () => {
+		const bytes = wideRowRecord(0xfe);
+		const record = parseWinBoxCdbRecord(bytes);
+		expect(decodeWinBoxCdbEntry(record)).toMatchObject({
+			rowId: 0x12345678,
+			target: "r1",
+		});
+		expect(encodeWinBoxCdbRecord(record)).toEqual(bytes);
+		const built = buildWinBoxCdbEntryRecord({
+			rowId: 0x12345678,
+			target: "r1",
+		});
+		expect(encodeWinBoxCdbRecord(built).slice(6, 21)).toEqual(bytes.slice(6));
+	});
+
+	test("a tag-1 number under another marker is not the row id", () => {
+		const record = parseWinBoxCdbRecord(wideRowRecord(0x42));
+		expect(() => decodeWinBoxCdbEntry(record)).toThrow(
+			"missing its row-id field",
+		);
 	});
 
 	test("the next row id is one no record uses", () => {

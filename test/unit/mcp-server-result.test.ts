@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { readFile } from "node:fs/promises";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { resolveMcpConfig } from "../../src/mcp/config.ts";
@@ -69,6 +70,36 @@ describe("MCP tool results signal failure with isError (#605)", () => {
 				expect(envelope.ok).toBe(false);
 				expect(envelope.error?.code).toBe("cdb/target-not-registered");
 				expect(result.isError).toBe(true);
+			} finally {
+				await close();
+				await cleanup();
+			}
+		});
+	}
+});
+
+describe("centrs_devices refuses arguments it does not know (#734)", () => {
+	for (const [key, value, message] of [
+		["recordType", "ipAdmin", "removed in centrs 0.2.0"],
+		["passwrod", "x", "Unknown argument: passwrod"], // cspell:disable-line
+	] as const) {
+		test(`${key} fails the call and leaves the CDB alone`, async () => {
+			const { path, cleanup } = await makeMcpTestCdb([{ target: "known" }]);
+			const { client, close } = await connectedClient(path);
+			try {
+				const before = await readFile(path);
+				const result = await client.callTool({
+					name: "centrs_devices",
+					arguments: {
+						op: "add",
+						target: "192.0.2.7",
+						confirm: true,
+						[key]: value,
+					},
+				});
+				expect(result.isError).toBe(true);
+				expect(JSON.stringify(result.content)).toContain(message);
+				expect(await readFile(path)).toEqual(before);
 			} finally {
 				await close();
 				await cleanup();

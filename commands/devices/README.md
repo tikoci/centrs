@@ -471,7 +471,8 @@ is no `update`.
   (`--user`, `--password`, `--group`, `--profile[-none|-own]`, `--session`);
   comment lookup/override keys change via `k=v` positionals. The positional
   target and optional `--match` select the record. Against a missing target
-  it errors `cdb/not-found-target`. Writing
+  it errors `cdb/not-found-target`; a `--user` the target is already saved
+  under is `cdb/already-exists`. Writing
   a first-class field name as a `k=v` positional (e.g. `user=x`) stays refused
   with `cdb/reserved-key` — the flag is the only path. Unknown comment keys warn
   (`cdb/unknown-option`), or error under `--strict`. Deleting an unknown key
