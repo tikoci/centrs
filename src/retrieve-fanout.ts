@@ -55,7 +55,7 @@ import {
 	serializeCentrsError,
 	terminalSafeLine,
 } from "./errors.ts";
-import { plannedProtocols, type RouterOsProtocol } from "./protocols/index.ts";
+import { parseVia, type RouterOsProtocol } from "./protocols/index.ts";
 import {
 	assertNoMatchInFanout,
 	expandSelection,
@@ -411,11 +411,7 @@ export function buildRetrieveFanoutErrorEnvelope(
 					cause: error,
 				});
 
-	const requestedVia = plannedProtocols.includes(
-		request.via as RouterOsProtocol,
-	)
-		? (request.via as RouterOsProtocol)
-		: null;
+	const requestedVia = parseVia(request.via)?.protocol ?? null;
 
 	return {
 		ok: false,

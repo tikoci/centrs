@@ -1107,7 +1107,12 @@ export async function connectNativeApi(
 	});
 	let phase: ConnectPhase = isIP(options.host) ? "connect" : "lookup";
 	let replied = false;
+	let tlsAlert = false;
 	socket.on("data", (data: Buffer) => {
+		// A TLS alert: type 0x15, then a version (0 from CHR 7.25.3). An API reply
+		// could only start so with a word whose first character is a control code.
+		if (!replied && !options.tls)
+			tlsAlert = data[0] === 0x15 && (data[1] ?? 0) <= 3;
 		replied = true;
 		session.handleData(data);
 	});
@@ -1170,7 +1175,11 @@ export async function connectNativeApi(
 			loginTimeoutError(endpoint, timeoutMs),
 			options.signal,
 		);
-	} catch (error) {
+	} catch (caught) {
+		const error =
+			!options.tls && (!replied || tlsAlert) && phase === "login"
+				? unansweredLoginError(caught, endpoint)
+				: caught;
 		if (!replied && options.signal?.aborted !== true) {
 			const failure = classifyConnectFailure(error, phase);
 			if (failure) connectFailures.set(error as object, failure);
@@ -1215,6 +1224,23 @@ function connectTimeoutError(endpoint: string, timeoutMs: number): CentrsError {
 		summary: `Connecting to the RouterOS API service at ${endpoint} timed out after ${timeoutMs}ms.`,
 		remediation:
 			"Confirm the api service is enabled and reachable, or raise the timeout.",
+	});
+}
+
+/** A plaintext login the port dropped unanswered, as a TLS port does. */
+function unansweredLoginError(error: unknown, endpoint: string): unknown {
+	if (
+		!(error instanceof CentrsError) ||
+		error.code !== "transport/connection-closed"
+	) {
+		return error;
+	}
+	return new CentrsError({
+		code: error.code,
+		summary: `${endpoint} closed the RouterOS API connection without answering the login.`,
+		remediation:
+			"The port may belong to another service: use `--via api-ssl` for an `api-ssl` port, or `--via rest-api` for a REST port. Otherwise check the `address=` list of the `api` service.",
+		cause: error.cause,
 	});
 }
 
@@ -1287,6 +1313,17 @@ function mapConnectError(error: unknown, endpoint: string): CentrsError {
 			summary: `The api-ssl service at ${endpoint} ended the TLS handshake before it was ready.`,
 			remediation:
 				"RouterOS does this when the service has no certificate: set one with `/ip/service/set api-ssl certificate=<name>`.",
+			cause: error,
+		});
+	}
+	if (code?.startsWith("ERR_SSL_") && !/CERT|VERIFY/.test(code)) {
+		// `WRONG_VERSION_NUMBER` is a plaintext answer to the TLS greeting.
+		return new CentrsError({
+			code: "transport/tls-handshake-failed",
+			summary: `${endpoint} did not complete a TLS handshake for the RouterOS API.`,
+			remediation:
+				"The port probably belongs to a plaintext service. Use the `api-ssl` port (8729 by default), or `--via api` with the `api` port, which sends the login unencrypted.",
+			context: { via: "native-api", tls: true },
 			cause: error,
 		});
 	}

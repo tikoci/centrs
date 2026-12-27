@@ -171,7 +171,7 @@ export const validateInputShape = {
 		.string()
 		.optional()
 		.describe(
-			"Pin the transport (rest-api, native-api, ssh). Defaults to the CDB record's `via=`, else native-api with rest-api as fallback.",
+			"Pin the transport (rest-api, native-api, ssh; `https` or `api-ssl` also require TLS). Defaults to the CDB record's `via=`, else native-api with rest-api as fallback.",
 		),
 	timeout: z
 		.union([z.string(), z.number()])
@@ -250,7 +250,7 @@ export const retrieveInputShape = {
 		.string()
 		.optional()
 		.describe(
-			"Pin the transport; by default the CDB record's `via=`, else native-api with rest-api as fallback.",
+			"Pin the transport (`https` or `api-ssl` also require TLS); by default the CDB record's `via=`, else native-api with rest-api as fallback.",
 		),
 	timeout: z
 		.union([z.string(), z.number()])
@@ -341,7 +341,7 @@ export const executeInputShape = {
 		.string()
 		.optional()
 		.describe(
-			"Pin the transport; by default the CDB record's `via=`, else native-api with rest-api as fallback.",
+			"Pin the transport (`https` or `api-ssl` also require TLS); by default the CDB record's `via=`, else native-api with rest-api as fallback.",
 		),
 	timeout: z
 		.union([z.string(), z.number()])

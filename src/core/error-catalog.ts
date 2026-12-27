@@ -739,6 +739,11 @@ export const errorCatalog: readonly ErrorCatalogEntry[] = [
 		summary: "TLS certificate validation failed for the device.",
 	},
 	{
+		code: "transport/tls-handshake-failed",
+		summary:
+			"The port did not complete a TLS handshake: it serves plaintext, or its service has no certificate.",
+	},
+	{
 		code: "transport/unsupported-operation",
 		summary:
 			"The transfer method cannot do this operation (copy over sftp, or an upload over 60 KB over rest/native). Nothing was written; a copy may have looked up its files first.",

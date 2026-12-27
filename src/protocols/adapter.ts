@@ -760,6 +760,28 @@ class RestAdapter implements ProtocolAdapter {
 			});
 		}
 
+		if (codes.includes("eproto")) {
+			return new CentrsError({
+				code: "transport/tls-handshake-failed",
+				summary: `${formatEndpoint(host, port)} did not complete a TLS handshake for REST.`,
+				remediation:
+					"Either the port belongs to a plaintext service, or `www-ssl` has no certificate (`/ip/service/set www-ssl certificate=<name>`). Use the `www-ssl` port, or `--via http` with the `www` port, which sends the login unencrypted.",
+				context: { via: protocol, host, port, path, tls: true },
+				cause: error,
+			});
+		}
+
+		if (codes.includes("malformed_http_response")) {
+			return new CentrsError({
+				code: "transport/network",
+				summary: `${formatEndpoint(host, port)} answered, but not with HTTP.`,
+				remediation:
+					"The port may belong to another service: use `--via https` for a `www-ssl` port, or `--via native-api` for an API port.",
+				context: { via: protocol, host, port, path, ...answered },
+				cause: error,
+			});
+		}
+
 		return new CentrsError({
 			code: "transport/network",
 			summary: `Network request to ${formatEndpoint(host, port)} failed over ${protocol}.`,

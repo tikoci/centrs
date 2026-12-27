@@ -62,6 +62,8 @@ export interface TargetResolveInput {
 	 * fall back to REST over TLS).
 	 */
 	restScheme?: "by-port" | "secure";
+	/** The `via` name pinned TLS on or off (`https`, `www`, `api-ssl`, …). */
+	tls?: boolean;
 	/** No `via` was given, so a legacy CDB `port=` may belong to any service. */
 	viaImplied?: boolean;
 }
@@ -274,8 +276,25 @@ export function resolveTarget(
 		: /^http:\/\//i.test(candidate)
 			? "http"
 			: undefined;
+	const pinnedScheme =
+		input.tls === undefined ? undefined : input.tls ? "https" : "http";
+	if (
+		pinnedScheme !== undefined &&
+		explicitScheme !== undefined &&
+		pinnedScheme !== explicitScheme &&
+		(via === "rest-api" || via === "native-api")
+	) {
+		throw new CentrsError({
+			code: "usage/conflicting-flags",
+			summary: `The chosen \`via\` ${input.tls ? "requires TLS" : "is plain HTTP"}, but the target is written with \`${explicitScheme}://\`.`,
+			remediation: `Drop the scheme from the target, or use \`via=${via}\`, which follows the target's scheme.`,
+			context: { via, scheme: explicitScheme, tls: input.tls },
+		});
+	}
 	const variant =
-		explicitScheme ?? (input.restScheme === "secure" ? "https" : undefined);
+		explicitScheme ??
+		pinnedScheme ??
+		(input.restScheme === "secure" ? "https" : undefined);
 	const fromSettings = (kind: "env" | "config") =>
 		selectServicePort(
 			via,
@@ -326,6 +345,7 @@ export function resolveTarget(
 	const givenPort = (serviceWon ? undefined : portSetting?.value) ?? callerPort;
 	const scheme =
 		explicitScheme ??
+		pinnedScheme ??
 		(input.restScheme === "secure"
 			? "https"
 			: input.restScheme === "by-port" && !serviceWon && givenPort === 443
@@ -372,7 +392,10 @@ export function resolveTarget(
 		// A saved `api-port=`/`api-ssl-port=` decides TLS by its name, not its
 		// number; the well-known 8728/8729 inference still applies to every
 		// other port source (CLI/env/config, legacy `port=`, a typed port).
-		if (serviceWon) {
+		// A TLS choice in the `via` name outranks both.
+		if (input.tls !== undefined) {
+			tls = input.tls;
+		} else if (serviceWon) {
 			tls = service.tls;
 		} else if (explicitPort === NATIVE_API_PORT) {
 			tls = false;

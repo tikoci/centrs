@@ -11,7 +11,8 @@ dropped it, or the session had already been closed.
   one with `/ip/service/set api-ssl certificate=<name>`.
 - Native API on a port that belongs to another service, such as REST: with no
   `via`, a given port other than 80 or 443 means native-api. Pass
-  `--via rest-api`.
+  `--via rest-api`. An `api-ssl` port drops a plaintext login the same way:
+  pass `--via api-ssl`.
 - REST: RouterOS answered with an HTTP 5xx and dropped the request. Under
   fan-out load RouterOS can drop a share of parallel requests; fan-out retries
   this code.

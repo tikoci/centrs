@@ -32,7 +32,11 @@ import {
 	type RetrieveListOptions,
 	type RetrieveReadOptions,
 } from "./protocols/adapter.ts";
-import type { RouterOsProtocol } from "./protocols/index.ts";
+import {
+	parseVia,
+	type RouterOsProtocol,
+	type ViaChoice,
+} from "./protocols/index.ts";
 import {
 	NATIVE_API_PORT,
 	NATIVE_API_TLS_PORT,
@@ -90,6 +94,8 @@ export interface TransportSelection {
 	ownPorts?: true;
 	/** rest-api because the settings name an HTTPS port: never plain HTTP. */
 	httpsOnly?: true;
+	/** The `via` name pinned TLS on or off, as `https` and `api-ssl` do. */
+	tls?: boolean;
 }
 
 /**
@@ -118,7 +124,16 @@ export function selectTransport(input: {
 		cdb?.overrides.via,
 		config,
 	);
-	if (pinned) return { via: pinned, fallback: false };
+	if (pinned) {
+		const choice = parseVia(pinned.value);
+		if (choice === undefined) return { via: pinned, fallback: false };
+		const tls = pinnedTls(choice, pinned.source, cdb);
+		return {
+			via: { ...pinned, value: choice.protocol },
+			fallback: false,
+			...(tls !== undefined ? { tls } : {}),
+		};
+	}
 
 	const implied = (
 		value: RouterOsProtocol,
@@ -168,6 +183,24 @@ export function selectTransport(input: {
 				? undefined
 				: port,
 	});
+}
+
+/**
+ * The TLS variant a `via` pins. One that names only the protocol keeps a
+ * record's TLS, so `--via rest-api` does not turn a record saved with
+ * `via=https` into plain HTTP.
+ */
+export function pinnedTls(
+	choice: ViaChoice,
+	source: ResolvedSetting<unknown>["source"],
+	cdb: Pick<CdbResolution, "overrides"> | undefined,
+): boolean | undefined {
+	const saved = cdb?.overrides;
+	if (source.kind === "comment-kv") return saved?.viaTls;
+	if (choice.tls !== undefined) return choice.tls;
+	return saved?.viaTls && saved.via?.value === choice.protocol
+		? true
+		: undefined;
 }
 
 /**
@@ -393,7 +426,7 @@ export function resolveTransport(input: {
 
 	if (quickchr) {
 		const route = (via: ResolvedSetting<RouterOsProtocol>): TransportRoute => {
-			const connection = quickchrConnection(quickchr, via.value);
+			const connection = quickchrConnection(quickchr, via.value, selection.tls);
 			return {
 				via,
 				target: connection.target,
@@ -468,6 +501,7 @@ export function resolveTransport(input: {
 				port: request.port,
 				macResolution,
 				restScheme: options.secure ? "secure" : "by-port",
+				tls: selection.tls,
 				viaImplied: selection.via.source.kind === "default",
 			},
 			ladder.env,

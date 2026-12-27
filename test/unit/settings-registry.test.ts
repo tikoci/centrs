@@ -204,7 +204,7 @@ describe("settingsSet per-key validation", () => {
 	});
 
 	test("via accepts every plannedProtocols entry, rejects an unknown identifier", async () => {
-		for (const value of ["rest-api", "native-api", "ssh", "mac-telnet"]) {
+		for (const value of ["rest-api", "native-api", "ssh", "https", "api-ssl"]) {
 			const result = await settingsSet({ attr: "via", value, env: envWith() });
 			expect(result.data.value).toBe(value);
 		}
@@ -214,7 +214,7 @@ describe("settingsSet per-key validation", () => {
 	});
 
 	test("transfer-via accepts its own value set (distinct from via), warns on ftp", async () => {
-		for (const value of ["auto", "rest", "native-api", "sftp"]) {
+		for (const value of ["auto", "rest", "native-api", "www-ssl", "sftp"]) {
 			const result = await settingsSet({
 				attr: "transfer-via",
 				value,

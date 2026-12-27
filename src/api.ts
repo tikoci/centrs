@@ -80,6 +80,7 @@ import {
 	type ProtocolApiRequest,
 	type ProtocolApiResult,
 	type ProtocolStreamReply,
+	parseVia,
 	plannedProtocols,
 	type RouterOsProtocol,
 } from "./protocols/index.ts";
@@ -1776,11 +1777,7 @@ export function buildApiErrorEnvelope(
 	env: Record<string, string | undefined> = Bun.env,
 ): ApiErrorEnvelope {
 	const centrsError = asApiError(error);
-	const requestedVia = plannedProtocols.includes(
-		request.via as RouterOsProtocol,
-	)
-		? (request.via as RouterOsProtocol)
-		: null;
+	const requestedVia = parseVia(request.via)?.protocol ?? null;
 	// Preserve the caller's raw method on the error path rather than fabricating a
 	// valid GET/print: an invalid `-X` should report what was actually asked.
 	const parsedMethod = tryParseApiMethod(request.method);

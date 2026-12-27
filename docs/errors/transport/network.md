@@ -8,6 +8,8 @@ OS-level error is kept in the error's cause data (`--format json`).
 
 - REST or native API: the request failed below HTTP or the API protocol, for
   example a reset connection or a host the OS reports as down.
+- REST: the port answered with something other than HTTP. A `www-ssl` port does
+  this to a plaintext request; pass `--via https`.
 - Native API: writing to an open connection, or opening a `listen`, failed.
 - SSH and SFTP: `ssh`/`sftp` exited with an error that names no connect or
   login cause (`context` carries the exit code).

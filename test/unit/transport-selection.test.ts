@@ -130,6 +130,41 @@ describe("selectTransport", () => {
 		}
 	});
 
+	test("an alias is its protocol, with the TLS its name pins (#131)", async () => {
+		for (const [via, value, tls] of [
+			["rest", "rest-api", undefined],
+			["http", "rest-api", false],
+			["www", "rest-api", false],
+			["https", "rest-api", true],
+			["www-ssl", "rest-api", true],
+			["api", "native-api", undefined],
+			["api-ssl", "native-api", true],
+		] as const) {
+			const cdb = await cdbResolution(`via=${via}`);
+			for (const selection of [
+				select({ targetInput: TARGET, via }),
+				select({ targetInput: TARGET }, { env: { CENTRS_VIA: via } }),
+				select({ targetInput: TARGET }, { config: { CENTRS_VIA: via } }),
+				select({ targetInput: TARGET }, { cdb }),
+			]) {
+				expect(selection).toMatchObject({ via: { value }, fallback: false });
+				expect(selection.tls).toBe(tls);
+			}
+		}
+		for (const via of ["constructor", "HTTPS", "telnet"])
+			expect(select({ targetInput: TARGET, via }).via.value).toBe(via);
+	});
+
+	test("a record's TLS outlives a via that names only the protocol (#131)", async () => {
+		const cdb = await cdbResolution("via=https");
+		const tls = (via: string) =>
+			select({ targetInput: TARGET, via }, { cdb }).tls;
+		expect(tls("rest-api")).toBe(true);
+		expect(tls("rest")).toBe(true);
+		expect(tls("http")).toBe(false);
+		expect(tls("native-api")).toBeUndefined();
+	});
+
 	test("a given port decides the service and leaves no fallback", () => {
 		for (const [port, via, unknownPort] of [
 			[80, "rest-api", undefined],
@@ -341,6 +376,56 @@ describe("resolveTransport", () => {
 	}
 	const fallbackUrl = (resolved: Omit<TransportResolved, "timeoutMs">) =>
 		resolved.transport?.fallback?.target.baseUrl;
+
+	test("an alias decides the scheme, the port and native TLS (#131)", async () => {
+		const at = async (
+			via: string,
+			port?: number,
+			comment?: string,
+			targetInput = "192.0.2.1",
+		) => {
+			const { target } = await resolve({ targetInput, via, port }, { comment });
+			return [target.baseUrl, target.port, target.tls ?? false];
+		};
+		const url = "http://192.0.2.1";
+		const secure = "https://192.0.2.1";
+		expect((await at("http"))[1]).toBe(80);
+		expect((await at("https"))[1]).toBe(443);
+		expect((await at("https"))[0]).toStartWith(secure);
+		expect((await at("www-ssl", 8443))[0]).toStartWith(`${secure}:8443`);
+		expect((await at("www", 8080))[0]).toStartWith(`${url}:8080`);
+		expect((await at("api")).slice(1)).toEqual([8728, false]);
+		expect((await at("api", 8729)).slice(1)).toEqual([8729, true]);
+		expect((await at("api-ssl")).slice(1)).toEqual([8729, true]);
+		expect((await at("api-ssl", 9000)).slice(1)).toEqual([9000, true]);
+
+		// Each picks its own service's port, never the other variant's.
+		const ports = "www-port=81 www-ssl-port=444 api-port=82 api-ssl-port=445";
+		expect((await at("http", undefined, ports))[1]).toBe(81);
+		expect((await at("https", undefined, ports))[1]).toBe(444);
+		expect((await at("api-ssl", undefined, ports)).slice(1)).toEqual([
+			445,
+			true,
+		]);
+		expect((await at("https", undefined, "www-port=81"))[1]).toBe(443);
+	});
+
+	test("an alias that contradicts the target's scheme is an error (#131)", async () => {
+		for (const [via, targetInput] of [
+			["https", "http://192.0.2.1"],
+			["http", "https://192.0.2.1"],
+			["api-ssl", "http://192.0.2.1"],
+		] as const) {
+			await expect(resolve({ targetInput, via })).rejects.toMatchObject({
+				code: "usage/conflicting-flags",
+			});
+		}
+		const same = await resolve({
+			targetInput: "https://192.0.2.1",
+			via: "https",
+		});
+		expect(same.target.baseUrl).toStartWith("https://");
+	});
 
 	describe("per-service ports from the environment and centrs.env (#620)", () => {
 		const url = async (options: Parameters<typeof resolve>[1]) => {
@@ -613,6 +698,18 @@ describe("quickchr endpoints", () => {
 		});
 		expect(resolved.target.port).toBe(9201);
 		expect(resolved.transport?.fallback?.target.port).toBe(9200);
+	});
+
+	test("an alias rejects an endpoint of the other kind (#131)", () => {
+		const services = {
+			"native-api": available(9201, true),
+			"rest-api": available(9200),
+		};
+		expect(resolve(services, { via: "api-ssl" }).target.port).toBe(9201);
+		expect(resolve(services, { via: "http" }).target.port).toBe(9200);
+		expect(() => resolve(services, { via: "https" })).toThrow(
+			expect.objectContaining({ code: "quickchr/unsupported-via" }),
+		);
 	});
 
 	test("an unavailable native endpoint uses REST from the start, with a reason", () => {
@@ -1334,6 +1431,65 @@ describe("nativeConnectFailure", () => {
 			summary: expect.stringContaining("400ms"),
 		});
 		expect(nativeConnectFailure(login)).toBeUndefined();
+	});
+
+	test("a TLS client on a plaintext port, and the reverse, say so (#131)", async () => {
+		const plaintext = Bun.listen({
+			hostname: TARGET,
+			port: 0,
+			socket: {
+				data(socket) {
+					socket.end("HTTP/1.1 400 Bad Request\r\n\r\n");
+				},
+			},
+		});
+		opened.push({ stop: () => plaintext.stop(true) });
+		const native = await failure({ port: plaintext.port, tls: true });
+		expect(native).toMatchObject({ code: "transport/tls-handshake-failed" });
+		expect((native as CentrsError).remediation).not.toContain("--insecure");
+		expect(nativeConnectFailure(native)).toBeUndefined();
+		const rest = await retrieveEnvelope(
+			{ ...READ, via: "https", port: plaintext.port },
+			HERMETIC_ENV,
+		);
+		expect(rest).toMatchObject({
+			ok: false,
+			error: { code: "transport/tls-handshake-failed" },
+			meta: { via: "rest-api" },
+		});
+
+		// The alert CHR 7.25.3 sends a plaintext client on `api-ssl`.
+		const alert = Bun.listen({
+			hostname: TARGET,
+			port: 0,
+			socket: {
+				data(socket) {
+					socket.end(new Uint8Array([0x15, 0, 0, 0, 2, 2, 22]));
+				},
+			},
+		});
+		opened.push({ stop: () => alert.stop(true) });
+		expect(
+			await retrieveEnvelope(
+				{ ...READ, via: "http", port: alert.port },
+				HERMETIC_ENV,
+			),
+		).toMatchObject({
+			error: {
+				code: "transport/network",
+				remediation: expect.stringContaining("--via https"),
+			},
+		});
+		expect(await failure({ port: alert.port })).toMatchObject({
+			code: "transport/connection-closed",
+			remediation: expect.stringContaining("--via api-ssl"),
+		});
+		const dropped = await failure({ port: track(droppingPort()).port });
+		expect(dropped).toMatchObject({
+			code: "transport/connection-closed",
+			remediation: expect.stringContaining("--via api-ssl"),
+		});
+		expect(nativeConnectFailure(dropped)).toBe("connection-closed");
 	});
 
 	test("the system code decides, and only while connecting", () => {

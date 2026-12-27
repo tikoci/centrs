@@ -49,7 +49,7 @@ import {
 	type ProtocolAdapter,
 	type ProtocolExecuteResult,
 } from "./protocols/adapter.ts";
-import type { RouterOsProtocol } from "./protocols/index.ts";
+import { parseVia, type RouterOsProtocol } from "./protocols/index.ts";
 import { SftpClient } from "./protocols/sftp.ts";
 import {
 	assertNoQuickchrOverrideConflict,
@@ -69,6 +69,7 @@ import {
 	resolveTarget,
 	toCoreSource,
 } from "./resolver/index.ts";
+import { pinnedTls } from "./transport-selection.ts";
 
 export const transferOutputFormats = ["text", "json", "yaml"] as const;
 export type TransferOutputFormat = (typeof transferOutputFormats)[number];
@@ -1027,13 +1028,13 @@ export async function resolveTransferRequest(
 			)));
 	// After CDB resolution: a record's `via=` preference is a layer of the
 	// method choice, mapped from transport to transfer-method names (#591).
-	const { method, protocol, via } = selectTransferMethod(
+	const { method, protocol, via, tls } = selectTransferMethod(
 		request,
 		direction,
 		sizeHint,
 		env,
 		config,
-		cdbResolution?.overrides.via,
+		cdbResolution,
 	);
 
 	const format = resolveTransferFormat(request, env, config);
@@ -1054,7 +1055,7 @@ export async function resolveTransferRequest(
 		config,
 	);
 	const connection = quickchrResolution
-		? quickchrConnection(quickchrResolution, protocol)
+		? quickchrConnection(quickchrResolution, protocol, tls)
 		: null;
 	// A quickchr TLS/SSH endpoint is trusted by provenance (self-signed VM cert /
 	// ephemeral host key) — `insecure` is forced with provider provenance and the
@@ -1084,6 +1085,7 @@ export async function resolveTransferRequest(
 					targetInput: request.targetInput,
 					host: request.host,
 					port: request.port,
+					tls,
 				},
 				env,
 				protocol,
@@ -1167,12 +1169,15 @@ export function selectTransferMethod(
 	uploadBytes: number | undefined,
 	env: Record<string, string | undefined>,
 	config: Record<string, string | undefined> = {},
-	cdbVia?: ResolvedSetting<RouterOsProtocol>,
+	cdb?: Pick<CdbResolution, "overrides">,
 ): {
 	method: TransferMethod;
 	protocol: RouterOsProtocol;
 	via: ResolvedSetting<string>;
+	/** TLS pinned on or off by the `via` name, or by the record's. */
+	tls?: boolean;
 } {
+	const cdbVia = cdb?.overrides.via;
 	const via = resolveStringSetting(
 		request.via,
 		env,
@@ -1221,11 +1226,15 @@ export function selectTransferMethod(
 		return { method: "rest", protocol: "rest-api", via };
 	}
 
-	if (requested === "rest" || requested === "rest-api") {
-		return { method: "rest", protocol: "rest-api", via };
-	}
-	if (requested === "native" || requested === "native-api") {
-		return { method: "native", protocol: "native-api", via };
+	const choice = parseVia(requested === "native" ? "native-api" : requested);
+	if (choice?.protocol === "rest-api" || choice?.protocol === "native-api") {
+		const tls = pinnedTls(choice, via.source, cdb);
+		return {
+			method: choice.protocol === "rest-api" ? "rest" : "native",
+			protocol: choice.protocol,
+			via,
+			...(tls !== undefined ? { tls } : {}),
+		};
 	}
 	// `ssh` is the transport name `execute` and CDB `via=` use (#591).
 	if (requested === "sftp" || requested === "ssh") {

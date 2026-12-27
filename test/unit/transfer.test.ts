@@ -29,6 +29,7 @@ import {
 	runResolvedTransfer,
 } from "../../src/transfer.ts";
 import { HERMETIC_ENV } from "./hermetic-env.ts";
+import { cdbEnv } from "./transport-fakes.ts";
 
 // ── fetch mock (drives the REST adapter end-to-end, no CHR) ──────────────────
 
@@ -170,11 +171,47 @@ describe("selectTransferMethod", () => {
 		).toMatchObject({ method: "sftp", protocol: "ssh" });
 	});
 
+	test("the transport aliases carry their TLS choice (#131)", () => {
+		for (const [via, method, tls] of [
+			["rest", "rest", undefined],
+			["http", "rest", false],
+			["www", "rest", false],
+			["https", "rest", true],
+			["www-ssl", "rest", true],
+			["native", "native", undefined],
+			["api", "native", undefined],
+			["api-ssl", "native", true],
+		] as const) {
+			const selected = selectTransferMethod(
+				baseRequest({ via }),
+				"download",
+				undefined,
+				{},
+			);
+			expect([via, selected.method, selected.tls]).toEqual([via, method, tls]);
+		}
+	});
+
+	test("a record's via=https stays encrypted (#131)", async () => {
+		const env = await cdbEnv([{ target: "192.0.2.7", comment: "via=https" }]);
+		for (const via of [undefined, "rest"]) {
+			const resolved = await resolveTransferRequest(
+				{ targetInput: "192.0.2.7", verb: "list", via },
+				env,
+			);
+			expect(resolved.target.baseUrl).toStartWith("https://192.0.2.7");
+		}
+	});
+
 	describe("a CDB record's via= preference (#591)", () => {
 		const cdbVia = (value: "ssh" | "rest-api" | "native-api" | "mac-telnet") =>
 			({
-				value,
-				source: { kind: "comment-kv", key: "record:1:via" },
+				overrides: {
+					via: {
+						value,
+						source: { kind: "comment-kv", key: "record:1:via" },
+					},
+				},
 			}) as const;
 
 		test("maps the transport name to the transfer method", () => {

@@ -67,7 +67,7 @@ export const executeCommand: CliCommandMetadata = {
 			flag: "--via",
 			valueName: "<native-api|rest-api|ssh|mac-telnet>",
 			description:
-				"Pin the transport, with no fallback. Default native-api, falling back to rest-api when the API service cannot be reached (never with `--cmr`); an `http(s)://` target or port 80/443 means rest-api, any other given port native-api with no fallback, and a bare MAC target mac-telnet.",
+				"Pin the transport, with no fallback. `rest`, `http` (`www`), `https` (`www-ssl`), `api` and `api-ssl` are aliases; `http`, `https` and `api-ssl` also pin TLS off or on. Default native-api, falling back to rest-api when the API service cannot be reached (never with `--cmr`); an `http(s)://` target or port 80/443 means rest-api, any other given port native-api with no fallback, and a bare MAC target mac-telnet.",
 		},
 		...selectionCommandOptions,
 		{

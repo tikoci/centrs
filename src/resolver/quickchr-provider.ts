@@ -779,11 +779,13 @@ export function quickchrSshAuthUnavailable(
  * or an endpoint quickchr marked unavailable is `quickchr/unsupported-via`; an
  * SSH endpoint with no batch-capable (non-interactive) auth is
  * `quickchr/ssh-auth-unavailable` — centrs must not password-prompt
- * mid-fan-out.
+ * mid-fan-out. `tls` is the variant a `via` alias pinned; an endpoint of the
+ * other kind is `quickchr/unsupported-via` too.
  */
 export function quickchrConnection(
 	resolution: QuickchrResolution,
 	via: RouterOsProtocol,
+	tls?: boolean,
 ): QuickchrConnection {
 	const endpoint = resolution.services[via];
 	if (endpoint === undefined) {
@@ -793,7 +795,15 @@ export function quickchrConnection(
 			"the descriptor does not forward that service (quickchr v1 forwards rest-api/native-api/ssh)",
 		);
 	}
-	return buildConnection(resolution, via, endpoint);
+	const connection = buildConnection(resolution, via, endpoint);
+	if (tls !== undefined && via !== "ssh" && endpoint.tls !== tls) {
+		throw unsupportedVia(
+			resolution,
+			via,
+			`its endpoint is ${endpoint.tls ? "over TLS" : "not over TLS"}, and the chosen \`via\` pins the other`,
+		);
+	}
+	return connection;
 }
 
 function buildConnection(

@@ -37,7 +37,13 @@ import {
 	resolveDevicesSettings,
 } from "../devices.ts";
 import { CentrsError } from "../errors.ts";
-import { plannedProtocols, type RouterOsProtocol } from "../protocols/index.ts";
+import {
+	parseVia,
+	plannedProtocols,
+	type RouterOsProtocol,
+	type ViaChoice,
+	viaAliasNames,
+} from "../protocols/index.ts";
 import {
 	parseCommentKv,
 	type ServicePortKey,
@@ -101,6 +107,8 @@ export interface ResolverWarning {
 /** Comment-kv overrides, coerced and tagged with `comment-kv` provenance. */
 export interface CommentKvOverrides {
 	via?: ResolvedSetting<RouterOsProtocol>;
+	/** `via=` named a TLS or plain variant, such as `https`. */
+	viaTls?: boolean;
 	/** Legacy all-transport `port=`. */
 	port?: ResolvedSetting<number>;
 	/** Per-service ports (`www-port=`, `api-ssl-port=`, …); valid values only. */
@@ -522,9 +530,10 @@ export function coerceCommentKv(
 	const via = coerceVia(parsed.values.via, recordIndex, warnings);
 	if (via !== undefined) {
 		overrides.via = {
-			value: via,
+			value: via.protocol,
 			source: { kind: "comment-kv", key: keyFor("via") },
 		};
+		if (via.tls !== undefined) overrides.viaTls = via.tls;
 	}
 
 	const port = coercePort("port", parsed.values.port, recordIndex, warnings);
@@ -614,18 +623,17 @@ function coerceVia(
 	raw: string | undefined,
 	recordIndex: number,
 	warnings: ResolverWarning[],
-): RouterOsProtocol | undefined {
+): ViaChoice | undefined {
 	if (raw === undefined) {
 		return undefined;
 	}
-	if (plannedProtocols.includes(raw as RouterOsProtocol)) {
-		return raw as RouterOsProtocol;
-	}
+	const choice = parseVia(raw);
+	if (choice !== undefined) return choice;
 	return invalidOption(
 		"via",
 		raw,
 		recordIndex,
-		`unknown protocol; expected one of ${plannedProtocols.join(", ")}`,
+		`unknown protocol; expected one of ${[...plannedProtocols, ...viaAliasNames].join(", ")}`,
 		warnings,
 	);
 }

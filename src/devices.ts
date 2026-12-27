@@ -41,7 +41,7 @@ import {
 	formatCentrsErrorText,
 	serializeCentrsError,
 } from "./errors.ts";
-import { plannedProtocols, type RouterOsProtocol } from "./protocols/index.ts";
+import { parseVia, type RouterOsProtocol } from "./protocols/index.ts";
 import {
 	applyCommentKv,
 	type CommentKvUpdate,
@@ -1353,9 +1353,8 @@ function parseProtocolOption(
 	if (value === undefined) {
 		return undefined;
 	}
-	if (plannedProtocols.includes(value as RouterOsProtocol)) {
-		return value as RouterOsProtocol;
-	}
+	const choice = parseVia(value);
+	if (choice !== undefined) return choice.protocol;
 	warnings.push({
 		code: "cdb/invalid-option",
 		message: `Device property "${key}=${value}" is invalid (unknown protocol); it is ignored.`,

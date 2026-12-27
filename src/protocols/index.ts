@@ -101,6 +101,39 @@ export const plannedProtocols = protocolPlans.map(
 	(protocol) => protocol.id,
 ) as readonly RouterOsProtocol[];
 
+/** A `via` value: its protocol, and whether the name also pins TLS on or off. */
+export interface ViaChoice {
+	protocol: RouterOsProtocol;
+	tls?: boolean;
+}
+
+/**
+ * Other names for the REST and native API transports (#131): short names, and
+ * RouterOS's `/ip/service` names. A name for one variant of a service pins it,
+ * so `https` never becomes plain HTTP. `api` is the exception: it is the short
+ * name of native-api, and leaves TLS to the port and target.
+ */
+const viaAliases: Readonly<Record<string, ViaChoice>> = {
+	rest: { protocol: "rest-api" },
+	http: { protocol: "rest-api", tls: false },
+	www: { protocol: "rest-api", tls: false },
+	https: { protocol: "rest-api", tls: true },
+	"www-ssl": { protocol: "rest-api", tls: true },
+	api: { protocol: "native-api" },
+	"api-ssl": { protocol: "native-api", tls: true },
+};
+
+export const viaAliasNames: readonly string[] = Object.keys(viaAliases);
+
+/** Read a `via` value, a protocol id or an alias. `undefined` when it is neither. */
+export function parseVia(value: string | undefined): ViaChoice | undefined {
+	if (value === undefined) return undefined;
+	if (plannedProtocols.includes(value as RouterOsProtocol)) {
+		return { protocol: value as RouterOsProtocol };
+	}
+	return Object.hasOwn(viaAliases, value) ? viaAliases[value] : undefined;
+}
+
 const protocolPlansById = Object.fromEntries(
 	protocolPlans.map((protocol) => [protocol.id, protocol]),
 ) as Record<RouterOsProtocol, (typeof protocolPlans)[number]>;
