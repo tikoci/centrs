@@ -138,10 +138,10 @@ export function sshUserHost(config: SshConnectionConfig): string {
 /**
  * Map a host-`ssh` connect/auth failure (non-zero exit) to a CentrsError. Mirrors
  * the connect-level cases in {@link ./sftp.ts}'s `mapError` — both clients face
- * the same OpenSSH stderr. RouterOS *command* failures do not land here: an
- * error the channel reports with exit 0 is classified from stdout by the execute
- * orchestrator's `routerOsFailureFromResult`, and a nonzero remote exit (not
- * 255) is `SshExecClient`'s `remoteExitError` (#576).
+ * the same OpenSSH stderr. RouterOS *command* failures do not land here: a
+ * nonzero remote exit (not 255), or an error RouterOS reports with exit 0
+ * ({@link endsWithRouterOsError}), is `SshExecClient`'s `remoteExitError`
+ * (#576, #741).
  */
 export function mapSshConnectError(
 	stderr: string,
@@ -301,6 +301,28 @@ export function cleanConsoleOutput(stdout: string): string {
 	return lines.join("\n");
 }
 
+/**
+ * The location that ends a RouterOS error: `(/path; line N)`, `(:error; line
+ * N)`, `(/path (argument); line N)` or `(line N column M)`.
+ */
+const ERROR_LOCATION =
+	/\((?:[/:][^\s();]*(?: \([^()]*\))?; line \d+|line \d+ column \d+)\)$/;
+
+/**
+ * Whether raw SSH stdout ends with the error that stopped the command. The exit
+ * status alone cannot say: before 7.26beta3, RouterOS sometimes sends exit 0
+ * for a failed script, when it is the first to use some menus since boot or
+ * after they sat idle (#741).
+ *
+ * RouterOS ends the error line with a bare LF, and everything a command prints
+ * with CRLF. So a log line or a caught error that a script prints, which can
+ * end with the same location text, is not taken for a failure. Measured on CHR
+ * 7.21.4, 7.24.8, 7.25.3 and 7.26rc4.
+ */
+export function endsWithRouterOsError(stdout: string): boolean {
+	return /[^\r\n]\n$/.test(stdout) && ERROR_LOCATION.test(stdout.slice(0, -1));
+}
+
 export interface SshExecResult {
 	exitCode: number;
 	stdout: string;
@@ -402,7 +424,8 @@ export class SshExecClient {
 	/**
 	 * Run one command; returns cleaned stdout. Throws on a connect/auth failure,
 	 * on a timeout (keeping any output captured before it, #592), and when
-	 * RouterOS ends the command with a nonzero exit (#576).
+	 * RouterOS ends the command with a nonzero exit (#576) or, for the requested
+	 * command, with an error and exit 0 (#741).
 	 */
 	async exec(command: string, options: SshExecOptions = {}): Promise<string> {
 		const ran = await this.run(this.argv(command), this.config.timeoutMs);
@@ -449,6 +472,10 @@ export class SshExecClient {
 			}
 			// A remote exit status is RouterOS's answer, so the command ran.
 			if (!reached) options.onSent?.();
+			throw this.remoteExitError(command, result);
+		}
+		// Only the requested command: the `:parse` gate reads its own output.
+		if (options.onSent && endsWithRouterOsError(result.stdout)) {
 			throw this.remoteExitError(command, result);
 		}
 		return cleanConsoleOutput(result.stdout);
@@ -532,7 +559,8 @@ export class SshExecClient {
 	}
 
 	/**
-	 * RouterOS ran the command and ended it with a nonzero exit. Its diagnostic
+	 * RouterOS ran the command and ended it with an error, normally with a
+	 * nonzero exit (see {@link endsWithRouterOsError} for exit 0). Its diagnostic
 	 * is on stdout (CHR 7.25.1 / 7.24.6: `bad command name print (line 1
 	 * column 1)`); a recognized one keeps its specific `routeros/*` code.
 	 */
@@ -570,7 +598,9 @@ export class SshExecClient {
 		return new CentrsError({
 			code: "routeros/command-failed",
 			summary: output
-				? `RouterOS ended the SSH command with exit ${result.exitCode}: ${output.split("\n")[0]}`
+				? result.exitCode === 0
+					? `RouterOS stopped the SSH command with an error, but sent exit 0: ${output.split("\n").at(-1)}`
+					: `RouterOS ended the SSH command with exit ${result.exitCode}: ${output.split("\n")[0]}`
 				: `RouterOS ended the SSH command with exit ${result.exitCode} and printed no diagnostic.`,
 			remediation: `The command reached the router and RouterOS refused it; its output is in \`context.output\`.${lineNote}`,
 			context,

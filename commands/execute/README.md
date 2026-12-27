@@ -289,6 +289,21 @@ path-POST reads and `/console/inspect` are `rest-api`/`native-api`-only. Green v
 `test/integration/execute-ssh.test.ts` (S1–S4); see `src/protocols/ssh.ts` for the
 no-PTY/clean-output grounding.
 
+### SSH exit status
+
+Before 7.26beta3, RouterOS sometimes sends exit 0 for a script that failed
+(#741). It happens when the script is the first to use some menus since boot,
+such as `/radius`, `/file` or `/tool/netwatch`, or uses them again after about
+25 seconds idle. The 7.26beta3 changelog lists the fix; 7.25.3 and 7.24.8 do not
+have it.
+
+So `execute` does not rely on the exit status alone. RouterOS ends its own error
+line with a bare LF and everything a script prints with CRLF (CHR 7.21.4,
+7.24.8, 7.25.3 and 7.26rc4). When the output ends with a bare LF and an error
+location such as `(:error; line 1)`, the command failed: the envelope is the
+same as with exit 1, with `context.exitCode: 0`. An error the script catches
+and prints, or a log line that quotes one, ends with CRLF and stays output.
+
 `ssh-key` stores a private key **path**, never private key material. The resolved
 path may appear in `meta.settings.sshKey` with its source, so an issue report
 can explain why a key was selected. Private key contents, passphrases, agent
