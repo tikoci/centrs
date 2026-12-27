@@ -120,7 +120,7 @@ resolver settings.
 | `identity`      | lookup   | Device `/system/identity`; a resolvable handle. May repeat across records. |
 | `mac`           | lookup   | A MAC, when `target` is not the MAC.                                    |
 | `ip`            | lookup   | An IP, when `target` is not the IP.                                     |
-| `via`           | override | Transport for this device (`rest-api`, `native-api`, `ssh`, …). A pin: it never falls back. |
+| `via`           | override | Transport for this device (`rest-api`, `native-api`, `ssh`, …, or an alias; `https` and `api-ssl` also require TLS). A pin: it never falls back. |
 | `validate`      | override | `true` / `false`. `false` is the escape hatch; CLI overrides.           |
 | `timeout`       | override | Default request timeout in ms. Per-transport caps still apply.          |
 | `port`          | override | Legacy all-transport port (REST, native API, SSH, MAC-Telnet delivery). Prefer the per-service keys below. With no `via`, 80/443 mean rest-api and any other number native-api, with no fallback. Omitted when equal to the protocol default. |

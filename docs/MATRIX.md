@@ -182,7 +182,7 @@ maintainer adds it here.
    still never falls back. Ports are stored per service, not as one `port=`.
    Issues: #588, #620, #621, #622, #131. Done: the default and its fallback
    (#588). Left: per-service env and config port keys (#620), the legacy
-   `port=` tip (#621) and `via` aliases (#131).
+   `port=` tip (#621).
    [Protocol selection](CONSTITUTION.md#protocol-selection) changes in the
    same PR.
 2. **[Devices and onboarding](#devices-and-onboarding).** Port discovery

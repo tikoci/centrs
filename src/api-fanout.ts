@@ -61,7 +61,7 @@ import {
 	terminalSafeLine,
 } from "./errors.ts";
 import { promptForWriteConfirmation } from "./execute.ts";
-import { plannedProtocols, type RouterOsProtocol } from "./protocols/index.ts";
+import { parseVia, type RouterOsProtocol } from "./protocols/index.ts";
 import {
 	assertNoMatchInFanout,
 	emptyWriteSelectionError,
@@ -206,7 +206,7 @@ export async function apiFanout(
 	// Deliberately CLI/env only, not `config`: a member's CDB `via=` outranks it.
 	const pinnedVia = request.via ?? env["CENTRS_VIA"];
 	if (pinnedVia !== undefined) {
-		assertApiProtocolSupported(pinnedVia);
+		assertApiProtocolSupported(parseVia(pinnedVia)?.protocol ?? pinnedVia);
 	}
 
 	const expand = internals.expand ?? expandSelection;
@@ -409,11 +409,7 @@ export function buildApiFanoutErrorEnvelope(
 						"Re-run with `--format json` to capture the structured error details.",
 					cause: error,
 				});
-	const requestedVia = plannedProtocols.includes(
-		request.via as RouterOsProtocol,
-	)
-		? (request.via as RouterOsProtocol)
-		: null;
+	const requestedVia = parseVia(request.via)?.protocol ?? null;
 	return {
 		ok: false,
 		error: serializeCentrsError(centrsError),

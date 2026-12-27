@@ -39,7 +39,7 @@ import {
 import type { ProtocolAdapter } from "./protocols/adapter.ts";
 import {
 	getProtocolPlan,
-	plannedProtocols,
+	parseVia,
 	type RouterOsProtocol,
 } from "./protocols/index.ts";
 import {
@@ -595,11 +595,7 @@ export function buildRetrieveErrorEnvelope(
 					cause: error,
 				});
 
-	const requestedVia = plannedProtocols.includes(
-		request.via as RouterOsProtocol,
-	)
-		? (request.via as RouterOsProtocol)
-		: null;
+	const requestedVia = parseVia(request.via)?.protocol ?? null;
 
 	return {
 		ok: false,

@@ -321,6 +321,12 @@ describe("execute --cmr: selection and binding", () => {
 			expect(envelope.warnings.map((w) => w.code)).toEqual([
 				"cmr/caller-policy-not-enforced",
 			]);
+			expect(
+				buildExecuteCmrErrorEnvelope(
+					{ targetInput: "192.0.2.1", via: "https" },
+					error,
+				).meta.via,
+			).toBe("rest-api");
 		});
 
 		test("a login with every script policy gets no warning", async () => {

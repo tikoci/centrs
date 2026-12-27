@@ -33,7 +33,11 @@ import {
 	formatCentrsErrorText,
 	serializeCentrsError,
 } from "./errors.ts";
-import { plannedProtocols, type RouterOsProtocol } from "./protocols/index.ts";
+import {
+	parseVia,
+	plannedProtocols,
+	viaAliasNames,
+} from "./protocols/index.ts";
 import { servicePortKeys } from "./resolver/comment-kv.ts";
 import {
 	DEFAULT_RECORD_TARGET,
@@ -165,6 +169,12 @@ const TRANSFER_VIA_VALUES = [
 	"rest-api",
 	"native",
 	"native-api",
+	"http",
+	"https",
+	"www",
+	"www-ssl",
+	"api",
+	"api-ssl",
 	"sftp",
 	"ssh",
 	"scp",
@@ -239,11 +249,11 @@ export const settingsManagedKeys: readonly SettingsKeyDef[] = [
 		commentKvKey: "via",
 		parse: (raw) => {
 			const value = raw.trim();
-			if (!plannedProtocols.includes(value as RouterOsProtocol)) {
+			if (parseVia(value) === undefined) {
 				throw new CentrsError({
 					code: "settings/invalid-via",
 					summary: `Unsupported protocol identifier: ${value}`,
-					remediation: `Choose one of ${plannedProtocols.join(", ")}.`,
+					remediation: `Choose one of ${[...plannedProtocols, ...viaAliasNames].join(", ")}.`,
 					context: { via: value },
 				});
 			}

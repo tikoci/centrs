@@ -562,6 +562,9 @@ class RestAdapter implements ProtocolAdapter {
 		} = {
 			...init,
 			headers,
+			// RouterOS REST never redirects. Following one could resend a write in
+			// plaintext, or lose track of whether the first server got it.
+			redirect: "manual",
 			// A caller's signal abandons the request; the timeout still applies.
 			signal: AbortSignal.any([
 				controller.signal,
@@ -577,6 +580,11 @@ class RestAdapter implements ProtocolAdapter {
 		try {
 			const response = await fetch(url, fetchInit);
 			status = response.status;
+			if (status >= 300 && status <= 399) {
+				// The headers decide it; the body may never end.
+				void response.body?.cancel().catch(() => {});
+				throw this.redirectError(status, path, response.headers);
+			}
 			// A binary reply decodes as a byte string through Buffer's latin1;
 			// WHATWG latin1 is windows-1252 and loses 0x80–0x9f. Errors stay UTF-8
 			// text for the message.
@@ -603,6 +611,30 @@ class RestAdapter implements ProtocolAdapter {
 		} finally {
 			clearTimeout(timeoutHandle);
 		}
+	}
+
+	private redirectError(
+		status: number,
+		path: string,
+		headers: Headers,
+	): CentrsError {
+		const { protocol, host, port, baseUrl } = this.config;
+		const location = redirectOrigin(headers, baseUrl);
+		const toHttps =
+			baseUrl.startsWith("http://") && location?.startsWith("https://");
+		return new CentrsError({
+			code: "transport/redirect-refused",
+			summary: `${formatEndpoint(host, port)} answered with a redirect (HTTP ${status}), which centrs does not follow.`,
+			remediation: `RouterOS REST does not redirect, so a proxy or another web server answered. Target the router's own REST service, or fix the proxy.${toHttps ? " If the router serves REST over HTTPS at this address, use `--via https` without `http://` in the target." : ""}`,
+			context: {
+				via: protocol,
+				host,
+				port,
+				path,
+				status,
+				...(location !== undefined ? { location } : {}),
+			},
+		});
 	}
 
 	private mapHttpFailure(
@@ -756,6 +788,29 @@ class RestAdapter implements ProtocolAdapter {
 				remediation:
 					"RouterOS ships a self-signed certificate by default. Install a trusted chain, or pass `--insecure` (`CENTRS_INSECURE=1`) to accept it; an HTTP URL also avoids TLS.",
 				context: { via: protocol, host, port, path },
+				cause: error,
+			});
+		}
+
+		// Once a reply has started, the handshake is long done.
+		if (codes.includes("eproto") && status === undefined) {
+			return new CentrsError({
+				code: "transport/tls-handshake-failed",
+				summary: `${formatEndpoint(host, port)} did not complete a TLS handshake for REST.`,
+				remediation:
+					"Either the port belongs to a plaintext service, or `www-ssl` has no certificate (`/ip/service/set www-ssl certificate=<name>`). Use the `www-ssl` port, or `--via http` with the `www` port and no `https://` in the target, which sends the login unencrypted.",
+				context: { via: protocol, host, port, path, tls: true },
+				cause: error,
+			});
+		}
+
+		if (codes.includes("malformed_http_response")) {
+			return new CentrsError({
+				code: "transport/network",
+				summary: `${formatEndpoint(host, port)} answered, but not with HTTP.`,
+				remediation:
+					"The port may belong to another service: use `--via https` without `http://` in the target for a `www-ssl` port, or `--via native-api` for an API port (the `api-ssl` one if a CDB record saves `via=https` or `via=api-ssl`).",
+				context: { via: protocol, host, port, path, ...answered },
 				cause: error,
 			});
 		}
@@ -1562,6 +1617,14 @@ function edgeEvidence(headers: Headers): {
 	if (contentType) evidence.contentType = contentType;
 	if (headers.has("cf-ray")) evidence.cfRay = "present";
 	return evidence;
+}
+
+/** Where a redirect points, without its path or query: those can hold tokens. */
+function redirectOrigin(headers: Headers, base: string): string | undefined {
+	const location = headers.get("location");
+	if (location === null || !URL.canParse(location, base)) return undefined;
+	const { protocol, host } = new URL(location, base);
+	return `${protocol}//${host}`;
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {

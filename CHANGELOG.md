@@ -35,6 +35,24 @@ to `@next`; `@latest` stays on 0.1.10.
   Only flags and the process environment may name a file: `settings set`
   refuses the keys and the `centrs.env` loader drops them.
 
+- **`via` aliases** (#131): `rest`, `http`/`www`, `https`/`www-ssl`, `api` and
+  `api-ssl` work wherever a `via` does: `--via`, `CENTRS_VIA`, `centrs.env`, a
+  CDB `via=`, MCP and the library. `http`/`www` pin plain HTTP, and
+  `https`/`www-ssl`/`api-ssl` pin TLS, along with that service's port; a target
+  written with the other scheme is `usage/conflicting-flags`. Results keep
+  reporting `rest-api` or `native-api`. A record saved with `via=https` or
+  `via=api-ssl` keeps TLS when `--via` names only a protocol. `transfer` reads
+  `CENTRS_TRANSFER_VIA`, not `CENTRS_VIA`, and does not infer HTTPS from
+  `--port 443`: use `--via https` or an `https://` target.
+- **`transport/tls-handshake-failed`** (#131): a TLS connection to a port that
+  does not speak TLS. The native API reported it as
+  `transport/tls-certificate` and suggested `--insecure`, which could not help;
+  REST reported `transport/network`. A plaintext connection to a TLS port keeps
+  its code and now says which `--via` to use.
+- **REST redirects are refused** (#131) with the new
+  `transport/redirect-refused` instead of followed: one could resend a write over plain HTTP. RouterOS never sends one,
+  and a redirect to another origin already lost the login.
+
 ### Changed
 
 - **native-api is the default transport of `retrieve` and `api`**, as it was of

@@ -18,7 +18,7 @@
  */
 
 import { CentrsError, serializeCentrsError } from "./errors.ts";
-import type { RouterOsProtocol } from "./protocols/index.ts";
+import { parseVia, type RouterOsProtocol } from "./protocols/index.ts";
 import {
 	createUdpMacTelnetTransport,
 	isBroadcastHost,
@@ -156,6 +156,11 @@ export interface ResolveTerminalOptions {
 	resolveQuickchr?: (name: string) => Promise<QuickchrResolution>;
 }
 
+/** `https` and the other aliases name transports that have no terminal. */
+function canonicalVia(via: string): string {
+	return parseVia(via)?.protocol ?? via;
+}
+
 /** Reject any transport without a terminal capability (mac-telnet + ssh). */
 function gateTerminalVia(via: string): void {
 	if (via === "mac-telnet" || via === "ssh") {
@@ -190,7 +195,7 @@ export async function resolveTerminalRequest(
 	// `cdb/not-found-target` that masks the real "no terminal capability" reason).
 	const preliminaryVia = request.via ?? env["CENTRS_VIA"];
 	if (preliminaryVia !== undefined) {
-		gateTerminalVia(preliminaryVia);
+		gateTerminalVia(canonicalVia(preliminaryVia));
 	}
 	const config = await loadEnvFileDefaults(env);
 	if (request.quickchr !== undefined) {
@@ -222,7 +227,7 @@ export async function resolveTerminalRequest(
 		cdb?.overrides.via,
 		config,
 	);
-	const viaValue = via?.value ?? defaultVia;
+	const viaValue = canonicalVia(via?.value ?? defaultVia);
 	// Re-gate on the fully resolved value to catch a CDB comment-kv `via=` override.
 	gateTerminalVia(viaValue);
 	// A MAC target over the IP transport (`--via ssh`) needs an IP. Resolve it
@@ -318,7 +323,7 @@ async function resolveQuickchrTerminal(
 			context: { machine, target: request.targetInput },
 		});
 	}
-	const via =
+	const via = canonicalVia(
 		resolveStringSetting(
 			request.via,
 			env,
@@ -328,7 +333,8 @@ async function resolveQuickchrTerminal(
 			undefined,
 			undefined,
 			config,
-		)?.value ?? "ssh";
+		)?.value ?? "ssh",
+	);
 	gateTerminalVia(via);
 	const resolution = await (options.resolveQuickchr ?? resolveQuickchrTarget)(
 		machine,

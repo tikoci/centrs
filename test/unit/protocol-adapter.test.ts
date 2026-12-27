@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import {
 	isRetryableFanoutError,
 	NOT_SENT_TRANSPORT_CODES,
@@ -275,6 +275,32 @@ describe("RestAdapter retrieve operations", () => {
 			}
 		});
 	}
+
+	test("TLS that breaks inside a reply is not a failed handshake (#131)", async () => {
+		const body = new ReadableStream({
+			pull(controller) {
+				controller.error(
+					Object.assign(new Error("EPROTO: The TLS handshake failed."), {
+						code: "EPROTO",
+					}),
+				);
+			},
+		});
+		const fetchSpy = spyOn(globalThis, "fetch").mockImplementation(
+			(async () => new Response(body)) as unknown as typeof fetch,
+		);
+		try {
+			const error = await createProtocolAdapter(restConfig())
+				.getSingleton("/system/resource")
+				.catch((caught: unknown) => caught);
+			expect(error).toMatchObject({
+				code: "transport/network",
+				context: { status: 200 },
+			});
+		} finally {
+			fetchSpy.mockRestore();
+		}
+	});
 
 	test("edge-auth-failed records which layer refused, without secrets", async () => {
 		const edgeCase = restFailureCases.find((c) =>
