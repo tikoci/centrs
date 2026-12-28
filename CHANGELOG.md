@@ -246,6 +246,14 @@ to `@next`; `@latest` stays on 0.1.10.
 
 ### Fixed
 
+- **A script that fails over SSH is no longer reported as `ok: true`** (#741).
+  Before 7.26beta3, RouterOS sometimes sends exit 0 for a failed script, and
+  `execute --via ssh` then returned success for some errors and left
+  `partialRunPossible` and `transport/write-outcome-unknown` off the others,
+  even when an earlier statement had changed the router. centrs now recognizes
+  the error line RouterOS ends the output with, and reports the same error as
+  with exit 1 (`context.exitCode` is `0`).
+
 - **`explain` no longer misses a write behind a comment that holds a `]`**
   (#701). In `:put "$[\ # ]⏎/system/identity/set name=x]"` the comment's `]`
   closed the bracket, so a script that writes got `containsWrite: false`.
