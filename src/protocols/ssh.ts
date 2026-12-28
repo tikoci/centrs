@@ -302,25 +302,21 @@ export function cleanConsoleOutput(stdout: string): string {
 }
 
 /**
- * The location that ends a RouterOS error: `(/path; line N)`, `(:error; line
- * N)`, `(/path (argument); line N)` or `(line N column M)`.
- */
-const ERROR_LOCATION =
-	/\((?:[/:][^\s();]*(?: \([^()]*\))?; line \d+|line \d+ column \d+)\)$/;
-
-/**
- * Whether raw SSH stdout ends with the error that stopped the command. The exit
- * status alone cannot say: before 7.26beta3, RouterOS sometimes sends exit 0
- * for a failed script, when it is the first to use some menus since boot or
- * after they sat idle (#741).
+ * Whether raw SSH stdout shows that RouterOS ended the command with an error.
+ * The exit status alone cannot say: before 7.26beta3, RouterOS sometimes sends
+ * exit 0 for a failed script, when it is the first to use some menus since boot
+ * or after they sat idle (#741).
  *
- * RouterOS ends the error line with a bare LF, and everything a command prints
- * with CRLF. So a log line or a caught error that a script prints, which can
- * end with the same location text, is not taken for a failure. Measured on CHR
- * 7.21.4, 7.24.8, 7.25.3 and 7.26rc4.
+ * RouterOS ends its closing error line with a bare LF, and everything a command
+ * prints with CRLF. On CHR 7.26rc4, whose exit status is reliable, the bare LF
+ * and a nonzero exit went together in all 394 commands tried, so this restores
+ * the status RouterOS should have sent. That includes a top-level `:return
+ * <value>`, which RouterOS always ends with exit 1. The text is not checked: a
+ * verbose `/import` fails with no location, and a printed log line can carry
+ * one.
  */
 export function endsWithRouterOsError(stdout: string): boolean {
-	return /[^\r\n]\n$/.test(stdout) && ERROR_LOCATION.test(stdout.slice(0, -1));
+	return stdout.endsWith("\n") && !stdout.endsWith("\r\n");
 }
 
 export interface SshExecResult {
@@ -595,13 +591,15 @@ export class SshExecClient {
 		const lineNote = multiStatement
 			? " RouterOS stops a script at the failing statement, so the statements (and loop iterations) before it have already run; check their effect before running the script again."
 			: "";
+		const ended =
+			result.exitCode === 0
+				? "RouterOS stopped the SSH command with an error, but sent exit 0"
+				: `RouterOS ended the SSH command with exit ${result.exitCode}`;
 		return new CentrsError({
 			code: "routeros/command-failed",
 			summary: output
-				? result.exitCode === 0
-					? `RouterOS stopped the SSH command with an error, but sent exit 0: ${output.split("\n").at(-1)}`
-					: `RouterOS ended the SSH command with exit ${result.exitCode}: ${output.split("\n")[0]}`
-				: `RouterOS ended the SSH command with exit ${result.exitCode} and printed no diagnostic.`,
+				? `${ended}: ${output.split("\n").at(-1)}`
+				: `${ended} and printed no diagnostic.`,
 			remediation: `The command reached the router and RouterOS refused it; its output is in \`context.output\`.${lineNote}`,
 			context,
 			causeData: output || stderr || `exit ${result.exitCode}`,

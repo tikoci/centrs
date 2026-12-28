@@ -393,6 +393,14 @@ describe("SshExecClient: an error with exit 0 (#741)", () => {
 			"routeros/command-failed",
 		],
 		["bad command name x (line 1 column 1)\n", "routeros/unknown-path"],
+		// `/import … verbose=yes` prints its error without a location.
+		[
+			"0\r\n#line 1\r\n:error boom\r\nScript Error: boom\n",
+			"routeros/command-failed",
+		],
+		// A top-level `:return` always ends with exit 1 where the status is
+		// reliable (CHR 7.26rc4), whatever the value looks like.
+		["0\r\nsaved (line 1 column 2)\n", "routeros/command-failed"],
 	] as const)("%j fails as it does with exit 1", async (stdout, code) => {
 		const zero = (await run(stdout, 0)) as CentrsError;
 		const one = (await run(stdout, 1)) as CentrsError;
@@ -407,11 +415,11 @@ describe("SshExecClient: an error with exit 0 (#741)", () => {
 	});
 
 	test("an unrecognized error is named in the summary, not the output before it", async () => {
-		const error = (await run(
-			"0\r\nScript Error: missing value(s) of argument(s) address (/ip/address/add; line 1)\n",
-			0,
-		)) as CentrsError;
-		expect(error.summary).toContain("sent exit 0: Script Error: missing");
+		const stdout = "0\r\n:error boom\r\nScript Error: boom\n";
+		const zero = (await run(stdout, 0)) as CentrsError;
+		expect(zero.summary).toContain("sent exit 0: Script Error: boom");
+		const one = (await run(stdout, 1)) as CentrsError;
+		expect(one.summary).toContain("with exit 1: Script Error: boom");
 	});
 
 	test("a single failed statement is not a partial run", async () => {
@@ -429,11 +437,10 @@ describe("SshExecClient: an error with exit 0 (#741)", () => {
 		"before\r\ninner (:error; line 1)\r\n",
 		// `/log/print` shows RouterOS's own log line for an earlier error.
 		" 2026-12-27 23:21:20 script,error boom (:error; line 1)\r\n\r\n",
-		// A bare LF without a location is not known to be an error.
-		"before\r\n5\n",
-		"before\r\nno such item\n",
+		// `:put [/file/get lf.txt contents]`: a printed value's own LF is
+		// followed by the CRLF `:put` adds.
+		"one\ntwo\n\r\n",
 		"fine\r\n",
-		"\n",
 		"",
 	])("%j with exit 0 is output", async (stdout) => {
 		expect(endsWithRouterOsError(stdout)).toBe(false);
