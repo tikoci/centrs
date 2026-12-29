@@ -5,13 +5,18 @@
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import {
+	chmod,
+	copyFile,
 	lstat,
 	mkdir,
 	mkdtemp,
 	readdir,
 	readFile,
+	realpath,
 	rm,
+	stat,
 	symlink,
+	unlink,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -19,7 +24,10 @@ import {
 	winBoxCdbLockPath,
 	withWinBoxCdbLock,
 } from "../../src/data/winbox-cdb-lock.ts";
-import { listWinBoxCdbBackups } from "../../src/data/winbox-cdb-write.ts";
+import {
+	listWinBoxCdbBackups,
+	writeWinBoxCdb,
+} from "../../src/data/winbox-cdb-write.ts";
 import {
 	addDevice,
 	CentrsError,
@@ -29,7 +37,7 @@ import {
 	removeDevice,
 	setDevice,
 } from "../../src/index.ts";
-import { settingsSet } from "../../src/settings.ts";
+import { settingsReset, settingsSet } from "../../src/settings.ts";
 import { HERMETIC_ENV } from "./hermetic-env.ts";
 
 const dirs: string[] = [];
@@ -46,7 +54,10 @@ async function linkedCdb(): Promise<{
 	link: string;
 	real: string;
 }> {
-	const base = await mkdtemp(join(tmpdir(), "centrs-cdb-symlink-"));
+	// Real: macOS's temporary directory is behind a symlink of its own.
+	const base = await realpath(
+		await mkdtemp(join(tmpdir(), "centrs-cdb-symlink-")),
+	);
 	dirs.push(base);
 	const home = join(base, "home");
 	const store = join(base, "store");
@@ -148,11 +159,132 @@ describe.skipIf(process.platform === "win32")("a symlinked CDB (#745)", () => {
 		expect(await isLink(outer)).toBe(true);
 		expect(await isLink(link)).toBe(true);
 	});
+
+	/** Point `link` at a byte-identical second CDB. */
+	async function retarget(link: string, real: string): Promise<string> {
+		const other = `${real}.other`;
+		await copyFile(real, other);
+		await unlink(link);
+		await symlink(other, link);
+		return other;
+	}
+
+	test("encrypt refuses a link moved while it waited for the lock", async () => {
+		const { link, real } = await linkedCdb();
+		const before = await readFile(real);
+		let pending: Promise<unknown> | undefined;
+		let other = "";
+		const waiting = Promise.withResolvers<void>();
+		await withWinBoxCdbLock(
+			real,
+			async () => {
+				pending = encryptCdb({
+					cdbFile: link,
+					cdbPassword: "cdb-key",
+					env: HERMETIC_ENV,
+					lock: {
+						// Another process, which asks this once it has resolved the link
+						// and found the lock held.
+						pid: process.pid + 1,
+						pidScope: "test",
+						isProcessAlive: () => {
+							waiting.resolve();
+							return true;
+						},
+					},
+				}).catch((cause) => cause);
+				await waiting.promise;
+				other = await retarget(link, real);
+			},
+			{ pidScope: "test" },
+		);
+		expect(await pending).toMatchObject({
+			code: "cdb/conflict",
+			context: { expectedTarget: real, currentTarget: other },
+		});
+		expect(await readFile(real)).toEqual(before);
+		expect(await readFile(other)).toEqual(before);
+	});
+
+	test("a link moved just before the publish is refused", async () => {
+		const { store, link, real } = await linkedCdb();
+		const cdb = await loadCdb({ cdbFile: link, env: HERMETIC_ENV });
+		const before = await readFile(real);
+		await expect(
+			writeWinBoxCdb(link, [], {
+				expectedRevision: cdb.revision,
+				skipBackup: true,
+				beforePublish: async () => {
+					await retarget(link, real);
+				},
+			}),
+		).rejects.toMatchObject({ code: "cdb/conflict" });
+		expect(await readFile(real)).toEqual(before);
+		// No temp file or lock is left.
+		expect((await readdir(store)).sort()).toEqual([
+			"real.cdb",
+			"real.cdb.other",
+		]);
+	});
+
+	test("a broken link names the link and never suggests init", async () => {
+		const { link, real } = await linkedCdb();
+		await unlink(real);
+		const options = { cdbFile: link, env: HERMETIC_ENV };
+		for (const attempt of [
+			() => loadCdb(options),
+			() => initCdb(options),
+			() => encryptCdb({ ...options, cdbPassword: "cdb-key" }),
+		]) {
+			const error = await attempt().catch((cause) => cause);
+			expect(error).toMatchObject({
+				code: "cdb/not-found",
+				context: { linkTarget: join("..", "store", "real.cdb") },
+			});
+			expect((error as CentrsError).remediation).not.toContain("init");
+		}
+		expect(await isLink(link)).toBe(true);
+	});
 });
 
 describe.skipIf(process.platform === "win32")(
 	"a symlinked centrs.env (#745)",
 	() => {
+		async function linkedSettings(target: string): Promise<{
+			base: string;
+			link: string;
+			env: Record<string, string>;
+		}> {
+			const base = await mkdtemp(join(tmpdir(), "centrs-env-symlink-"));
+			dirs.push(base);
+			await mkdir(join(base, "tikoci"));
+			const link = join(base, "tikoci", "centrs.env");
+			await symlink(join(base, target), link);
+			return { base, link, env: { XDG_CONFIG_HOME: base } };
+		}
+		const modeOf = async (path: string) => (await stat(path)).mode & 0o777;
+
+		test("set and reset keep a 0600 file and its backup private", async () => {
+			const { base, env } = await linkedSettings("real.env");
+			const real = join(base, "real.env");
+			await Bun.write(real, "CENTRS_VIA=ssh\n");
+			await chmod(real, 0o600);
+			// A wider backup from an earlier version.
+			await Bun.write(`${real}.bak`, "old");
+			await chmod(`${real}.bak`, 0o644);
+			const umask = process.umask(0o022);
+			try {
+				await settingsSet({ attr: "format", value: "json", env });
+				expect(await modeOf(real)).toBe(0o600);
+				expect(await modeOf(`${real}.bak`)).toBe(0o600);
+				await settingsReset({ attr: "format", env });
+				expect(await modeOf(real)).toBe(0o600);
+				expect(await modeOf(`${real}.bak`)).toBe(0o600);
+			} finally {
+				process.umask(umask);
+			}
+		});
+
 		test("settings set writes through the link", async () => {
 			const base = await mkdtemp(join(tmpdir(), "centrs-env-symlink-"));
 			dirs.push(base);
@@ -172,20 +304,22 @@ describe.skipIf(process.platform === "win32")(
 			expect(await isLink(link)).toBe(true);
 		});
 
-		test("a link to a missing file is refused, not replaced", async () => {
-			const base = await mkdtemp(join(tmpdir(), "centrs-env-symlink-"));
-			dirs.push(base);
-			await mkdir(join(base, "tikoci"));
-			const link = join(base, "tikoci", "centrs.env");
-			await symlink(join(base, "missing.env"), link);
-			await expect(
-				settingsSet({
-					attr: "format",
-					value: "json",
-					env: { XDG_CONFIG_HOME: base },
-				}),
-			).rejects.toThrow("which does not exist");
-			expect(await isLink(link)).toBe(true);
-		});
+		// Missing file, a link to itself, and a directory.
+		test.each(["missing.env", join("tikoci", "centrs.env"), "tikoci"])(
+			"set and reset refuse a link to %s",
+			async (target) => {
+				const { link, env } = await linkedSettings(target);
+				for (const attempt of [
+					() => settingsSet({ attr: "format", value: "json", env }),
+					() => settingsReset({ attr: "format", env }),
+					() => settingsReset({ env }),
+				]) {
+					await expect(attempt()).rejects.toMatchObject({
+						code: "settings/unusable-file",
+					});
+				}
+				expect(await isLink(link)).toBe(true);
+			},
+		);
 	},
 );

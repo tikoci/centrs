@@ -17,6 +17,10 @@ You normally see this error from them only when the CDB is changing continuously
 `devices encrypt` and direct library mutations do not replay automatically;
 they receive `cdb/conflict` on the first stale write.
 
+A CDB path that is a symlink gives this error too when the link is pointed at
+another file while a write is running or waiting for the lock. `context` then has
+`expectedTarget` and `currentTarget`.
+
 ## Fix
 
 - CLI / MCP: retry the command. If it conflicts again, another writer is busy;

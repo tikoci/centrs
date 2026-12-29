@@ -13,8 +13,9 @@
  * nothing: the temp file and the target are in the same real directory, and the
  * path in messages stays the one the user gave.
  *
- * A symlink to a missing file is refused (`ENOENT`). It is more likely an
- * unmounted volume or a typo than a request to create the file there.
+ * A symlink that leads to no file is refused (`ENOENT`, or `ELOOP` for links
+ * that lead to each other). It is more likely an unmounted volume or a typo than
+ * a request to create the file there. Callers give it their own error code.
  */
 
 import { lstat, readlink, realpath } from "node:fs/promises";
@@ -30,14 +31,28 @@ export async function resolveSymlinkTarget(path: string): Promise<string> {
 	try {
 		return await realpath(path);
 	} catch (error) {
-		if (errorCode(error) !== "ENOENT") throw error;
-		throw Object.assign(
-			new Error(
-				`ENOENT: ${path} is a symlink to ${await readlink(path)}, which does not exist`,
-				{ cause: error },
-			),
-			{ code: "ENOENT", path },
+		const code = errorCode(error);
+		if (code !== "ENOENT" && code !== "ELOOP") throw error;
+		throw new BrokenSymlinkError(path, await readlink(path), code, error);
+	}
+}
+
+/** A symlink that leads to no file. */
+export class BrokenSymlinkError extends Error {
+	constructor(
+		readonly path: string,
+		/** What the link says, as written in it. */
+		readonly linkTarget: string,
+		readonly code: "ENOENT" | "ELOOP",
+		cause: unknown,
+	) {
+		super(
+			code === "ELOOP"
+				? `${path} is a symlink to ${linkTarget}, which leads back to itself`
+				: `${path} is a symlink to ${linkTarget}, which does not exist`,
+			{ cause },
 		);
+		this.name = "BrokenSymlinkError";
 	}
 }
 

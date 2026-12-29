@@ -14,6 +14,10 @@ written, and no router was contacted.
   to start an encrypted CDB, or let the first `devices add` create it
   encrypted.
 
+- The CDB path is a symlink that leads to no file *(unit)*, such as one into a
+  volume that is not mounted. `context.linkTarget` is what the link says.
+  Writes, `devices init` included, refuse it at the default path too.
+
 Otherwise a missing default CDB (`~/.config/tikoci/winbox.cdb`) is not this
 error: reads see it as empty, and the first write creates it and warns
 [`cdb/created`](created.md).
@@ -23,6 +27,8 @@ error: reads see it as empty, and the first write creates it and warns
 - Check the path in `context.cdbFile`.
 - To start a new CDB at that path: `centrs devices init --cdb-file <path>`
   (add `--encrypt --cdb-password …` for an encrypted one).
+- For a broken symlink, mount or restore the file it points to, or correct the
+  link. centrs does not replace the link.
 
 ## Related
 

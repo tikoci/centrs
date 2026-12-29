@@ -31,6 +31,7 @@ import {
 	winBoxCdbRevisionOf,
 } from "./data/winbox-cdb-lock.ts";
 import {
+	resolveCdbTarget,
 	type WriteWinBoxCdbOptions,
 	type WriteWinBoxCdbResult,
 	writeWinBoxCdb,
@@ -500,6 +501,7 @@ export async function encryptCdb(
 		settings.cdbFile.source.kind === "default" &&
 		!(await Bun.file(cdbFile).exists())
 	) {
+		await resolveCdbTarget(cdbFile);
 		throw new CentrsError({
 			code: "cdb/not-found",
 			summary: `No CDB at the default path to encrypt: ${cdbFile}`,
@@ -606,6 +608,8 @@ export async function loadCdb(options: LoadCdbOptions): Promise<LoadedCdb> {
 				revision: WINBOX_CDB_ABSENT_REVISION,
 			};
 		} else {
+			// A broken symlink says so instead: `init` would refuse it.
+			await resolveCdbTarget(settings.cdbFile.value);
 			throw new CentrsError({
 				code: "cdb/not-found",
 				summary: `CDB file not found: ${settings.cdbFile.value}`,
