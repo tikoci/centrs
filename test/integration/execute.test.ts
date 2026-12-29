@@ -1044,6 +1044,20 @@ describeFast("RouterOS drops a long /execute script's reply (R3, #639)", () => {
 						},
 			);
 		try {
+			for (const [name, source] of [
+				["i743-empty.rsc", ':put hi; :error \\"\\"'],
+				["i743-multi.rsc", ':error \\"a\\\\nb\\"'],
+				["i743-own.rsc", ':error \\"no such item\\"'],
+				[
+					"i743-ros.rsc",
+					"/ip/address/add address=192.0.2.1/24 interface=nosuch",
+				],
+			] as const) {
+				expectExecuteSuccess(
+					await run("rest-api", `/file/add name=${name} contents="${source}"`),
+					"rest-api",
+				);
+			}
 			for (const via of ["rest-api", "native-api"] as const) {
 				for (const [command, code, detail] of [
 					[
@@ -1076,6 +1090,33 @@ describeFast("RouterOS drops a long /execute script's reply (R3, #639)", () => {
 						"/import nosuch.rsc",
 						"routeros/command-failed",
 						"Cannot open import file, file does not exist (:import; line 1)",
+					],
+					// The message copies a log entry, but the script reads no log.
+					[
+						':put before; :error "12:00:00 script,error backup failed"',
+						"routeros/command-failed",
+						"before\r\n12:00:00 script,error backup failed (:error; line 1)",
+					],
+					// A verbose import gives no location, only its echo of the line.
+					[
+						"/import i743-empty.rsc verbose=yes",
+						"routeros/command-failed",
+						'#line 1\r\n:put hi; :error ""\r\nhi\r\nScript Error: ',
+					],
+					[
+						"/import i743-multi.rsc verbose=yes",
+						"routeros/command-failed",
+						'#line 1\r\n:error "a\\nb"\r\nScript Error: a\nb',
+					],
+					[
+						"/import i743-own.rsc verbose=yes",
+						"routeros/command-failed",
+						'#line 1\r\n:error "no such item"\r\nScript Error: no such item',
+					],
+					[
+						"/import i743-ros.rsc verbose=yes",
+						"routeros/invalid-value",
+						"#line 1\r\n/ip/address/add address=192.0.2.1/24 interface=nosuch\r\nScript Error: input does not match any value of interface",
 					],
 				] as const) {
 					const failed = expectExecuteFailure(

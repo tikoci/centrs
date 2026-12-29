@@ -479,6 +479,7 @@ function apiRouterOsFailureFromResult(
 				? via
 				: "native-api",
 		context: { via },
+		script: scriptOf(resolved) ?? "",
 	});
 }
 

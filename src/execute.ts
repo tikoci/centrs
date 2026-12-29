@@ -319,6 +319,7 @@ export async function runResolvedExecute(
 		const routerOsFailure = routerOsFailureFromResult(
 			result,
 			resolved.via.value,
+			resolved.command,
 		);
 		if (routerOsFailure) {
 			throw routerOsFailure;
@@ -1452,6 +1453,7 @@ function dataFromResult(result: ProtocolExecuteResult): unknown {
 function routerOsFailureFromResult(
 	result: ProtocolExecuteResult,
 	via: RouterOsProtocol,
+	script: string,
 ): CentrsError | undefined {
 	if (typeof result.ret !== "string") return undefined;
 	return mapRouterOsResultError(result.ret, {
@@ -1460,6 +1462,7 @@ function routerOsFailureFromResult(
 				? via
 				: "native-api",
 		context: { via },
+		script,
 	});
 }
 

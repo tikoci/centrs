@@ -113,8 +113,11 @@ selection**, examples F1–F5). `romon` and `winbox-terminal` remain
   that way as `ok: false`, with all of it in `context.detail`. A script that
   prints such text last itself looks the same, so it is reported as failed too:
   `:onerror e in={…} do={:put $e}`, or a log message read with `:put`. Print
-  something else last to mark success. `/log/print` entries are recognized and
-  stay a success. SSH has a better signal; see
+  something else last to mark success. A command that names the `log` menu stays
+  a success when its last line is a log entry about a failed script. A stored
+  script that prints the log is not recognized. `/import verbose=yes` gives no
+  location, so there `Script Error:` after its `#line N` echo is the sign, and a
+  file that prints those words itself is reported as failed. SSH has a better signal; see
   [SSH exit status](#ssh-exit-status).
 - Output is *string*-shaped for script-mode; richer parsing is a future
   concern. The envelope must still distinguish RouterOS errors from successful

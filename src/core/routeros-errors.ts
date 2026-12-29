@@ -64,6 +64,8 @@ export interface MapRouterOsErrorOptions {
 	httpStatus?: number;
 	/** Extra context merged into the resulting error (caller wins). */
 	context?: Record<string, unknown>;
+	/** The script that returned the text; one that reads the log may end like a failure. */
+	script?: string;
 }
 
 /** What a rule's `build` step contributes to the resulting error. */
@@ -322,8 +324,8 @@ export const routerOsErrorRules: readonly RouterOsErrorRule[] = [
 		code: "routeros/command-failed",
 		description:
 			"RouterOS /execute as-string returned a script :error value with source location.",
-		test: /^(.*\S)[^\S\n]*\(:error; line \d+\)$/i,
-		resultTest: /^.*\S[^\S\n]*\(:error; line \d+\)$/i,
+		test: /^(.*\S)\s*\(:error; line \d+\)$/i,
+		resultTest: /^.*\S\s*\(:error; line \d+\)$/i,
 		build: (match) => {
 			const failure = (match[1] ?? "").trim();
 			return {
@@ -369,34 +371,28 @@ const ROUTEROS_DIAGNOSTIC_LOCATION =
 	/\((?:\/[^\s();]+; line \d+|line \d+ column \d+)\)$/;
 
 /**
- * How RouterOS ends the text of a script that failed at run time, on REST and
- * the native API: the command that failed, the argument it refused when there
- * is one, and the line (`(:error; line 1)`, `(/ip/address/add (interface);
- * line 1)`). Grounded on CHR 7.25.3 and 7.26rc4 (#743).
+ * The command in the location that ends the text of a script that failed at run
+ * time, on REST and the native API: `(:error; line 1)`, or with the argument it
+ * refused, `(/ip/address/add (interface); line 1)`. Grounded on CHR 7.25.3 and
+ * 7.26rc4 (#743).
  */
-const ROUTEROS_SCRIPT_LOCATION =
-	/\((?::[a-z-]+|\/[^\s();]+)(?: \([^\s()]+\))?; line \d+\)$/;
+const ROUTEROS_SCRIPT_COMMAND = /^(?::[a-z-]+|\/[^\s();]+)$/;
 
-/** `:error` raised it, so the script wrote the message (nested in an import, too). */
-const ROUTEROS_SCRIPT_RAISED =
-	/\(:error; line \d+\)(?: \(:import; line \d+\))*$/;
+/** What an import puts before the message of the line that failed. */
+const IMPORT_FAILURE_PREFIX = "Script Error:";
 
-/**
- * What `/import verbose=yes` prints last when a line of the file fails, with no
- * location. It echoes each line it runs under `#line N`, which tells it from
- * output that merely starts with the words (CHR 7.25.3, 7.26rc4).
- */
-const VERBOSE_IMPORT_FAILURE = /^Script Error: (.+)$/;
-const VERBOSE_IMPORT_ECHO = /^#line \d+\r?$/m;
+/** `/import verbose=yes` echoes each line it runs under one of these. */
+const VERBOSE_IMPORT_LINE = /^#line \d+\r?\n/m;
 
 /**
  * A `/log/print` entry about a script. RouterOS logs a failed script with the
  * same location, so a log read just after a failure ends like one: ` 2026-12-29
- * 01:11:02 script,error boom (:error; line 2)` (CHR 7.25.3, 7.26rc4). The
- * `script,<level>` topics are required: an `:error` message may start with a time.
+ * 01:11:02 script,error boom (:error; line 2)` (CHR 7.25.3, 7.26rc4). An
+ * `:error` message can copy the shape, so the script must read the log too.
  */
 const ROUTEROS_SCRIPT_LOG_ENTRY =
 	/^(?:\S+ )?\d{2}:\d{2}:\d{2} script,(?:debug|error|info|warning)(?:,[a-z]+)* /;
+const READS_LOG = /(?:^|[^\w:-])log[\s/{]/;
 
 function isResultDiagnostic(text: string): boolean {
 	return (
@@ -429,13 +425,18 @@ export function mapRouterOsResultError(
 	if (trimmed.length === 0) return undefined;
 	const last = trimmed.slice(trimmed.lastIndexOf("\n") + 1).trim();
 	if (opts.transport === "rest-api" || opts.transport === "native-api") {
-		if (ROUTEROS_SCRIPT_LOG_ENTRY.test(last)) return undefined;
+		if (
+			READS_LOG.test(opts.script ?? "") &&
+			ROUTEROS_SCRIPT_LOG_ENTRY.test(last)
+		) {
+			return undefined;
+		}
 		const failure = scriptFailure(trimmed, last);
 		if (failure !== undefined) {
-			const rule = scriptFailureRule(last, failure);
+			const rule = scriptFailureRule(failure);
 			return rule
-				? buildRouterOsError(raw, last, opts, [rule])
-				: scriptStoppedError(raw, last, failure, opts);
+				? buildRouterOsError(raw, failure.message, opts, [rule])
+				: scriptStoppedError(raw, last, failure.message, opts);
 		}
 	}
 	if (isResultDiagnostic(trimmed)) return mapRouterOsError(raw, opts);
@@ -444,13 +445,57 @@ export function mapRouterOsResultError(
 		: undefined;
 }
 
-/** The message of a script that failed at run time, or `undefined` for output. */
-function scriptFailure(text: string, last: string): string | undefined {
-	if (ROUTEROS_SCRIPT_LOCATION.test(last)) {
-		return last.replace(ROUTEROS_SCRIPT_LOCATION, "").trim();
+interface ScriptFailure {
+	message: string;
+	/** `:error` raised it, so the script wrote the message. */
+	raised: boolean;
+}
+
+/** How a script failed at run time, or `undefined` for ordinary output. */
+function scriptFailure(text: string, last: string): ScriptFailure | undefined {
+	return locatedFailure(last) ?? verboseImportFailure(text);
+}
+
+/**
+ * A last line that ends with the location of the command that failed. An
+ * import adds its own location after that one; each is taken off from the end.
+ */
+function locatedFailure(last: string): ScriptFailure | undefined {
+	let message = last;
+	let command: string | undefined;
+	while (command === undefined || command === ":import") {
+		const at = message.lastIndexOf("; line ");
+		if (at < 0 || !/^; line \d+\)$/.test(message.slice(at))) break;
+		let head = message.slice(0, at);
+		if (head.endsWith(")")) head = head.slice(0, head.lastIndexOf(" ("));
+		const open = head.lastIndexOf("(");
+		const name = head.slice(open + 1);
+		if (open < 0 || !ROUTEROS_SCRIPT_COMMAND.test(name)) break;
+		command = name;
+		message = head.slice(0, open).trimEnd();
 	}
-	const imported = VERBOSE_IMPORT_FAILURE.exec(last)?.[1];
-	return VERBOSE_IMPORT_ECHO.test(text) ? imported : undefined;
+	if (command === undefined) return undefined;
+	if (message.startsWith(IMPORT_FAILURE_PREFIX)) {
+		message = message.slice(IMPORT_FAILURE_PREFIX.length);
+	}
+	return { message: message.trim(), raised: command === ":error" };
+}
+
+/**
+ * `/import verbose=yes` prints the failure last with no location, under the
+ * echo of the line that failed: `#line 2`, `:error boom`, `Script Error: boom`
+ * (CHR 7.25.3, 7.26rc4). The echo tells it from output that merely starts with
+ * the words, and shows whether `:error` wrote the message.
+ */
+function verboseImportFailure(text: string): ScriptFailure | undefined {
+	const blocks = text.split(VERBOSE_IMPORT_LINE);
+	const block = blocks.at(-1) ?? "";
+	const at = block.lastIndexOf(`\n${IMPORT_FAILURE_PREFIX}`);
+	if (blocks.length < 2 || at < 0) return undefined;
+	return {
+		message: block.slice(at + 1 + IMPORT_FAILURE_PREFIX.length).trim(),
+		raised: /:error\b/.test(block.slice(0, at)),
+	};
 }
 
 /**
@@ -458,15 +503,11 @@ function scriptFailure(text: string, last: string): string | undefined {
  * has none, whatever words it uses. Neither has `session closed`: the session
  * that returned this text is the one that rule is about.
  */
-function scriptFailureRule(
-	last: string,
-	failure: string,
-): RouterOsErrorRule | undefined {
-	if (ROUTEROS_SCRIPT_RAISED.test(last)) return undefined;
-	let message = failure.replace(/^Script Error: /, "");
-	while (ROUTEROS_SCRIPT_LOCATION.test(message)) {
-		message = message.replace(ROUTEROS_SCRIPT_LOCATION, "").trim();
-	}
+function scriptFailureRule({
+	message,
+	raised,
+}: ScriptFailure): RouterOsErrorRule | undefined {
+	if (raised) return undefined;
 	return routerOsErrorRules.find(
 		(rule) =>
 			rule.code !== "routeros/session-closed" && rule.resultTest?.test(message),
@@ -484,7 +525,7 @@ function scriptStoppedError(
 		code: "routeros/command-failed",
 		summary: failure
 			? `RouterOS command failed: ${failure}`
-			: `RouterOS stopped the script with an error that has no message ${last}.`,
+			: `RouterOS stopped the script with an error that has no message: \`${last}\`.`,
 		remediation:
 			"RouterOS stopped the script at this error, so the statements before it have already run. Check their effect, then fix the failing statement.",
 		context: { detail: raw, failure, ...opts.context },
