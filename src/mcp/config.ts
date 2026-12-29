@@ -8,7 +8,8 @@
  * default.
  */
 
-import { defaultCdbPath } from "../devices.ts";
+import { assertCdbFileFlag, chooseCdbFile } from "../devices.ts";
+import { loadEnvFileDefaultsSync } from "../resolver/config-file.ts";
 import {
 	CDB_PASSWORD_SECRET,
 	chooseSecret,
@@ -26,12 +27,10 @@ export const DEFAULT_DEVICE_NAME = "__default__";
 /** Environment variable reserved for future inline host+credential targets. */
 export const ENV_ALLOW_ADHOC = "CENTRS_MCP_ALLOW_ADHOC";
 
-const ENV_CDB_FILE = "CENTRS_CDB_FILE";
-
 export interface CentrsMcpConfig {
 	/** Absolute path to the CDB that is the device allowlist. */
 	cdbFile: string;
-	/** True when `--cdb-file`/`CENTRS_CDB_FILE` set the path explicitly. */
+	/** True when `--cdb-file`, `CENTRS_CDB_FILE` or `cdb-file` set the path. */
 	cdbFileExplicit: boolean;
 	/** CDB decrypt password, when the CDB on disk is encrypted. */
 	cdbPassword?: string;
@@ -59,12 +58,24 @@ export interface ResolveMcpConfigArgs {
 	env?: Record<string, string | undefined>;
 	/**
 	 * The `centrs.env` config tier (`src/resolver/config-file.ts`), loaded by
-	 * the caller — `resolveMcpConfig` itself stays synchronous so it can keep
-	 * serving as a default-parameter value (`server.ts`). `CENTRS_CDB_PASSWORD`
+	 * the caller: `resolveMcpConfig` reads only what it is given. The server
+	 * entry points use {@link defaultMcpConfig} when they get no config. `CENTRS_CDB_PASSWORD`
 	 * and `CENTRS_CDB_PASSWORD_FILE` deliberately never read it, same as
 	 * `resolveAuth`'s credential fields.
 	 */
 	config?: Record<string, string | undefined>;
+}
+
+/**
+ * The config of a server started with none: the process and `centrs.env`. The
+ * file is read only for the CDB path, so one that cannot be read does not stop a
+ * server whose environment names the CDB. (`CENTRS_MCP_ALLOW_ADHOC`, the other
+ * key it could hold, does nothing yet.)
+ */
+export function defaultMcpConfig(): CentrsMcpConfig {
+	return resolveMcpConfig({
+		config: Bun.env["CENTRS_CDB_FILE"] ? {} : loadEnvFileDefaultsSync(),
+	});
 }
 
 export function resolveMcpConfig(
@@ -72,9 +83,8 @@ export function resolveMcpConfig(
 ): CentrsMcpConfig {
 	const env = args.env ?? Bun.env;
 	const config = args.config ?? {};
-	const explicitPath =
-		args.cdbFile ?? env[ENV_CDB_FILE] ?? config[ENV_CDB_FILE] ?? undefined;
-	const cdbFile = explicitPath ?? defaultCdbPath(env);
+	assertCdbFileFlag(args.cdbFile);
+	const cdbFile = chooseCdbFile({ cdbFile: args.cdbFile, env, config });
 	const allowAdhocTargets =
 		args.allowAdhocTargets ??
 		(env[ENV_ALLOW_ADHOC] ?? config[ENV_ALLOW_ADHOC]) === "1";
@@ -86,8 +96,8 @@ export function resolveMcpConfig(
 		env,
 	);
 	return {
-		cdbFile,
-		cdbFileExplicit: explicitPath !== undefined,
+		cdbFile: cdbFile.value,
+		cdbFileExplicit: cdbFile.source.kind !== "default",
 		...(key?.kind === "value" ? { cdbPassword: key.value } : {}),
 		...(key?.kind === "file" ? { cdbPasswordFile: key.path } : {}),
 		allowAdhocTargets,

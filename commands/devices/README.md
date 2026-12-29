@@ -28,8 +28,9 @@ RouterOS device in phase 1. Its sources are:
 - explicit CLI input,
 - environment variables (`CENTRS_*`),
 - the CDB at `~/.config/tikoci/winbox.cdb` (resolved under `$HOME`, not
-  `$XDG_CONFIG_HOME`; override with `--cdb-file` / `CENTRS_CDB_FILE`; if
-  encrypted, decrypt with `--cdb-password` / `CENTRS_CDB_PASSWORD`, or
+  `$XDG_CONFIG_HOME`; override with `--cdb-file`, `CENTRS_CDB_FILE`, or a path
+  saved with `centrs settings set cdb-file`, in that order, as every other
+  command does (#746); if encrypted, decrypt with `--cdb-password` / `CENTRS_CDB_PASSWORD`, or
   `Bun.secret()` on the CLI when that lands),
 - local ARP cache for MAC → IP resolution when explicitly enabled,
 - (later) the MNDP cache and `dude.db` import via `tikoci/donny`.
@@ -419,8 +420,8 @@ field-editing verb, and invoking it today returns `usage/not-implemented`. There
 is no `update`.
 
 - `init` creates an empty CDB (open by default, encrypted with `--encrypt`)
-  at the resolved path (`--cdb-file`,
-  `CENTRS_CDB_FILE`, or the default), with parent directories and mode `0600`.
+  at the resolved path (`--cdb-file`, `CENTRS_CDB_FILE`, the `cdb-file`
+  setting, or the default), with parent directories and mode `0600`.
   It never overwrites a CDB that is there when it runs: on an existing,
   readable CDB matching the encryption requirement it succeeds with a
   `cdb/file-exists` warning and writes nothing. An explicit path is created only

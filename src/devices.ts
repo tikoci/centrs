@@ -226,22 +226,6 @@ export function resolveDevicesSettings(
 	options: LoadCdbOptions,
 ): DevicesSettings {
 	const env = options.env ?? {};
-	let cdbFileSource: SettingSource = { kind: "default", key: "default" };
-	let cdbFile = defaultCdbPath(env);
-	const configCdbFile = options.config?.[ENV_CDB_FILE];
-	if (configCdbFile) {
-		cdbFile = configCdbFile;
-		cdbFileSource = { kind: "config", key: ENV_CDB_FILE };
-	}
-	const envCdbFile = env[ENV_CDB_FILE];
-	if (envCdbFile) {
-		cdbFile = envCdbFile;
-		cdbFileSource = { kind: "env", key: ENV_CDB_FILE };
-	}
-	if (options.cdbFile !== undefined) {
-		cdbFile = options.cdbFile;
-		cdbFileSource = { kind: "cli", key: "--cdb-file" };
-	}
 
 	const choice = chooseSecret(
 		CDB_PASSWORD_SECRET,
@@ -265,8 +249,52 @@ export function resolveDevicesSettings(
 					};
 
 	return {
-		cdbFile: { value: cdbFile, source: cdbFileSource },
+		cdbFile: chooseCdbFile(options),
 		cdbPassword,
+	};
+}
+
+/**
+ * Refuse an empty `--cdb-file` before anything treats it as a file that is not
+ * there: a script's unset variable must not look like an empty CDB.
+ */
+export function assertCdbFileFlag(cdbFile: string | undefined): void {
+	if (cdbFile !== "") return;
+	throw new CentrsError({
+		code: "cdb/not-found",
+		summary: "The --cdb-file path is empty.",
+		remediation:
+			"Pass a path, or leave the flag out to use CENTRS_CDB_FILE, the `cdb-file` setting or the default CDB.",
+		context: { cdbFile },
+	});
+}
+
+/**
+ * The one rule for which CDB a command uses (#746): the flag, then
+ * `CENTRS_CDB_FILE` in the environment, then in `centrs.env` (`config`), then
+ * the default path. An empty environment or `centrs.env` value counts as unset.
+ * An empty flag does not: `--cdb-file "$UNSET"` must fail, not pick another CDB.
+ */
+export function chooseCdbFile(
+	options: Pick<LoadCdbOptions, "cdbFile" | "env" | "config">,
+): DevicesSettings["cdbFile"] {
+	if (options.cdbFile !== undefined) {
+		return {
+			value: options.cdbFile,
+			source: { kind: "cli", key: "--cdb-file" },
+		};
+	}
+	const fromEnv = options.env?.[ENV_CDB_FILE];
+	if (fromEnv) {
+		return { value: fromEnv, source: { kind: "env", key: ENV_CDB_FILE } };
+	}
+	const fromConfig = options.config?.[ENV_CDB_FILE];
+	if (fromConfig) {
+		return { value: fromConfig, source: { kind: "config", key: ENV_CDB_FILE } };
+	}
+	return {
+		value: defaultCdbPath(options.env ?? {}),
+		source: { kind: "default", key: "default" },
 	};
 }
 
@@ -349,6 +377,7 @@ export interface InitCdbOptions extends LoadCdbOptions {
 export async function initCdb(
 	options: InitCdbOptions,
 ): Promise<CentrsSuccessEnvelope<DevicesInitData, DevicesOperationMeta>> {
+	assertCdbFileFlag(options.cdbFile);
 	const resolved = resolveDevicesSettings(options);
 	const settings = options.encrypt
 		? requireEncryptionPassword(resolved)
@@ -588,6 +617,7 @@ function cdbPasswordNotNeeded(settings: DevicesSettings): DevicesWarning {
 }
 
 export async function loadCdb(options: LoadCdbOptions): Promise<LoadedCdb> {
+	assertCdbFileFlag(options.cdbFile);
 	let settings = resolveDevicesSettings(options);
 	const warnings: DevicesWarning[] = [];
 
@@ -613,15 +643,25 @@ export async function loadCdb(options: LoadCdbOptions): Promise<LoadedCdb> {
 			throw new CentrsError({
 				code: "cdb/not-found",
 				summary: `CDB file not found: ${settings.cdbFile.value}`,
-				remediation: `To start a new CDB there, run \`centrs devices init --cdb-file ${settings.cdbFile.value}\`. Otherwise check the path; an explicit --cdb-file or CENTRS_CDB_FILE is never created implicitly.`,
+				remediation: `To start a new CDB there, run \`centrs devices init --cdb-file ${settings.cdbFile.value}\`. Otherwise check the path; an explicit --cdb-file, CENTRS_CDB_FILE or \`cdb-file\` setting is never created implicitly.`,
 				context: { cdbFile: settings.cdbFile.value },
 			});
 		}
 	}
 
-	const bytes = new Uint8Array(
-		await Bun.file(settings.cdbFile.value).arrayBuffer(),
-	);
+	let bytes: Uint8Array;
+	try {
+		bytes = new Uint8Array(await file.arrayBuffer());
+	} catch (cause) {
+		throw new CentrsError({
+			code: "cdb/unreadable",
+			summary: `The CDB file ${settings.cdbFile.value} cannot be read: ${cause instanceof Error ? cause.message : String(cause)}.`,
+			remediation:
+				"Check the file's owner and permissions, then retry as a user who can read it.",
+			context: { cdbFile: settings.cdbFile.value },
+			cause,
+		});
+	}
 	let parsed: ReturnType<typeof parseWinBoxCdb>;
 	try {
 		parsed = parseWinBoxCdb(bytes);

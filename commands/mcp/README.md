@@ -171,8 +171,8 @@ MCP server applies it as a hard allowlist:
   `cdb/target-not-registered`, whose `fix` points at `centrs_devices add`. An
   agent therefore cannot reach an arbitrary router with arbitrary credentials.
 - **CDB source** follows the constitution: default
-  `~/.config/tikoci/winbox.cdb`, overridden by `CENTRS_CDB_FILE` / `--cdb-file`,
-  or a freshly created CDB the operator hands the server at start. An encrypted
+  `~/.config/tikoci/winbox.cdb`, overridden by `--cdb-file`, `CENTRS_CDB_FILE`
+  or the `cdb-file` setting in `centrs.env`, or a freshly created CDB the operator hands the server at start. An encrypted
   CDB is decrypted with `--cdb-password` (or `CENTRS_CDB_PASSWORD`), or with
   the file `--cdb-password-file` (or `CENTRS_CDB_PASSWORD_FILE`) names. With no CDB,
   the server still serves `centrs_explain` (offline); CDB mutations require a

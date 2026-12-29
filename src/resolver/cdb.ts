@@ -29,6 +29,7 @@
 import { isIP } from "node:net";
 import type { WinBoxCdbEntry } from "../data/winbox-cdb.ts";
 import {
+	chooseCdbFile,
 	type DeviceRecordLookup,
 	type DevicesWarning,
 	type LoadedCdb,
@@ -62,14 +63,14 @@ import {
 	redactTargetInput,
 } from "./target.ts";
 
-const ENV_CDB_FILE = "CENTRS_CDB_FILE";
 const ENV_CDB_PASSWORD = "CENTRS_CDB_PASSWORD";
 const ENV_CDB_PASSWORD_FILE = "CENTRS_CDB_PASSWORD_FILE";
 
 /**
  * Whether the caller chose a CDB on purpose, so a missing file or a name the
  * registry lacks is an error rather than "no CDB in play". Every flag and the
- * value/path env keys count, as does a `centrs.env` CDB path. The env key
+ * password env key count, as does a CDB path from the environment or
+ * `centrs.env` (an empty one is unset, {@link chooseCdbFile}). The env key
  * file counts only when the CDB exists: it is often an image-wide default
  * (#672), which must not make a first start without a CDB fail, but with a
  * CDB present it pins the lookup like `CENTRS_CDB_PASSWORD` does. Shared by
@@ -82,12 +83,11 @@ export async function isExplicitCdb(
 	cdbPath: string,
 ): Promise<boolean> {
 	if (
-		input.cdbFile !== undefined ||
+		chooseCdbFile({ cdbFile: input.cdbFile, env, config }).source.kind !==
+			"default" ||
 		input.cdbPassword !== undefined ||
 		input.cdbPasswordFile !== undefined ||
-		env[ENV_CDB_FILE] !== undefined ||
-		env[ENV_CDB_PASSWORD] !== undefined ||
-		config[ENV_CDB_FILE] !== undefined
+		env[ENV_CDB_PASSWORD] !== undefined
 	) {
 		return true;
 	}
