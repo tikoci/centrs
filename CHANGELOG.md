@@ -484,8 +484,9 @@ to `@next`; `@latest` stays on 0.1.10.
   of "comment option" or "comment kv-soup" (#659).
 - An MCP device call dials the CDB snapshot it was authorized against, so a
   concurrent edit can no longer change its target, credentials or write policy
-  in between (#604). `__default__` is no longer accepted as an MCP target or
-  group member (`cdb/target-not-registered`).
+  in between (#604). Previews through `0.2.0-next.33` still have the fault: on
+  those, avoid CDB edits during MCP device calls. `__default__` is no longer
+  accepted as an MCP target or group member (`cdb/target-not-registered`).
 - `native-api` on RouterOS 6 reports `routeros/version-unsupported` when
   validation or script support is missing, not `routeros/unknown-path` or a
   syntax error (#386). Known reads work with `--no-validate`; scripts need

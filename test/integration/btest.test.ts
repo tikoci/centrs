@@ -248,7 +248,7 @@ describeFast("btest: CHR bandwidth-test client → centrs server (SLIRP)", () =>
 				quickChrName: ready.name,
 				requestedChannel: started.requestedChannel,
 				requestedVersion: started.requestedVersion,
-				exampleIds: [1, 2, 3],
+				exampleIds: [1, 2, 3, 5],
 			});
 
 			console.log(
