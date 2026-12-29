@@ -89,8 +89,8 @@ and saved credentials stay in the CDB. See the
 
 centrs reads (and, through `devices`, writes) that same file at its well-known
 location, `~/.config/tikoci/winbox.cdb` (override with `--cdb-file`,
-`CENTRS_CDB_FILE` or `centrs settings set cdb-file`). From each saved entry it takes the fields WinBox already
-stores:
+`CENTRS_CDB_FILE` or `centrs settings set cdb-file`). From each saved entry it
+takes the fields WinBox already stores:
 
 - **`target`** — the address you saved (IPv4, IPv6, MAC, or DNS name); a literal
   you can type at the CLI to reach the box. centrs *also* resolves a `<router>`

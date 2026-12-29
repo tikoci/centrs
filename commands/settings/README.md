@@ -78,7 +78,7 @@ matters for what `get`/`set`/`print`/`reset` accept:
 | Key | Type | Built-in default | Comment-kv counterpart? | Notes |
 | --- | --- | --- | --- | --- |
 | `CENTRS_FORMAT` | enum: `text`\|`json`\|`yaml` | Varies **per command** (`api` defaults `json`; `retrieve`/`execute`/`transfer` default `text`) | No | See "Precedence and what `print`/`get` can actually report" below — `print` cannot show one universal current format. |
-| `CENTRS_CDB_FILE` | path | `~/.config/tikoci/winbox.cdb` (`defaultCdbPath`) | No | Existence is not checked at `settings set` time — pre-configuring a path before the file exists is valid. |
+| `CENTRS_CDB_FILE` | path | `~/.config/tikoci/winbox.cdb` (`defaultCdbPath`) | No | Existence is not checked at `settings set` time — pre-configuring a path before the file exists is valid. An empty value counts as unset. |
 | `CENTRS_MAX_RESULTS` | positive integer | command-specific (`retrieve`, `execute`) | No | `settings/invalid-integer` on a non-positive or non-integer value (`resolveOptionalIntegerSetting` rules). |
 | `CENTRS_RESOLVE` | enum: `none`\|`arp` | `none` | No | Governs MAC→IP fallback resolution (`src/resolver/mac.ts`, `parseResolvePolicy`). |
 | `CENTRS_MCP_ALLOW_ADHOC` | boolean | `false` | No | Currently gates a **not-yet-built** MCP feature (`src/mcp/config.ts` docstring: "reserved for future work, not yet honored"). Safe to expose in `settings` ahead of the feature — `print` should annotate it `(reserved, not yet active)`. **Its reader checks only the literal string `"1"`** (`test/unit/mcp-config.test.ts`: `"true"` → false), not the shared boolean parser — see the canonicalization rule below. |
@@ -284,7 +284,7 @@ genuine new layer, not a value folded into the existing `defaultValue`
 parameter (which would have reported it with `source: "default"`, losing
 provenance). Every command that resolves a managed key (`retrieve`, `execute`,
 `api`, `transfer`, `terminal`, plus `resolveCdb`/`expandCdbSelection`,
-`devices` and `discover --save` for `CENTRS_CDB_FILE` and `mcp/config.ts` for `CENTRS_CDB_FILE`/
+`devices`, `discover --save`, `btest client` and `mcp/config.ts` for `CENTRS_CDB_FILE`, and `mcp/config.ts` for
 `CENTRS_MCP_ALLOW_ADHOC`) threads this `config` argument through, so a value
 set via `centrs settings set` actually takes effect everywhere, not just in
 `settings print`'s own report. `CENTRS_USERNAME`/`CENTRS_PASSWORD`/
