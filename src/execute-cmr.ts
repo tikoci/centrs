@@ -77,7 +77,7 @@ import {
 	type CapabilityRequirement,
 	probeDeviceVersion,
 } from "./core/preflight.ts";
-import { mapRouterOsError } from "./core/routeros-errors.ts";
+import { mapRouterOsDiagnostic } from "./core/routeros-errors.ts";
 import { routerOsStringLiteral } from "./core/routeros-string.ts";
 import { toYaml } from "./core/yaml.ts";
 import {
@@ -130,7 +130,10 @@ const TIMEOUT_OUTPUT =
 	/^(?:timed out \(\d+\)|std failure: timeout \(\d+\))\s*$/;
 const NO_DEVICES_SELECTED = /no devices selected/i;
 /** A statement CMR scripts may not run (`/export file=`); `:parse` cannot see that. */
-const POLICY_DENIED = /^not enough permissions \(9\).*$/m;
+const POLICY_DENIED =
+	/^not enough permissions \(9\)(?: \([^\s();]+; line \d+\))?$/;
+/** The controller's whole refusal of `run-script`, on both transports (CMR15). */
+const LOGIN_REFUSED = "not enough permissions (9)";
 /** An invocation, optionally after a relative menu change (`/ip/address/;(evl …`). */
 const ACCEPTED_IL = /^(?:\/[^\s;()]*;)?\(evl\s/;
 /** A missing `/cmr/device`: native `no such command prefix`, REST `no such command or directory (cmr)`. */
@@ -769,15 +772,16 @@ function judgeDispatch(
 				unknownOutcome(device, undefined, row),
 			);
 		}
-		// The diagnostic follows whatever the script printed before it.
-		const denied = POLICY_DENIED.exec(row.output.replaceAll("\r\n", "\n"));
-		if (denied) {
+		// The diagnostic is the last line, after whatever the script printed.
+		const output = row.output.trim();
+		const diagnostic = output.slice(output.lastIndexOf("\n") + 1).trim();
+		if (POLICY_DENIED.test(diagnostic)) {
 			return memberError(
 				member,
 				resolved,
 				new CentrsError({
 					code: "cmr/policy-denied",
-					summary: `${device.identity} refused a statement that a CMR script may not run (\`${denied[0].trim()}\`). Any statements before it already ran.`,
+					summary: `${device.identity} refused a statement that a CMR script may not run (\`${diagnostic}\`). Any statements before it already ran.`,
 					remediation:
 						"RouterOS decides this on the client (`/export file=` is one it refuses), so granting the controller login more policies does not help. Check what the earlier statements changed (the output is in `context.output`), then run only the refused statement and the ones after it directly on the device, e.g. `centrs execute <device> -- '<command>'`.",
 					context: {
@@ -791,7 +795,7 @@ function judgeDispatch(
 		return memberError(
 			member,
 			resolved,
-			mapRouterOsError(row.output.trim(), {
+			mapRouterOsDiagnostic(output, diagnostic, {
 				transport:
 					resolved.via.value === "rest-api" ? "rest-api" : "native-api",
 				context: { cmr: { id: device.id, identity: device.identity } },
@@ -947,11 +951,16 @@ function internalUndecided(): CentrsError {
 /**
  * RouterOS refused the `run-script` call itself for lack of permission, so no
  * client got the script. A client that refuses a statement answers with a row.
+ * Only the exact refusal counts: this result claims that nothing was sent, and
+ * the shared error table also gives this code to a message that contains it.
  */
 function isRefusedLogin(outcome: CmrScriptOutcome): boolean {
+	const detail = outcome.error?.context?.["detail"];
 	return (
 		outcome.row === undefined &&
-		outcome.error?.code === "routeros/permission-denied"
+		outcome.error?.code === "routeros/permission-denied" &&
+		typeof detail === "string" &&
+		detail.trim() === LOGIN_REFUSED
 	);
 }
 

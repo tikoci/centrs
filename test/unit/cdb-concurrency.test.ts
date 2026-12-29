@@ -25,7 +25,6 @@ import { join } from "node:path";
 import {
 	buildWinBoxCdbEntryRecord,
 	encodeOpenWinBoxCdb,
-	winBoxCdbRecordType,
 } from "../../src/data/winbox-cdb.ts";
 import {
 	readWinBoxCdbRevision,
@@ -65,7 +64,7 @@ async function sandbox(): Promise<{ dir: string; cdbFile: string }> {
 
 function record(target: string) {
 	return buildWinBoxCdbEntryRecord({
-		recordType: winBoxCdbRecordType.ipAdmin,
+		rowId: 1,
 		target,
 		user: "test",
 	});

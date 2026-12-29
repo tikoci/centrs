@@ -87,6 +87,30 @@ describe("MCP allowlist resolution", () => {
 		}
 	});
 
+	test("records sharing target and user resolve by their own lookup key", async () => {
+		const { path, cleanup } = await makeMcpTestCdb([
+			{ target: "192.0.2.7", comment: "identity=left mcp=ro" },
+			{ target: "192.0.2.7", comment: "identity=right mcp=rw" },
+		]);
+		try {
+			const cdb = await loadAllowlistCdb(
+				resolveMcpConfig({ cdbFile: path, env: {} }),
+			);
+			expect(() => resolveRegisteredTarget(cdb, "192.0.2.7")).toThrow(
+				expect.objectContaining({
+					code: "identity/ambiguous",
+					remediation: expect.stringContaining("`identity=`"),
+				}),
+			);
+			expect(resolveRegisteredTarget(cdb, "right")).toMatchObject({
+				recordIndex: 1,
+				writePolicy: "rw",
+			});
+		} finally {
+			await cleanup();
+		}
+	});
+
 	test("a name on two records is refused, never resolved to the first (#444)", async () => {
 		// Before #444 the gate took the first exact-target record (mcp=rw here)
 		// while the dialing resolver matches by every lookup key.

@@ -6,7 +6,6 @@ import { runCli } from "../../src/cli.ts";
 import {
 	buildWinBoxCdbEntryRecord,
 	encodeOpenWinBoxCdb,
-	winBoxCdbRecordType,
 } from "../../src/data/winbox-cdb.ts";
 
 interface CapturedOutput {
@@ -133,7 +132,7 @@ async function buildDefaultDeviceCdb(dir: string): Promise<string> {
 	const path = join(dir, "default.cdb");
 	const bytes = encodeOpenWinBoxCdb([
 		buildWinBoxCdbEntryRecord({
-			recordType: winBoxCdbRecordType.ipAdmin,
+			rowId: 1,
 			target: "__default__",
 			user: "admin",
 			password: "fallback-secret",

@@ -12,7 +12,6 @@ import { runCli } from "../../src/cli.ts";
 import {
 	buildWinBoxCdbEntryRecord,
 	encodeOpenWinBoxCdb,
-	winBoxCdbRecordType,
 } from "../../src/data/winbox-cdb.ts";
 import { CentrsError } from "../../src/errors.ts";
 import {
@@ -23,6 +22,8 @@ import {
 } from "../../src/index.ts";
 import { assertNoMatchInFanout, resolveCdb } from "../../src/resolver/index.ts";
 import { assertNoQuickchrOverrideConflict } from "../../src/resolver/quickchr-provider.ts";
+import { expandSelection } from "../../src/resolver/selection.ts";
+import { HERMETIC_ENV } from "./hermetic-env.ts";
 
 const TARGET = "192.0.2.10";
 let dir: string;
@@ -33,7 +34,7 @@ beforeAll(async () => {
 	cdbFile = join(dir, "two-users.cdb");
 	const record = (user: string, password: string) =>
 		buildWinBoxCdbEntryRecord({
-			recordType: winBoxCdbRecordType.ipAdmin,
+			rowId: 1,
 			target: TARGET,
 			user,
 			password,
@@ -122,6 +123,31 @@ describe("resolveCdb --match (#583)", () => {
 		);
 		// The "no CDB file in play" branch: the default path is absent.
 		expect(noCdb.code).toBe("identity/no-match");
+		// There, too, a selector centrs does not take is reported as such.
+		const noCdbStale = await failure(() =>
+			resolveCdb(
+				{ targetInput: TARGET, match: "ipAdmin" },
+				{ CENTRS_CDB_FILE: undefined, HOME: dir, XDG_CONFIG_HOME: dir },
+			),
+		);
+		expect(noCdbStale.code).toBe("input/invalid-match");
+		// Neither error echoes userinfo, even percent-encoded (#478).
+		for (const [match, code] of [
+			["ipAdmin", "input/invalid-match"],
+			["user=bob", "identity/no-match"],
+		] as const) {
+			const masked = await failure(() =>
+				resolveCdb(
+					{ targetInput: "admin%3Acanary@192.0.2.10", match },
+					{ CENTRS_CDB_FILE: undefined, HOME: dir, XDG_CONFIG_HOME: dir },
+				),
+			);
+			expect(masked.code).toBe(code);
+			expect(masked.context?.["target"]).toBe("***@192.0.2.10");
+			expect(JSON.stringify([masked.summary, masked.context])).not.toContain(
+				"canary",
+			);
+		}
 		// No <router> (e.g. --host only).
 		const noTarget = await failure(() =>
 			resolveCdb({ cdbFile, match: "user=bob" }, {}),
@@ -130,13 +156,44 @@ describe("resolveCdb --match (#583)", () => {
 	});
 });
 
+test("a fan-out sends records with the same target and user to WinBox", async () => {
+	const twins = join(dir, "twins.cdb");
+	const twin = { target: TARGET, user: "bob" };
+	await writeFile(
+		twins,
+		encodeOpenWinBoxCdb([
+			buildWinBoxCdbEntryRecord({ rowId: 1, ...twin }),
+			buildWinBoxCdbEntryRecord({ rowId: 2, ...twin }),
+		]),
+	);
+	const remediation = async (file: string) => {
+		const error = await failure(() =>
+			expandSelection(
+				{
+					positionals: [TARGET],
+					groups: [],
+					all: false,
+					default: false,
+					where: [],
+				},
+				{ cdbFile: file, allowAdhoc: true },
+				HERMETIC_ENV,
+			),
+		);
+		expect(error.code).toBe("identity/ambiguous");
+		return error.remediation;
+	};
+	expect(await remediation(twins)).toContain("in WinBox");
+	expect(await remediation(cdbFile)).toContain("--match user=<name>");
+});
+
 test("MA4. a __default__-only fallback does not satisfy --match", async () => {
 	const defaultOnly = join(dir, "default-only.cdb");
 	await writeFile(
 		defaultOnly,
 		encodeOpenWinBoxCdb([
 			buildWinBoxCdbEntryRecord({
-				recordType: winBoxCdbRecordType.ipAdmin,
+				rowId: 1,
 				target: "__default__",
 				user: "bob",
 				password: "fallback",

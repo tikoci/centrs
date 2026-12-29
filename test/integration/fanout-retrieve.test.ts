@@ -5,7 +5,6 @@ import { runCli } from "../../src/cli.ts";
 import {
 	buildWinBoxCdbEntryRecord,
 	encodeOpenWinBoxCdb,
-	winBoxCdbRecordType,
 } from "../../src/data/winbox-cdb.ts";
 import {
 	exampleIds,
@@ -103,7 +102,7 @@ async function writeFanoutCdb(
 	// the unreachable record finishes first to prove deterministic ordering.
 	const bytes = encodeOpenWinBoxCdb([
 		buildWinBoxCdbEntryRecord({
-			recordType: winBoxCdbRecordType.ipAdmin,
+			rowId: 1,
 			target: chrTarget,
 			user: username,
 			password,
@@ -115,7 +114,7 @@ async function writeFanoutCdb(
 			savedPassword: true,
 		}),
 		buildWinBoxCdbEntryRecord({
-			recordType: winBoxCdbRecordType.ipAdmin,
+			rowId: 1,
 			target: UNREACHABLE_TARGET,
 			user: username,
 			password,

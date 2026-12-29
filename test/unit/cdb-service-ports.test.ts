@@ -10,7 +10,6 @@ import { join } from "node:path";
 import {
 	buildWinBoxCdbEntryRecord,
 	encodeOpenWinBoxCdb,
-	winBoxCdbRecordType,
 } from "../../src/data/winbox-cdb.ts";
 import { loadCdb, setDevice } from "../../src/devices.ts";
 import type { RouterOsProtocol } from "../../src/protocols/index.ts";
@@ -379,7 +378,7 @@ describe("CDB service port keys: devices set round trip", () => {
 				path,
 				encodeOpenWinBoxCdb([
 					buildWinBoxCdbEntryRecord({
-						recordType: winBoxCdbRecordType.ipAdmin,
+						rowId: 1,
 						target: "192.0.2.5",
 						user: "admin",
 						comment: "port=9000",

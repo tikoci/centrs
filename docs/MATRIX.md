@@ -181,8 +181,8 @@ maintainer adds it here.
    back to the next available transport and reports each hop; a pinned `--via`
    still never falls back. Ports are stored per service, not as one `port=`.
    Issues: #588, #620, #621, #622, #131. Done: the default and its fallback
-   (#588). Left: per-service env and config port keys (#620), the legacy
-   `port=` tip (#621).
+   (#588), per-service env and config port keys (#620), the legacy `port=`
+   tip (#621) and `via` aliases (#131). #622 was closed as not planned.
    [Protocol selection](CONSTITUTION.md#protocol-selection) changes in the
    same PR.
 2. **[Devices and onboarding](#devices-and-onboarding).** Port discovery
@@ -469,6 +469,9 @@ A nit is a small item written in one or two sentences. It is a candidate for
 the next PR in its area, not required scope. Delete the line when the nit is
 done or declined. A nit that needs more explanation is an issue.
 
+- `devices`: records that share both target and user, with no lookup key of
+  their own, can only be repaired in WinBox. A way to merge or drop exact duplicates in centrs, without selecting
+  by row number, would help where WinBox cannot open the file.
 - `execute`: a lone `print` sent through `execute` could get a tip that
   `retrieve` is the read-only verb a harness can allowlist. Agent sessions do
   this routinely (254 calls on one host), then read `.data.ret`, which is
@@ -482,6 +485,16 @@ done or declined. A nit that needs more explanation is an issue.
   RouterOS's UDP client also fans out over 20 source ports
   (`connection-count=20`). Measured on CHR 7.25.1 and 7.24.6 in the #172
   retest.
+- `btest` UDP: at 1000-byte datagrams, centrs's own sending stops near 28 Mbps
+  per session, or 7 Mbps with a speed cap (`commands/btest/README.md` → UDP send
+  limit). A larger batch raises the first; capped sends need batching too (#652).
+- `btest server` UDP: centrs sending to a RouterOS client is only a soft smoke
+  on CHR. `udp-rx-smoke` in `test/integration/btest.test.ts` logs the bytes sent
+  and asserts nothing. Forwarding the client's data ports on matching numbers,
+  as `test/integration/btest-client.test.ts` does for the server's, would allow
+  a gated `direction=both` test that requires bytes both ways (#172).
+- `qa.yaml` retries a failed integration file once and logs it, but the job
+  summary does not count the retries, so a flaky file is easy to miss (#172).
 - `execute --via ssh` sends a multi-line script as one prompt (CR line breaks,
   #576). An opt-in line-by-line mode (one prompt per line, as the console
   would run typed lines) could come later if a caller needs it.

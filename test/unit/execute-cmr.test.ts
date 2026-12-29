@@ -1033,6 +1033,49 @@ describe("execute --cmr: dispatch outcomes", () => {
 		);
 	});
 
+	test("only the last line of a failed client script picks the code", async () => {
+		const output =
+			"not enough permissions (9) on an earlier check\r\nno such item (4) (/ip/address/set; line 2)\r\n";
+		const f = fake({
+			inventory: [[C1]],
+			dispatch: { "*2": row("failed", output) },
+		});
+		const target = (await runFake(f)).data.targets[0];
+		expect(target).toMatchObject({
+			ok: false,
+			error: {
+				code: "routeros/no-such-item",
+				context: { detail: output.trim() },
+			},
+		});
+	});
+
+	test("a controller error that only mentions permissions does not claim nothing was sent", async () => {
+		const f = fake({
+			inventory: [[C1]],
+			dispatch: {
+				"*2": {
+					selected: true,
+					sent: true,
+					error: new CentrsError({
+						code: "routeros/permission-denied",
+						summary: "x",
+						context: {
+							detail:
+								"invalid value for script: expected string, got not enough permissions",
+						},
+					}),
+				},
+			},
+		});
+		const target = (await runFake(f)).data.targets[0];
+		expect(target).toMatchObject({
+			ok: false,
+			error: { code: "cmr/outcome-unknown" },
+		});
+		expect(JSON.stringify(target)).not.toContain('"dispatched":false');
+	});
+
 	test("a write is dispatched exactly once even when the call is lost (no retry)", async () => {
 		const f = fake({
 			inventory: [[C1]],

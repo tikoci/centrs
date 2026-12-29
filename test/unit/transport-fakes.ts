@@ -12,7 +12,6 @@ import { join } from "node:path";
 import {
 	buildWinBoxCdbEntryRecord,
 	encodeOpenWinBoxCdb,
-	winBoxCdbRecordType,
 } from "../../src/data/winbox-cdb.ts";
 import {
 	encodeSentence,
@@ -272,7 +271,7 @@ export async function cdbEnv(
 		encodeOpenWinBoxCdb(
 			records.map(({ target, comment }) =>
 				buildWinBoxCdbEntryRecord({
-					recordType: winBoxCdbRecordType.ipAdmin,
+					rowId: 1,
 					target,
 					user: "admin",
 					password: "secret",

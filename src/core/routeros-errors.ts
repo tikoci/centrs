@@ -418,6 +418,19 @@ export function mapRouterOsError(
 }
 
 /**
+ * Like {@link mapRouterOsError}, for output already known to be a failure whose
+ * diagnostic is one line of it: that line picks the code and the position, so a
+ * fault phrase printed earlier cannot, and the whole output is kept.
+ */
+export function mapRouterOsDiagnostic(
+	raw: string,
+	diagnostic: string,
+	opts: MapRouterOsErrorOptions = {},
+): CentrsError {
+	return buildRouterOsError(raw, diagnostic, opts);
+}
+
+/**
  * Build the error for `raw`, choosing the rule and the position from
  * `diagnostic`: all of `raw`, or the diagnostic line that ends it.
  */

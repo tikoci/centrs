@@ -3,6 +3,7 @@ import { CentrsError } from "../../src/errors.ts";
 import {
 	cleanConsoleOutput,
 	encodeSshScript,
+	endsWithRouterOsError,
 	readExecStderr,
 	SshExecClient,
 	type SshExecResult,
@@ -343,6 +344,118 @@ describe("SshExecClient: remote exit status (#576)", () => {
 				stderr: "kex_exchange_identification",
 			}).exec("/x"),
 		).rejects.toMatchObject({ code: "transport/network" });
+	});
+});
+
+// Before 7.26beta3, RouterOS sometimes sends exit 0 for a failed script. The
+// outputs are CHR 7.24.8 and 7.25.3 captures: the error line ends with a bare
+// LF, everything a script prints with CRLF.
+describe("SshExecClient: an error with exit 0 (#741)", () => {
+	const SCRIPT =
+		"/ip/firewall/address-list/add list=p address=192.0.2.7; :put [:len [/radius/print as-value]]; :error boom";
+
+	async function run(
+		stdout: string,
+		exitCode: number,
+		command = SCRIPT,
+		requested = true,
+	): Promise<string | CentrsError> {
+		return new SshExecClient({
+			host: "127.0.0.1",
+			port: 9272,
+			username: "admin",
+			timeoutMs: 10_000,
+			runner: async () => ({ exitCode, stdout, stderr: KNOWN_HOSTS }),
+		})
+			.exec(command, requested ? { onSent: () => {} } : {})
+			.catch((e) => e as CentrsError);
+	}
+
+	test.each([
+		["0\r\nboom (:error; line 1)\n", "routeros/command-failed"],
+		["2\r\na\nb (:error; line 1)\n", "routeros/command-failed"],
+		["0\r\n (:error; line 1)\n", "routeros/command-failed"],
+		[
+			"0\r\ninput does not match any value of interface (/ip/address/add (interface); line 1)\n",
+			"routeros/invalid-value",
+		],
+		[
+			"1\r\nfailure: already have such entry (/ip/firewall/address-list/add; line 1)\n",
+			"routeros/command-failed",
+		],
+		["0\r\nno such item (/interface/set; line 1)\n", "routeros/no-such-item"],
+		[
+			"0\r\nnot enough permissions (9) (/system/identity/set; line 1)\n",
+			"routeros/permission-denied",
+		],
+		[
+			"0\r\nScript Error: missing value(s) of argument(s) address (/ip/address/add; line 1)\n",
+			"routeros/command-failed",
+		],
+		["bad command name x (line 1 column 1)\n", "routeros/unknown-path"],
+		// `/import … verbose=yes` prints its error without a location.
+		[
+			"0\r\n#line 1\r\n:error boom\r\nScript Error: boom\n",
+			"routeros/command-failed",
+		],
+		// A top-level `:return` always ends with exit 1 where the status is
+		// reliable (CHR 7.26rc4), whatever the value looks like.
+		["0\r\nsaved (line 1 column 2)\n", "routeros/command-failed"],
+	] as const)("%j fails as it does with exit 1", async (stdout, code) => {
+		const zero = (await run(stdout, 0)) as CentrsError;
+		const one = (await run(stdout, 1)) as CentrsError;
+		expect(zero).toBeInstanceOf(CentrsError);
+		expect(zero.code).toBe(code);
+		expect(one.code).toBe(code);
+		expect(zero.context).toMatchObject({
+			exitCode: 0,
+			output: one.context?.["output"],
+			partialRunPossible: true,
+		});
+	});
+
+	test("an unrecognized error is named in the summary, not the output before it", async () => {
+		const stdout = "0\r\n:error boom\r\nScript Error: boom\n";
+		const zero = (await run(stdout, 0)) as CentrsError;
+		expect(zero.summary).toContain("sent exit 0: Script Error: boom");
+		const one = (await run(stdout, 1)) as CentrsError;
+		expect(one.summary).toContain("with exit 1: Script Error: boom");
+	});
+
+	test("a single failed statement is not a partial run", async () => {
+		const error = (await run(
+			"boom (:error; line 1)\n",
+			0,
+			":error boom",
+		)) as CentrsError;
+		expect(error.context?.["exitCode"]).toBe(0);
+		expect(error.context?.["partialRunPossible"]).toBeUndefined();
+	});
+
+	test.each([
+		// `:onerror e in={:error inner} do={:put $e}` prints a caught error.
+		"before\r\ninner (:error; line 1)\r\n",
+		// `/log/print` shows RouterOS's own log line for an earlier error.
+		" 2026-12-27 23:21:20 script,error boom (:error; line 1)\r\n\r\n",
+		// `:put [/file/get lf.txt contents]`: a printed value's own LF is
+		// followed by the CRLF `:put` adds.
+		"one\ntwo\n\r\n",
+		"fine\r\n",
+		"",
+	])("%j with exit 0 is output", async (stdout) => {
+		expect(endsWithRouterOsError(stdout)).toBe(false);
+		expect(await run(stdout, 0)).toBe(cleanConsoleOutput(stdout));
+	});
+
+	test("a check before the command keeps its output for the gate to read", async () => {
+		expect(
+			await run(
+				"syntax error (line 1 column 8)\n",
+				0,
+				':put [:parse "x"]',
+				false,
+			),
+		).toBe("syntax error (line 1 column 8)");
 	});
 });
 
