@@ -454,6 +454,22 @@ describe("mapRouterOsResultError", () => {
 			"routeros/invalid-value",
 			undefined,
 		],
+		// Only an import puts these words before the message.
+		[
+			"Script Error: boom (:error; line 1)",
+			"routeros/command-failed",
+			"Script Error: boom",
+		],
+		[
+			"Script Error: (:error; line 1)",
+			"routeros/command-failed",
+			"Script Error:",
+		],
+		[
+			"Script Error: Script Error: boom (:error; line 2) (:import; line 1)",
+			"routeros/command-failed",
+			"Script Error: boom",
+		],
 		// Raised again with `:error $e`: the last command decides.
 		[
 			"input does not match any value of interface (/ip/address/add (interface); line 1) (:error; line 1)",
@@ -580,6 +596,10 @@ describe("mapRouterOsResultError", () => {
 		"/log print",
 		"/log\nprint",
 		":put 1; /log { print }",
+		"/log/print; # done",
+		"/log/print # all of it",
+		'/log/print \\\n    where topics~"error"',
+		"/log/print \\\r\n where message~x",
 		':foreach t in={"a"} do={ /log/print where topics~"error; x" };\n',
 		"log print",
 	])("a script that reads the log may end like a failure: %j", (script) => {
@@ -597,6 +617,7 @@ describe("mapRouterOsResultError", () => {
 		':put "/log print"; :error "12:00:00 script,error backup failed"',
 		'# /log print\n:error "12:00:00 script,error backup failed"',
 		"/system/script/run log",
+		'/log/print \\\n; :error "12:00:00 script,error backup failed"',
 		'/log/print; :error "12:00:00 script,error backup failed"',
 		'/log/print\n:error "12:00:00 script,error backup failed"',
 		':do { /log/print; :error "12:00:00 script,error backup failed" }',

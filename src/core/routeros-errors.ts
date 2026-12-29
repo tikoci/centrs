@@ -395,11 +395,14 @@ const ROUTEROS_SCRIPT_LOG_ENTRY =
 const LOG_PRINT = /(?:^|[^\w:=-])log[\s/{]+print\b/g;
 // Nothing after the opening quote is required, so an unclosed string cannot
 // make this backtrack.
-const QUOTED_OR_COMMENT = /"(?:[^"\\]|\\[\s\S]?)*"?|^[^\S\n]*#.*$/gm;
+const QUOTED_OR_COMMENT = /"(?:[^"\\]|\\[\s\S]?)*"?|(?:^|[;{])[^\S\n]*#.*$/gm;
+const LINE_CONTINUATION = /\\\r?\n/g;
 
 /** Whether `/log/print` is the last command of a script. */
 function endsWithLogPrint(script: string): boolean {
-	const code = script.replace(QUOTED_OR_COMMENT, "");
+	const code = script
+		.replace(LINE_CONTINUATION, " ")
+		.replace(QUOTED_OR_COMMENT, "");
 	const print = [...code.matchAll(LOG_PRINT)].at(-1);
 	if (print === undefined) return false;
 	const rest = code.slice(print.index + print[0].length);
@@ -468,7 +471,8 @@ interface ScriptFailure {
 function scriptFailure(text: string, last: string): ScriptFailure | undefined {
 	const imported = verboseImportFailure(text);
 	// A location inside the script's own message is part of the message.
-	return imported?.raised ? imported : (locatedFailure(last) ?? imported);
+	if (imported?.raised) return imported;
+	return locatedFailure(imported?.message ?? last) ?? imported;
 }
 
 /**
@@ -478,6 +482,7 @@ function scriptFailure(text: string, last: string): ScriptFailure | undefined {
 function locatedFailure(last: string): ScriptFailure | undefined {
 	let message = last;
 	let command: string | undefined;
+	let imported = false;
 	while (command === undefined || command === ":import") {
 		const at = message.lastIndexOf("; line ");
 		if (at < 0 || !/^; line \d+\)$/.test(message.slice(at))) break;
@@ -487,10 +492,11 @@ function locatedFailure(last: string): ScriptFailure | undefined {
 		const name = head.slice(open + 1);
 		if (open < 0 || !ROUTEROS_SCRIPT_COMMAND.test(name)) break;
 		command = name;
+		imported ||= name === ":import";
 		message = head.slice(0, open).trimEnd();
 	}
 	if (command === undefined) return undefined;
-	if (message.startsWith(IMPORT_FAILURE_PREFIX)) {
+	if (imported && message.startsWith(IMPORT_FAILURE_PREFIX)) {
 		message = message.slice(IMPORT_FAILURE_PREFIX.length);
 	}
 	return { message: message.trim(), raised: command === ":error" };
@@ -503,7 +509,7 @@ function locatedFailure(last: string): ScriptFailure | undefined {
  * the words, and shows whether `:error` wrote the message. Only a script's own
  * message can have several lines; other text after `Script Error:` is output.
  * Only the last echo counts: an import that caught a failure and went on is not
- * a failed one.
+ * a failed one. A message with a `#line N` line of its own is therefore missed.
  */
 function verboseImportFailure(text: string): ScriptFailure | undefined {
 	const blocks = text.split(VERBOSE_IMPORT_LINE);

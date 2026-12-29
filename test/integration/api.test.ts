@@ -624,7 +624,15 @@ describeFast("api against CHR (rest-api)", () => {
 				quickChrName: chr.name,
 				requestedChannel: started.requestedChannel,
 				requestedVersion: started.requestedVersion,
-				exampleIds: [...exampleIds(21), "16b", "16c", "16d", "16e", "23"],
+				exampleIds: [
+					...exampleIds(21),
+					"16b",
+					"16c",
+					"16d",
+					"16e",
+					"16f",
+					"23",
+				],
 			});
 		} finally {
 			await chr.destroy();

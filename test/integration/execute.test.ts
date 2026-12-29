@@ -1018,8 +1018,8 @@ describeFast("execute against CHR", () => {
 	}, 120_000);
 });
 
-describeFast("RouterOS drops a long /execute script's reply (R3, #639)", () => {
-	// #743: RouterOS reports these in the returned text only.
+describeFast("a script that fails after printing (R5 to R7, #743)", () => {
+	// RouterOS reports these in the returned text only.
 	test("a script that fails after printing is a failure on both transports", async () => {
 		const started = await startIntegrationChr({}, { reuse: true });
 		const auth = splitQuickChrAuth(
@@ -1143,12 +1143,24 @@ describeFast("RouterOS drops a long /execute script's reply (R3, #639)", () => {
 				expect(String((log.data as Record<string, unknown>)["ret"])).toMatch(
 					/\(:error; line 1\)$/,
 				);
+				await recordIntegrationEvidence({
+					quickChrName: started.chr.name,
+					routerosVersion: started.chr.state.version,
+					requestedChannel: started.requestedChannel,
+					requestedVersion: started.requestedVersion,
+					suite: "a script that fails after printing",
+					command: "execute",
+					protocol: via,
+					exampleIds: ["R5", "R6", "R7"],
+				});
 			}
 		} finally {
 			await started.chr.destroy();
 		}
 	}, 240_000);
+});
 
+describeFast("RouterOS drops a long /execute script's reply (R3, #639)", () => {
 	test("native-api: action timed out past ~60 s; a write carries write-outcome-unknown", async () => {
 		const started = await startIntegrationChr({}, { reuse: true });
 		const chr = started.chr;

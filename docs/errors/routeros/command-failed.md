@@ -24,4 +24,5 @@ run. Check their effect before you run the script again.
 Over `rest-api` and `native-api`, a script that catches an error and prints it
 last (`:onerror e in={…} do={:put $e}`) returns the same text as one that failed,
 so it gets this error too. So does an `/import verbose=yes` file that prints
-`Script Error:` last. Print something else last to show that it succeeded.
+`Script Error:` last. Print something else last to show that it succeeded; in an
+imported file, do that on a later line of the file.

@@ -117,7 +117,8 @@ selection**, examples F1–F5). `romon` and `winbox-terminal` remain
   a success when its last line is a log entry about a failed script. A stored
   script that prints the log is not recognized. `/import verbose=yes` gives no
   location, so there `Script Error:` after its `#line N` echo is the sign, and a
-  file that prints those words last is reported as failed. SSH has a better signal; see
+  file that prints those words last is reported as failed. An `:error` message
+  with a `#line N` line of its own is not recognized there. SSH has a better signal; see
   [SSH exit status](#ssh-exit-status).
 - Output is *string*-shaped for script-mode; richer parsing is a future
   concern. The envelope must still distinguish RouterOS errors from successful
