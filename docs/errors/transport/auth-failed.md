@@ -24,7 +24,7 @@ login the device does not allow or cannot attempt for this user:
 ## Fix
 
 - Check the username and password that resolved for this target
-  (`centrs devices show <target>`, `CENTRS_USER` / `CENTRS_PASSWORD`, or the
+  (`centrs devices show <target>`, `CENTRS_USERNAME` / `CENTRS_PASSWORD`, or the
   flags). The envelope's `meta.settings` says where each one came from.
 - For MAC-Telnet, use a user in the device's local `/user` list, or reach the
   device over another transport that can authenticate the RADIUS user.

@@ -232,6 +232,8 @@ are secrets under [`SECURITY.md`](../../SECURITY.md).
 - `routeros/btest-too-many-sessions` — (server) a client was refused because
   `max-sessions` is reached.
 - `routeros/btest-protocol` — a malformed/unexpected control packet from the peer.
+- `transport/capability-unsupported` — (server) the client asked for more than one
+  TCP connection. Fix: set `connection-count=1` on the client.
 
 ## Validation policy (CHR + loopback + btest.exe)
 
@@ -292,10 +294,10 @@ still single-stream.
   is not yet asserted. `btest.exe` (wine) is the coding-time grounding peer, not CI.
 - **Authenticated multi-connection stays single-stream.** Fan-out negotiates the
   session token from the unauthenticated OK; capturing the EC-SRP5 post-auth token
-  to fan out authenticated tests is a follow-up (#103). centrs warns
+  to fan out authenticated tests is not planned (#103). centrs warns
   (`routeros/btest-connection-count-single-stream`) when the realized connection
-  count falls short of the request. The **server-side** secondary-accept is its own
-  follow-up (#100).
+  count falls short of the request. The **server** does not accept
+  parallel joins; it reports `transport/capability-unsupported` (#653).
 
 ## Out of scope (v1)
 

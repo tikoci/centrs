@@ -49,6 +49,8 @@ to `@next`; `@latest` stays on 0.1.10.
   `transport/tls-certificate` and suggested `--insecure`, which could not help;
   REST reported `transport/network`. A plaintext connection to a TLS port keeps
   its code and now says which `--via` to use.
+- **`btest --direction` accepts `tx` and `rx`** (#131) for `transmit` and
+  `receive`. Output keeps the long names.
 - **REST redirects are refused** (#131) with the new
   `transport/redirect-refused` instead of followed: one could resend a write over plain HTTP. RouterOS never sends one,
   and a redirect to another origin already lost the login.
@@ -344,8 +346,7 @@ to `@next`; `@latest` stays on 0.1.10.
 - `explain` warns on an unknown or ambiguous command inside `[ … ]` (#572),
   the same `explain/canonicalizer/unresolved-statement` or
   `ambiguous-statement` warning its top-level form already got, spanned on
-  the substitution (on a non-ASCII or BOM line the span still widens to the
-  whole statement, #693): `:put [/ip/address/nosuchverb]` and
+  the substitution: `:put [/ip/address/nosuchverb]` and
   `:put [/ip/$menu/x]` were `pass`. It stays a warning, never an error. A
   bracket with no command in it, such as `[$f]` or `[($a . $b)]`, stays
   silent, as before, and an escaped `\$[…]` inside a string is now read as
@@ -361,10 +362,7 @@ to `@next`; `@latest` stays on 0.1.10.
   in a `$[…]` body, or a `\` line continuation right after `[`, is not read
   as the command head. Neither is an escaped space, tab or CR before it, or
   a `# comment` after one. Bare root navigation (`[/]`, with or without an
-  escaped trailing space) and a separator-only body (`[;]`) stay silent. No
-  bracket gets a warning from the first top-level statement whose text holds
-  a `$(` on, because a `$(…)` group can hold comments that the quote scanner
-  does not yet tell from code, so it can misplace a string boundary (#695).
+  escaped trailing space) and a separator-only body (`[;]`) stay silent.
 - `execute --via mac-telnet` returns the command's output without its echo
   (#575). The reader skipped as many screen columns as the command was long,
   but the console's echo differs from the bytes sent: it drops a trailing
@@ -473,6 +471,27 @@ to `@next`; `@latest` stays on 0.1.10.
   stops on an error keeps its earlier steps (#659).
 - Warnings and errors about device properties say "device property" instead
   of "comment option" or "comment kv-soup" (#659).
+- An MCP device call dials the CDB snapshot it was authorized against, so a
+  concurrent edit can no longer change its target, credentials or write policy
+  in between (#604). `__default__` is no longer accepted as an MCP target or
+  group member (`cdb/target-not-registered`).
+- `native-api` on RouterOS 6 reports `routeros/version-unsupported` when
+  validation or script support is missing, not `routeros/unknown-path` or a
+  syntax error (#386). Known reads work with `--no-validate`; scripts need
+  RouterOS 7.
+- `execute --via mac-telnet` quits the RouterOS pager and returns
+  `routeros/mac-telnet-pager`, which names `without-paging`, instead of timing
+  out (#677). The session stays usable.
+- `btest server` reports a client that asks for parallel TCP connections, which
+  RouterOS does by default, as `transport/capability-unsupported` and names
+  `connection-count=1` (#653). It used to list a zero-byte session.
+- btest UDP sends in batches of up to 4 datagrams and slows to about 20 packets
+  a second when the peer reports nothing received. The client summary adds
+  `data.peerRxBytes`, what the peer confirmed (#652, #172).
+- `explain` reports exact UTF-8 byte spans for brackets after non-ASCII text or
+  a BOM, not the whole statement (#693).
+- `settings set` and `reset` finish and sync the temporary file before replacing
+  `centrs.env`, and keep the old file when a write fails (#704).
 
 ### Maintenance
 
@@ -485,11 +504,10 @@ to `@next`; `@latest` stays on 0.1.10.
 - CHR integration tests can lease one default CHR per `bun test` process,
   restored to a baseline QEMU snapshot before each lease, instead of booting
   one per test (#612). `CENTRS_CHR_REUSE=0` restores private boots.
-- Bump `@tikoci/quickchr` to `^0.5.4`: its snapshot operations get their own
+- `@tikoci/quickchr` 0.5.4 or later: its snapshot operations get their own
   monitor timeouts (quickchr#80).
-- The CMR integration lab defaults to RouterOS 7.26beta5 and finishes a
-  half-paired client (7.26beta3+) before testing; `execute --cmr` examples
-  record the beta3/beta4 behavior splits (#527).
+- The CMR integration lab pins RouterOS 7.26rc4; `CENTRS_CMR_VERSION` selects
+  another build, 7.26rc2 or later (#527).
 - A new `components/` tree holds specs for parts of centrs that span commands,
   starting with `components/cmr/`. The matrix's side tables merge into one
   Components table, and its parked themes gain CMR across surfaces,
@@ -515,13 +533,12 @@ to `@next`; `@latest` stays on 0.1.10.
 
 ### Known issues
 
-Confirmed, pre-existing defects carried into these previews; none is a
-regression from 0.1.10.
-
-- [#604](https://github.com/tikoci/centrs/issues/604): MCP authorization and
-  dialing read the CDB separately, so a concurrent record edit can change the
-  target, credentials or write policy in between. Avoid CDB edits during MCP
-  device calls.
+- Offline `explain` does not read some code that RouterOS runs, such as a second
+  command inside `[ … ]`, and usually reports `containsWrite: "unknown"` for it
+  ([#714](https://github.com/tikoci/centrs/issues/714)). It is slow on deeply
+  nested braces, and one valid script is a false `fail`
+  ([#715](https://github.com/tikoci/centrs/issues/715)). The `--yes` gate of
+  `execute` does not use this result.
 
 ## 0.1.10 — 2026-11-05
 

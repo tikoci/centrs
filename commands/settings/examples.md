@@ -253,7 +253,8 @@ XDG_CONFIG_HOME=$SETTINGS_DIR centrs settings set via carrier-pigeon
 
 Errors `settings/invalid-via` — same enum and code `retrieve.ts` already uses
 for `--via`/`CENTRS_VIA` (`rest-api`, `native-api`, `ssh`, `snmp`, `mndp`,
-`mac-telnet`, `romon`, `winbox-terminal`). No file mutation.
+`mac-telnet`, `romon`, `winbox-terminal`, or an alias: `rest`, `http`/`www`,
+`https`/`www-ssl`, `api`, `api-ssl`). No file mutation.
 
 ### 22. Set an invalid duration
 

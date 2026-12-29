@@ -66,14 +66,12 @@ default. Close WinBox before mutating the same CDB; external writers do not
 take the centrs lock. See the [write contract](commands/devices/README.md#cdb-write-strategy).
 
 The MCP allowlist requires registered targets, and RouterOS writes require
-`mcp=rw` plus per-call `confirm: true`. **Known limitation
-[#604](https://github.com/tikoci/centrs/issues/604):** authorization and dialing
-read separate CDB snapshots. A concurrent edit or removal can change the
-target or credentials after authorization, or allow a removed target to fall
-through to an ad-hoc connection using fallback credentials. Avoid concurrent
-CDB edits during MCP device calls. The mutation lock does not close this race.
-This pre-existing defect remains open; see the
-[release known issues](CHANGELOG.md#known-issues).
+`mcp=rw` plus per-call `confirm: true`. Each device call authorizes and dials
+from one CDB snapshot, so a concurrent edit takes effect on the next call.
+Builds up to `0.2.0-next.33`, 0.1.10 included, read the CDB twice and can dial a
+record that changed after authorization
+([#604](https://github.com/tikoci/centrs/issues/604)); on those, avoid CDB edits
+during MCP device calls.
 
 ## Code scanning
 

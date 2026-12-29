@@ -15,9 +15,9 @@ matrix's honest grounding split (`docs/MATRIX.md` → Components, the `btest` ro
   loss / direction against the CHR's own `/tool/bandwidth-test` status output
   (CHR 7.23.1, `bun run test:integration`). Examples **4** (wrong-credentials) and
   **5** (multi-connection TCP) are **designed but not yet gated** — the auth-reject
-  path is covered by the loopback unit test, and example 5 is the **server-side**
-  secondary-accept (distinct from the now-gated **client** fan-out in example 11),
-  still a documented follow-up — so they are not part of the asserted run.
+  path is covered by the loopback unit test, and example 5 is the **server's**
+  refusal of parallel TCP joins (#653; the **client** fan-out is example 11) — so
+  they are not part of the asserted run.
 - **Gated `CHR-passed` (client cell): centrs client → CHR bandwidth-server** —
   examples **6** (TCP receive) and **8** (EC-SRP5 client role + wrong-password
   reject) are *also* asserted directly against a real RouterOS
@@ -126,24 +126,19 @@ contains a `transport/auth-failed` entry (the EC-SRP5 proof did not verify) and
 `data.sessions` is empty — no session opened, no throughput. The CHR side reports
 an authentication failure.
 
-### 5. Multi-connection TCP transmit (server-side accept)
+### 5. Multi-connection TCP is refused (server)
 
-> *Designed, not yet gated* — this is the **server-side** fan-out: centrs's
-> `btest server` accepting parallel secondary joins from a client. The session
-> token is negotiated but centrs's server does not yet serve secondary TCP joins.
-> Distinct from the **client** fan-out (example 11), which **is** implemented and
-> gated. Tracked as a follow-up (#100); not part of the asserted run.
+> *Not gated on CHR.* The server does not accept parallel TCP joins. The
+> **client** fan-out (example 11) is separate, and is implemented and gated.
 
 ```bash
 centrs btest server --authenticate=false --bind 0.0.0.0 --duration 20s --format json
 ```
 
 CHR runs `/tool/bandwidth-test $GW protocol=tcp direction=transmit
-connection-count=4 duration=10s`. The intended summary `data.sessions[0]` shows
-`protocol: "tcp"`, `direction: "receive"` (server receives the client's
-`transmit`) and `connectionCount: 4`; the server accepts the parallel TCP data
-connections and the aggregate goodput is non-zero. Will confirm `connection-count`
-is honored end to end once the fan-out lands.
+connection-count=4 duration=10s`. The server opens no data session and reports a
+`transport/capability-unsupported` session warning that names
+`connection-count=1` (#653).
 
 ## centrs client ↔ centrs server loopback (unit; client cell + codec)
 

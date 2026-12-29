@@ -165,8 +165,8 @@ green on CHR 7.23.1.
   the script output — exactly the REST behavior. Adding `=as-string=` (empty value)
   makes it run synchronously and return the captured output, identical to REST
   `/rest/execute {as-string}`. **This corrects `src/execute.ts`'s long-standing
-  assumption that native script mode is unsupported** (execute still blocks it; the
-  `api` path proves native `/execute =as-string=` works). `api` always sends
+  former assumption that native script mode is unsupported**; `execute` runs native
+  scripts with `as-string` too. `api` always sends
   `as-string` for a script run on both transports.
 - **CONFIRMED — native CRUD re-mapping to rest-style.** `add` returns the new id
   only in the `!done` `=ret=` word → centrs re-maps it to `{".id": ret}` (REST PUT

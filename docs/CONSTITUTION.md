@@ -456,7 +456,7 @@ the members, and the command runs on each through the controller's
 
 The contract and its device evidence are in
 [`commands/execute/README.md` → CMR](../commands/execute/README.md#cmr-clients-through-their-controller---cmr).
-Which surfaces touch CMR, and how centrs follows its beta builds, is in
+Which surfaces touch CMR, and which builds centrs supports, is in
 [`components/cmr/README.md`](../components/cmr/README.md).
 
 ### MCP surface: the CDB is the allowlist

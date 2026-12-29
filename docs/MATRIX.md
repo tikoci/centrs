@@ -176,22 +176,25 @@ holds for [consumer repos](CONSTITUTION.md#consumers): a bug they file is fixed
 like any bug, and a feature they need is noted on its parked theme until the
 maintainer adds it here.
 
-1. **Transport selection**, the first work on `0.2.0-next`. native-api becomes
-   the default for `retrieve`, `api` and `execute`. Automatic selection falls
-   back to the next available transport and reports each hop; a pinned `--via`
-   still never falls back. Ports are stored per service, not as one `port=`.
-   Issues: #588, #620, #621, #622, #131. Done: the default and its fallback
-   (#588), per-service env and config port keys (#620), the legacy `port=`
-   tip (#621) and `via` aliases (#131). #622 was closed as not planned.
-   [Protocol selection](CONSTITUTION.md#protocol-selection) changes in the
-   same PR.
-2. **[Devices and onboarding](#devices-and-onboarding).** Port discovery
+1. **[Devices and onboarding](#devices-and-onboarding).** Port discovery
    moves from `check` into `devices`, so an agent can add a device without
    reading `/ip/service` and storing ports by hand.
-3. **CI cleanup**: docs-only CI, unit on every OS, the nightly CHR channel
+2. **CI cleanup**: docs-only CI, unit on every OS, the nightly CHR channel
    sweep and the main-health gate landed in #631, snapshot CHR reuse within a
    file in #612 PR 1, and a stopgap hermetic integration tier in #679 (#654).
    Left: #612 PR 2 (cross-file CHR reuse), designed for the nightly.
+
+**Also in 0.2.0**, after the track and in no fixed order. None of these holds up
+an `@next` preview, and each still gets its issues when it is picked up:
+[Workspace and local state](#workspace-and-local-state),
+[Explain for agents](#explain-for-agents),
+[Surface contracts](#surface-contracts),
+[Docs and onboarding](#docs-and-onboarding),
+[CI, release and review](#ci-release-and-review),
+[SNMP and OIDs](#snmp-and-oids) (#748) and
+[Transfer methods](#transfer-methods) (a way past the 60 KB upload cap).
+[Provisioning](#provisioning) is not in 0.2.0: the maintainer reviews its lean
+first.
 
 ## Parked themes
 
@@ -239,8 +242,7 @@ that keeps growing is being used as an issue.
   and MAC-Telnet is tried. `devices list` unions CDB records, quickchr machines,
   CMR members and twins (`twin=<quickchr-name>`). rosetta device data is opt-in
   (`devices show --specs`). `check` keeps the health battery and future rules.
-- **Ready when:** transport selection is done; the current track already
-  schedules it as step 2.
+- **Ready when:** now; the current track schedules it as step 1.
 - **Absorbed:** #149, #173, #176, #441, #449, #585.
 
 ### CMR across surfaces
@@ -255,7 +257,7 @@ that keeps growing is being used as an issue.
   does not hold there. Members in `devices list` belong to Devices and
   onboarding, MCP access waits on delegated authorization (#449), and CMR setup
   (package, pairing, labels) is a Provisioning operation.
-- **Ready when:** a consumer needs a CMR feature, or CMR leaves beta.
+- **Ready when:** a consumer needs a CMR feature, or RouterOS 7.26 is stable.
 - **Absorbed:** none.
 
 ### Provisioning
@@ -291,8 +293,8 @@ that keeps growing is being used as an issue.
   response is still never treated as success on its own.
   `/system/routerboard/upgrade` does not reboot; unbounded `/ping` and
   `/tool/*` are a different case (no `count=` or `duration=`).
-- **Ready when:** now. The step-validation rule is the first slice and amends
-  the constitution.
+- **Ready when:** the maintainer has reviewed this lean. The step-validation
+  rule is then the first slice and amends the constitution.
 - **Absorbed:** #363.
 
 ### Auth and secrets
@@ -334,8 +336,7 @@ that keeps growing is being used as an issue.
   native-api tag multiplexing (#398), an array of retrieve requests in and an
   array of envelopes out. The CLI then gets attribute projection, `.query` and
   several reads per call as flags. No query language.
-- **Ready when:** a library consumer needs it, or native-api becomes the
-  default.
+- **Ready when:** now; native-api is the default (#588).
 - **Absorbed:** #398, #401.
 
 ### Explain for agents
@@ -412,7 +413,7 @@ that keeps growing is being used as an issue.
   part is not done. Today a release dispatched from a branch can still
   publish, and the main-only check lives in `scripts/release-plan.ts`, which a
   branch can edit.
-- **Ready when:** now; the current track schedules it as step 3.
+- **Ready when:** now; the current track schedules it as step 2.
 - **Absorbed:** #97, #142.
 
 ### Docs and onboarding
@@ -437,30 +438,32 @@ that keeps growing is being used as an issue.
 
 - **Question:** the `not-started` cells `execute / romon` and
   `execute / winbox-terminal`.
-- **Lean:** both need reference tooling and typed failure mapping first, with
-  protocol knowledge from `tikoci/m2ir`; MAC-Telnet stays the layer-2 path
-  meanwhile. Their protocol specs go in `components/<protocol>/`, not the
-  `terminal` or `execute` README.
-- **Ready when:** they have reference tooling.
+- **Lean:** RoMON means relaying through an agent router, such as the one a
+  WinBox CDB record names, not speaking the layer-2 overlay. The WinBox relay
+  also needs the WinBox terminal to run a command; `/tool/romon/ssh` on the
+  agent may not. The protocol facts centrs needs are tracked in
+  [tikoci/m2ir#24](https://github.com/tikoci/m2ir/issues/24); MAC-Telnet stays
+  the layer-2 path meanwhile. Their protocol specs go in
+  `components/<protocol>/`, not the `terminal` or `execute` README.
+- **Ready when:** m2ir#24 has grounded one relay route, including its failures.
 - **Absorbed:** none.
 
 ### SNMP and OIDs
 
 - **Question:** how an agent setting up an NMS gets the OIDs for RouterOS
   properties, and whether centrs speaks SNMP at all.
-- **Lean:** two parts. (a) OIDs over the API: `print` returns an `oid` for
-  properties that SNMP exposes
-  ([API manual → OID](https://manual.mikrotik.com/docs/developer-guides/api/#oid)),
-  so `explain` or `retrieve` can show the property → OID map over rest-api or
-  native-api, with no SNMP. (b) SNMP as a transport (MIB cache, community or v3
-  credentials, new settings) waits for a consumer, and whether it becomes
-  `retrieve --via snmp` is open. Until then `snmp` stays a known protocol id
-  that fails as not implemented, and help and docs do not advertise it.
-- **Lean, MIB cache:** a policy was signed off on 2026-06-06: XDG cache root,
-  one directory per exact RouterOS version, never another version's MIB. Its
-  full text left `commands/retrieve/README.md`; recover it with
-  `git log -S "SNMP MIB cache policy" -- commands/retrieve/README.md`.
-- **Ready when:** (a) now; (b) a consumer needs it.
+- **Lean:** `retrieve --oid` (#748) returns the property → OID map over
+  native-api or rest-api, from RouterOS's `<property>.oid` names. `print oid`
+  over the API is not usable: it silently loses data. centrs does not speak
+  SNMP: no transport, no stored community or v3 credentials, no MIB cache. A
+  consumer that needs SNMP reads uses an SNMP client with these OIDs.
+- **Open:** whether the `snmp` protocol id, which has never worked, is removed
+  in the same slice (lean: yes). Until then it stays a known id that fails as
+  not implemented, and help and docs do not advertise it.
+- **Limit:** RouterOS maps only the menus whose `print` takes `oid` (19 on a
+  7.25.3 CHR). Other MIB objects, such as IP pools and Netwatch, need the
+  MikroTik MIB.
+- **Ready when:** now.
 - **Absorbed:** none.
 
 ## Nits

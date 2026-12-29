@@ -18,7 +18,7 @@ import { runCliProcess } from "./cli-process.ts";
 
 /**
  * `retrieve --sample` examples SA1–SA6 (`commands/retrieve/examples.md`)
- * against a real CHR, over rest-api (the default) and native-api.
+ * against a real CHR, over rest-api and native-api (the default).
  */
 
 const describeFast = isChrIntegrationEnabled() ? describe : describe.skip;

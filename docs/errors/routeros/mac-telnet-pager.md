@@ -11,5 +11,6 @@ a wide row horizontally.
 
 ## Fix
 
-Use `/system/script print without-paging` for the full listing. If a script
-also changes the device, check which changes already ran before repeating it.
+Add `without-paging` to the `print`, for example
+`/ip/address/print without-paging`. If a script also changes the device, check
+which changes already ran before repeating it.

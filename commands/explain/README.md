@@ -559,9 +559,8 @@ Standard envelope (constitution: result envelope); `data` sketch:
   an `id` (`s0`, `s1`, …) in discovery order, stable within one result. A nested
   scope-body statement's `parent` names its owning statement; absence means
   top level. Each substitution's `owner` names its containing statement,
-  including nested brackets. These links come from the resolver's traversal,
-  so widened Unicode spans do not turn siblings into ancestors. IDs are not
-  persistent across edits.
+  including nested brackets. These links come from the resolver's
+  traversal. IDs are not persistent across edits.
 
   The existing `blocks[]` inventory still lists outer scope bodies only.
   A block's optional `owner` names the statement carrying it, and a statement's
@@ -569,8 +568,7 @@ Standard envelope (constitution: result envelope); `data` sketch:
   body can therefore share its ancestor's block index. Bare/menu containers
   add no synthetic statement or block nodes; the tree links only statements
   the existing analysis exposes. Existing lists, order, spans and readings stay
-  unchanged. A widened span remains a coordinate limitation, not a second
-  parentage rule.
+  unchanged.
 
   Stored/deferred `source=`, `on-event=` and callback bodies remain opaque:
   their statements are not added to this tree. Creation versus explicit
@@ -581,8 +579,7 @@ Standard envelope (constitution: result envelope); `data` sketch:
   context-sensitive binding/value semantics remain #507's responsibility.
 
   `test/unit/explain-structure.test.ts` independently checks ancestry against
-  span containment where spans recover exact source text, with explicit
-  widened-span controls. After `bun run corpus:fetch`, run
+  span containment where spans recover exact source text. After `bun run corpus:fetch`, run
   `CENTRS_CHECK_CORPUS=1 bun test test/unit/explain-structure.test.ts` for the
   same contract over the pinned study population; the corpus CI job runs it.
 - **Every derived fact keeps provenance via `evidence[]`** — facts reference
@@ -2157,9 +2154,8 @@ that, so `span.start + 1` was one byte early in a string and two bytes wrong
 for `[ … ]`. Both refused the fill's slice check and fell through to the
 string fill, which is how a command `structure.subcommands` had already
 resolved came back as opaque `string` bytes (#325). The check itself stays:
-where `Loc` widens the resolution to its statement, the slice no longer equals
-`inner` and the bytes are left unclaimed rather than landed on the wrong
-place. **`#293`'s arg fill** in
+if the slice does not equal `inner`, the bytes are left unclaimed rather than
+landed on the wrong place. **`#293`'s arg fill** in
 `src/explain/arg-tokens.ts` then claims argument names as `arg` (name run
 `[span.start, valueSpan.start - 1)`) and the single `=` byte at
 `valueSpan.start - 1` as `arg-sep` (#264 B5) on the residual left by spans,
@@ -2948,9 +2944,10 @@ when `CENTRS_EXPLAIN_TYPES_CAPTURE` names an output file.
   **superseded** when this lands — a deliberate pre-1.0 breaking change, with
   `commands/mcp/` examples and integration tests updated in the same change;
   no dual-shape compatibility layer is planned. **That supersession is held out
-  of #202 and tracked in #223** (maintainer decision): `centrs_explain` and
+  of #202** (maintainer decision) **and belongs to the
+  [Explain for agents](../../docs/MATRIX.md#explain-for-agents) theme**: `centrs_explain` and
   rosetta's tool surface must stay aligned for agent usage, which is a
-  cross-project decision. Until #223 lands the MCP keeps its flat shape, so the
+  cross-project decision. Until then the MCP keeps its flat shape, so the
   CLI's `--json` and the MCP's `data` are **deliberately divergent**.
 - Library: `explainCommand(input, options?: ExplainCommandOptions)` is the
   offline analysis (`src/explain.ts`, #202a/#202c) and
@@ -3559,7 +3556,8 @@ issue #186 rather than carried into mainline.
 
 Verification follows the [constitution](../../docs/CONSTITUTION.md#done-definition).
 The phase-0 grounding and promoted phase-1 CLI/library core (#185/#202) are
-already in the product. The remaining task graph is maintained in #90; issue
+already in the product. What remains is in the matrix's
+[Explain for agents](../../docs/MATRIX.md#explain-for-agents) theme; issue
 closure for an earlier slice does not establish the baseline below.
 
 ### Offline baseline acceptance
