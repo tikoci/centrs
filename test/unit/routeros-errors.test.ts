@@ -448,6 +448,12 @@ describe("mapRouterOsResultError", () => {
 			"routeros/command-failed",
 			"disk full",
 		],
+		// The quoted `:error` is text, so the message is RouterOS's.
+		[
+			'#line 1\r\n:put ":error"; /ip/address/add address=192.0.2.1/24 interface=nosuch\r\nScript Error: input does not match any value of interface',
+			"routeros/invalid-value",
+			undefined,
+		],
 		// Raised again with `:error $e`: the last command decides.
 		[
 			"input does not match any value of interface (/ip/address/add (interface); line 1) (:error; line 1)",
@@ -574,6 +580,7 @@ describe("mapRouterOsResultError", () => {
 		"/log print",
 		"/log\nprint",
 		":put 1; /log { print }",
+		':foreach t in={"a"} do={ /log/print where topics~"error; x" };\n',
 		"log print",
 	])("a script that reads the log may end like a failure: %j", (script) => {
 		for (const transport of ["rest-api", "native-api"] as const) {
@@ -590,6 +597,9 @@ describe("mapRouterOsResultError", () => {
 		':put "/log print"; :error "12:00:00 script,error backup failed"',
 		'# /log print\n:error "12:00:00 script,error backup failed"',
 		"/system/script/run log",
+		'/log/print; :error "12:00:00 script,error backup failed"',
+		'/log/print\n:error "12:00:00 script,error backup failed"',
+		':do { /log/print; :error "12:00:00 script,error backup failed" }',
 		undefined,
 	])("an :error message shaped like a log entry is a failure: %j", (script) => {
 		const error = mapRouterOsResultError(
@@ -601,6 +611,7 @@ describe("mapRouterOsResultError", () => {
 
 	test.each([
 		"Script Error: 0 failures in the last hour",
+		'#line 1\r\n:put "Script Error: fake"; :put ok\r\nScript Error: fake\r\nok',
 		"before\r\nboom\r\n5",
 		"before\r\ncaught",
 		"before\r\nx (y; line 1)",

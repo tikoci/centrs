@@ -392,10 +392,20 @@ const VERBOSE_IMPORT_LINE = /^#line \d+\r?\n/m;
  */
 const ROUTEROS_SCRIPT_LOG_ENTRY =
 	/^(?:\S+ )?\d{2}:\d{2}:\d{2} script,(?:debug|error|info|warning)(?:,[a-z]+)* /;
-const PRINTS_LOG = /(?:^|[^\w:=-])log[\s/{]+print\b/;
+const LOG_PRINT = /(?:^|[^\w:=-])log[\s/{]+print\b/g;
 // Nothing after the opening quote is required, so an unclosed string cannot
 // make this backtrack.
 const QUOTED_OR_COMMENT = /"(?:[^"\\]|\\[\s\S]?)*"?|^[^\S\n]*#.*$/gm;
+
+/** Whether `/log/print` is the last command of a script. */
+function endsWithLogPrint(script: string): boolean {
+	const code = script.replace(QUOTED_OR_COMMENT, "");
+	const print = [...code.matchAll(LOG_PRINT)].at(-1);
+	if (print === undefined) return false;
+	const rest = code.slice(print.index + print[0].length);
+	const end = rest.search(/[;\n]/);
+	return end < 0 || !/[^\s;}]/.test(rest.slice(end));
+}
 
 function isResultDiagnostic(text: string): boolean {
 	return (
@@ -429,7 +439,7 @@ export function mapRouterOsResultError(
 	const last = trimmed.slice(trimmed.lastIndexOf("\n") + 1).trim();
 	if (opts.transport === "rest-api" || opts.transport === "native-api") {
 		if (
-			PRINTS_LOG.test((opts.script ?? "").replace(QUOTED_OR_COMMENT, "")) &&
+			endsWithLogPrint(opts.script ?? "") &&
 			ROUTEROS_SCRIPT_LOG_ENTRY.test(last)
 		) {
 			return undefined;
@@ -490,18 +500,21 @@ function locatedFailure(last: string): ScriptFailure | undefined {
  * `/import verbose=yes` prints the failure last with no location, under the
  * echo of the line that failed: `#line 2`, `:error boom`, `Script Error: boom`
  * (CHR 7.25.3, 7.26rc4). The echo tells it from output that merely starts with
- * the words, and shows whether `:error` wrote the message. Only the last echo
- * counts: an import that caught a failure and went on is not a failed one.
+ * the words, and shows whether `:error` wrote the message. Only a script's own
+ * message can have several lines; other text after `Script Error:` is output.
+ * Only the last echo counts: an import that caught a failure and went on is not
+ * a failed one.
  */
 function verboseImportFailure(text: string): ScriptFailure | undefined {
 	const blocks = text.split(VERBOSE_IMPORT_LINE);
 	const block = blocks.at(-1) ?? "";
 	const at = block.lastIndexOf(`\n${IMPORT_FAILURE_PREFIX}`);
 	if (blocks.length < 2 || at < 0) return undefined;
-	return {
-		message: block.slice(at + 1 + IMPORT_FAILURE_PREFIX.length).trim(),
-		raised: /:error\b/.test(block.slice(0, at)),
-	};
+	const message = block.slice(at + 1 + IMPORT_FAILURE_PREFIX.length).trim();
+	const raised = /:error\b/.test(
+		block.slice(0, at).replace(QUOTED_OR_COMMENT, ""),
+	);
+	return raised || !message.includes("\n") ? { message, raised } : undefined;
 }
 
 /**

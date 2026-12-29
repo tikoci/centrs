@@ -267,7 +267,7 @@ to `@next`; `@latest` stays on 0.1.10.
   exited 0. Returned text that ends with the failing command and line, such as
   `(:error; line 1)`, is now a `routeros/*` error. A script that prints such text
   last itself, such as a caught error, is reported as failed too. A command that
-  runs `/log/print` is not, when the output ends with a log entry.
+  ends with `/log/print` is not, when the output ends with a log entry.
 
 - **A script that fails over SSH is no longer reported as `ok: true`** (#741).
   Before 7.26beta3, RouterOS sometimes sends exit 0 for a failed script, and
