@@ -88,8 +88,8 @@ and saved credentials stay in the CDB. See the
 [`settings` contract](commands/settings/README.md).
 
 centrs reads (and, through `devices`, writes) that same file at its well-known
-location, `~/.config/tikoci/winbox.cdb` (override with `--cdb-file` /
-`CENTRS_CDB_FILE`). From each saved entry it takes the fields WinBox already
+location, `~/.config/tikoci/winbox.cdb` (override with `--cdb-file`,
+`CENTRS_CDB_FILE` or `centrs settings set cdb-file`). From each saved entry it takes the fields WinBox already
 stores:
 
 - **`target`** — the address you saved (IPv4, IPv6, MAC, or DNS name); a literal

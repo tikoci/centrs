@@ -191,9 +191,12 @@ centrs settings reset [<attr>]                 # clear one/all back to built-in 
   precedence sources — they don't participate in the `default`/`config`/`env`
   vocabulary below, because they're not resolving a `CENTRS_*` value at all;
   they're a one-off read of a different file, reported alongside settings.
-  Absent, they fall back to the normal `CENTRS_CDB_FILE`/`CENTRS_CDB_PASSWORD`
-  resolution (built-in path / env — never `centrs.env`, since `CDB_PASSWORD`
-  is refused there).
+  Absent, they fall back to the resolution every command uses: the path from
+  `CENTRS_CDB_FILE`, then the `cdb-file` setting, then the built-in path (#746), with an empty
+  value counting as unset;
+  the password from the environment only, since `centrs.env` refuses it. When
+  that CDB cannot be read, `print` still reports the settings and adds a warning
+  with the CDB error's code; with one of these flags it fails instead.
 - Credentials collected for `__default__` route through the `devices` write
   layer (the only CDB writer) and are redacted from any structured output.
 
@@ -280,8 +283,8 @@ producing `{ value, source: { kind: "config", key: "CENTRS_FORMAT" } }` — a
 genuine new layer, not a value folded into the existing `defaultValue`
 parameter (which would have reported it with `source: "default"`, losing
 provenance). Every command that resolves a managed key (`retrieve`, `execute`,
-`api`, `transfer`, `terminal`, plus `resolveCdb`/`expandCdbSelection` for
-`CENTRS_CDB_FILE` and `mcp/config.ts` for `CENTRS_CDB_FILE`/
+`api`, `transfer`, `terminal`, plus `resolveCdb`/`expandCdbSelection`,
+`devices` and `discover --save` for `CENTRS_CDB_FILE` and `mcp/config.ts` for `CENTRS_CDB_FILE`/
 `CENTRS_MCP_ALLOW_ADHOC`) threads this `config` argument through, so a value
 set via `centrs settings set` actually takes effect everywhere, not just in
 `settings print`'s own report. `CENTRS_USERNAME`/`CENTRS_PASSWORD`/
@@ -369,7 +372,8 @@ page:
   recognized `CENTRS_*`-shaped name at all — e.g. a typo. (Not needed for
   reads via `print --all`, which tags-and-shows rather than rejecting.)
 - `settings/unusable-file` — `set`/`reset` found a broken symlink, or something
-  other than a regular file, at the `centrs.env` path.
+  other than a regular file, at the `centrs.env` path; or any command that needs
+  the file cannot read it.
 - `settings/consequential-value` — a non-fatal `set` warning (resolves the
   former open question below) for exactly two keys: `insecure=true` and
   `transfer-via=ftp`. `meta.warnings`, not an interactive confirm — a confirm

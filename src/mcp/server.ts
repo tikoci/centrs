@@ -11,7 +11,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { centrsVersion } from "../core/version.ts";
-import { type CentrsMcpConfig, resolveMcpConfig } from "./config.ts";
+import { type CentrsMcpConfig, defaultMcpConfig } from "./config.ts";
 import {
 	buildDevicesResource,
 	buildErrorsResource,
@@ -91,7 +91,7 @@ function jsonContent(value: unknown): {
  * in tests).
  */
 export function createCentrsMcpServer(
-	config: CentrsMcpConfig = resolveMcpConfig(),
+	config: CentrsMcpConfig = defaultMcpConfig(),
 ): McpServer {
 	const server = new McpServer(
 		{ name: "centrs-mcp", version: centrsVersion },
@@ -232,7 +232,7 @@ export function createCentrsMcpServer(
 
 /** Run the centrs MCP server over stdio until the transport closes. */
 export async function runMcpStdio(
-	config: CentrsMcpConfig = resolveMcpConfig(),
+	config: CentrsMcpConfig = defaultMcpConfig(),
 	transport: Transport = new StdioServerTransport(),
 ): Promise<void> {
 	const server = createCentrsMcpServer(config);

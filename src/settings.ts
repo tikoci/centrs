@@ -33,7 +33,11 @@ import {
 	resolveSymlinkTarget,
 } from "./data/symlink-target.ts";
 import { closeAfter, setModeIfAllowed } from "./data/winbox-cdb-lock.ts";
-import { loadCdb, resolveDevicesSettings } from "./devices.ts";
+import {
+	assertCdbFileFlag,
+	loadCdb,
+	resolveDevicesSettings,
+} from "./devices.ts";
 import {
 	CentrsError,
 	formatCentrsErrorText,
@@ -140,6 +144,8 @@ export interface SettingsKeyDef {
 	commentKvKey?: string;
 	/** Only true for `format`: the built-in default genuinely varies by command. */
 	hasPerCommandDefault?: boolean;
+	/** Commands skip an empty value and take the next source, so reports do too. */
+	emptyIsUnset?: boolean;
 	/** Parse + validate raw input. Throws a `settings/invalid-*` CentrsError on bad input. */
 	parse: (raw: string, envKey: string) => ParsedSetting;
 	/** A one-line reminder to surface as a warning when `set` accepts this value. */
@@ -224,6 +230,7 @@ export const settingsManagedKeys: readonly SettingsKeyDef[] = [
 	{
 		attr: "cdb-file",
 		envKey: "CENTRS_CDB_FILE",
+		emptyIsUnset: true,
 		parse: parsePassthroughString,
 	},
 	{
@@ -686,14 +693,14 @@ function resolvePrintEntry(
 	env: Record<string, string | undefined>,
 	config: Record<string, string>,
 ): SettingsKeyEntry {
-	const envValue = env[def.envKey];
+	const envValue = valueIn(env, def);
 	if (envValue !== undefined) {
 		return buildPrintEntryTolerant(def, envValue, {
 			kind: "env",
 			key: def.envKey,
 		});
 	}
-	const configValue = config[def.envKey];
+	const configValue = valueIn(config, def);
 	if (configValue !== undefined) {
 		return buildPrintEntryTolerant(def, configValue, {
 			kind: "config",
@@ -708,6 +715,15 @@ function resolvePrintEntry(
 		};
 	}
 	return { value: null, source: { kind: "default", key: def.attr } };
+}
+
+/** The value `def` has in one source, or `undefined` when it is not set there. */
+function valueIn(
+	source: Record<string, string | undefined>,
+	def: SettingsKeyDef,
+): string | undefined {
+	const value = source[def.envKey];
+	return def.emptyIsUnset && value === "" ? undefined : value;
 }
 
 function buildPrintEntryTolerant(
@@ -778,10 +794,9 @@ function collectUnrecognized(
 }
 
 /**
- * Probe the `__default__` CDB record for `print`'s summary. Deliberately
- * never consults the `centrs.env` config tier for the CDB path (README
- * Surface: "never centrs.env") — only cli/env, matching `resolveDevicesSettings`
- * called with no `config`. A missing CDB is `{configured: false}`, not an
+ * Probe the `__default__` CDB record for `print`'s summary, in the CDB the other
+ * commands use: `config` is the same `centrs.env` that `print` reports, so its
+ * `cdb-file` counts (#746). A missing CDB is `{configured: false}`, not an
  * error, unlike `devices list` — settings should never require a CDB to exist.
  */
 async function probeDefaultDevice(
@@ -789,13 +804,16 @@ async function probeDefaultDevice(
 		SettingsPrintArgs,
 		"cdbFile" | "cdbPassword" | "cdbPasswordFile" | "env"
 	>,
+	config: Record<string, string>,
 	warnings: Warning[],
 ): Promise<SettingsDefaultDeviceSummary> {
+	assertCdbFileFlag(args.cdbFile);
 	const settings = resolveDevicesSettings({
 		cdbFile: args.cdbFile,
 		cdbPassword: args.cdbPassword,
 		cdbPasswordFile: args.cdbPasswordFile,
 		env: args.env,
+		config,
 	});
 	if (!(await Bun.file(settings.cdbFile.value).exists())) {
 		return { configured: false };
@@ -858,7 +876,22 @@ export async function settingsPrint(
 	if (args.all) {
 		data.unrecognized = collectUnrecognized(lines);
 	}
-	data.defaultDevice = await probeDefaultDevice(args, warnings);
+	try {
+		data.defaultDevice = await probeDefaultDevice(args, config, warnings);
+	} catch (error) {
+		// Nobody asked for this CDB by name, so it must not cost them the
+		// settings: say why the summary is missing. A flag that names the CDB or
+		// its key keeps the error.
+		const asked =
+			args.cdbFile !== undefined ||
+			args.cdbPassword !== undefined ||
+			args.cdbPasswordFile !== undefined;
+		if (asked || !(error instanceof CentrsError)) throw error;
+		warnings.push({
+			code: error.code,
+			message: `The saved default login was not checked: ${error.message}`,
+		});
+	}
 
 	if (args.skipEnvFile) {
 		warnings.push({
@@ -892,14 +925,14 @@ function resolveGetEntry(
 	env: Record<string, string | undefined>,
 	config: Record<string, string>,
 ): SettingsKeyEntry {
-	const envValue = env[def.envKey];
+	const envValue = valueIn(env, def);
 	if (envValue !== undefined) {
 		return {
 			value: def.parse(envValue, def.envKey).value,
 			source: { kind: "env", key: def.envKey },
 		};
 	}
-	const configValue = config[def.envKey];
+	const configValue = valueIn(config, def);
 	if (configValue !== undefined) {
 		return {
 			value: def.parse(configValue, def.envKey).value,
