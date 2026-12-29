@@ -66,9 +66,16 @@ export interface ResolveMcpConfigArgs {
 	config?: Record<string, string | undefined>;
 }
 
-/** The config of a server started with none: the process and `centrs.env`. */
+/**
+ * The config of a server started with none: the process and `centrs.env`. The
+ * file is read only for the CDB path, so one that cannot be read does not stop a
+ * server whose environment names the CDB. (`CENTRS_MCP_ALLOW_ADHOC`, the other
+ * key it could hold, does nothing yet.)
+ */
 export function defaultMcpConfig(): CentrsMcpConfig {
-	return resolveMcpConfig({ config: loadEnvFileDefaultsSync() });
+	return resolveMcpConfig({
+		config: Bun.env["CENTRS_CDB_FILE"] ? {} : loadEnvFileDefaultsSync(),
+	});
 }
 
 export function resolveMcpConfig(

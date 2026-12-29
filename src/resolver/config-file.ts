@@ -89,7 +89,7 @@ function unreadableSettingsFile(path: string, cause: unknown): CentrsError {
 		code: "settings/unusable-file",
 		summary: `The settings file ${path} cannot be read: ${cause instanceof Error ? cause.message : String(cause)}.`,
 		remediation:
-			"Make the file readable for this user, or run with CENTRS_SKIP_ENV_FILE=1 to leave it out.",
+			"Make the file readable for this user. Commands other than `settings` can run without it: set CENTRS_SKIP_ENV_FILE=1.",
 		context: { settingsFile: path },
 		cause,
 	});
@@ -190,6 +190,11 @@ function allowedDefaults(lines: readonly string[]): Record<string, string> {
 	return parsed;
 }
 
+/**
+ * As `Bun.file().exists()`: false also when the path cannot be reached, such as
+ * a container user whose HOME is root's. Nothing says a file is there, and centrs
+ * has to keep working with defaults.
+ */
 function isFileSync(path: string): boolean {
 	try {
 		return statSync(path).isFile();

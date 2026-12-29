@@ -258,6 +258,7 @@ export function resolveDevicesSettings(
  * The one rule for which CDB a command uses (#746): the flag, then
  * `CENTRS_CDB_FILE` in the environment, then in `centrs.env` (`config`), then
  * the default path. An empty environment or `centrs.env` value counts as unset.
+ * An empty flag does not: `--cdb-file "$UNSET"` must fail, not pick another CDB.
  */
 export function chooseCdbFile(
 	options: Pick<LoadCdbOptions, "cdbFile" | "env" | "config">,
@@ -631,9 +632,19 @@ export async function loadCdb(options: LoadCdbOptions): Promise<LoadedCdb> {
 		}
 	}
 
-	const bytes = new Uint8Array(
-		await Bun.file(settings.cdbFile.value).arrayBuffer(),
-	);
+	let bytes: Uint8Array;
+	try {
+		bytes = new Uint8Array(await file.arrayBuffer());
+	} catch (cause) {
+		throw new CentrsError({
+			code: "cdb/unreadable",
+			summary: `The CDB file ${settings.cdbFile.value} cannot be read: ${cause instanceof Error ? cause.message : String(cause)}.`,
+			remediation:
+				"Check the file's owner and permissions, then retry as a user who can read it.",
+			context: { cdbFile: settings.cdbFile.value },
+			cause,
+		});
+	}
 	let parsed: ReturnType<typeof parseWinBoxCdb>;
 	try {
 		parsed = parseWinBoxCdb(bytes);

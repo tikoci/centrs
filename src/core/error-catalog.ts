@@ -174,6 +174,11 @@ export const errorCatalog: readonly ErrorCatalogEntry[] = [
 			"A device's key=value is not a centrs device property. centrs keeps it, but it has no effect; with --strict, devices add and set refuse it.",
 	},
 	{
+		code: "cdb/unreadable",
+		summary:
+			"The CDB file is there but could not be read, usually because of its permissions.",
+	},
+	{
 		code: "cdb/write-not-permitted",
 		summary:
 			"An MCP write was refused because the device's mcp property is ro (the default). Nothing was sent.",

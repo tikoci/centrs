@@ -4,9 +4,8 @@
  * default path. `devices` and `discover --save` used to skip the setting.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmod, mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { chmod, mkdir, rm, symlink } from "node:fs/promises";
+import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { btestClient } from "../../src/btest.ts";
@@ -16,48 +15,28 @@ import { discover } from "../../src/discover.ts";
 import { addDevice, encryptCdb, initCdb, loadCdb } from "../../src/index.ts";
 import { resolveMcpConfig } from "../../src/mcp/config.ts";
 import { createCentrsMcpServer } from "../../src/mcp/server.ts";
-import { resolveCdb } from "../../src/resolver/cdb.ts";
-import { loadEnvFileDefaults } from "../../src/resolver/config-file.ts";
+import {
+	loadEnvFileDefaults,
+	loadEnvFileDefaultsSync,
+} from "../../src/resolver/config-file.ts";
 import { settingsPrint, settingsSet } from "../../src/settings.ts";
+import { home, removeHomes, targets } from "./cdb-setting-home.ts";
 
-const CLI = resolve(import.meta.dir, "../../src/cli.ts");
-const dirs: string[] = [];
-afterEach(async () => {
-	await Promise.all(
-		dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })),
-	);
-});
+afterEach(removeHomes);
 
-/** A home with an empty `other.cdb` named by `centrs.env` and no default CDB. */
-async function home() {
-	const dir = await mkdtemp(join(tmpdir(), "centrs-cdb-setting-"));
-	dirs.push(dir);
-	const env = { HOME: dir, XDG_CONFIG_HOME: join(dir, ".config") };
-	const other = join(dir, "other.cdb");
-	await initCdb({ cdbFile: other, env });
-	await settingsSet({ attr: "cdb-file", value: other, env });
-	return { env, other, defaultCdb: join(dir, ".config/tikoci/winbox.cdb") };
-}
-
-async function centrs(env: Record<string, string>, ...args: string[]) {
-	const child = Bun.spawn([process.execPath, "--no-env-file", CLI, ...args], {
-		env: { PATH: process.env["PATH"] ?? "", ...env },
-		stdout: "pipe",
-		stderr: "pipe",
-	});
-	const [stdout, stderr] = await Promise.all([
-		new Response(child.stdout).text(),
-		new Response(child.stderr).text(),
-	]);
-	return { code: await child.exited, stdout, stderr };
-}
-
-/** Run `fn` with these process variables, then put the old ones back. */
+/**
+ * Run `fn` with these process variables and no other `CENTRS_*` ones, then put
+ * the old ones back. The fast tier inherits an exported `CENTRS_CDB_FILE`.
+ */
 async function withProcessEnv<T>(
 	vars: Record<string, string>,
 	fn: () => Promise<T>,
 ): Promise<T> {
-	const before = Object.keys(vars).map((key) => [key, Bun.env[key]] as const);
+	const inherited = Object.keys(Bun.env).filter((k) => k.startsWith("CENTRS_"));
+	const before = [...new Set([...Object.keys(vars), ...inherited])].map(
+		(key) => [key, Bun.env[key]] as const,
+	);
+	for (const key of inherited) delete Bun.env[key];
 	Object.assign(Bun.env, vars);
 	try {
 		return await fn();
@@ -88,61 +67,7 @@ const heardOne = async () => {
 	};
 };
 
-const targets = async (cdbFile: string, env: Record<string, string>) =>
-	(await loadCdb({ cdbFile, env })).entries.map((entry) => entry.target);
-
 describe("the cdb-file setting picks the CDB everywhere (#746)", () => {
-	test("devices add writes the CDB that retrieve and the rest resolve", async () => {
-		const { env, other, defaultCdb } = await home();
-		const added = await centrs(env, "devices", "add", "192.0.2.9", "--user=x");
-		expect(added.stderr).toBe("");
-		expect(added.code).toBe(0);
-		expect(await targets(other, env)).toEqual(["192.0.2.9"]);
-		expect(await Bun.file(defaultCdb).exists()).toBe(false);
-
-		const resolved = await resolveCdb(
-			{ targetInput: "192.0.2.9" },
-			env,
-			await loadEnvFileDefaults(env),
-		);
-		expect(resolved?.username).toBe("x");
-
-		const listed = await centrs(env, "devices", "list", "--json");
-		const envelope = JSON.parse(listed.stdout);
-		expect(envelope.meta.settings.cdbFile).toEqual({
-			kind: "config",
-			key: "CENTRS_CDB_FILE",
-		});
-	});
-
-	test("encrypt converts that CDB, and errors report it", async () => {
-		const { env, other } = await home();
-		const keyed = { ...env, CENTRS_CDB_PASSWORD: "cdb-key" };
-		expect((await centrs(keyed, "devices", "encrypt")).code).toBe(0);
-		expect((await loadCdb({ cdbFile: other, env: keyed })).encrypted).toBe(
-			true,
-		);
-		const failed = await centrs(env, "devices", "list", "--json");
-		expect(failed.code).toBe(1);
-		const envelope = JSON.parse(failed.stderr || failed.stdout);
-		expect(envelope.error.code).toBe("cdb/password-required");
-		expect(envelope.meta.settings.cdbFile.kind).toBe("config");
-	});
-
-	test("the environment and --cdb-file outrank the setting", async () => {
-		const { env, other } = await home();
-		const byEnv = join(env.HOME, "env.cdb");
-		const byFlag = join(env.HOME, "flag.cdb");
-		await initCdb({ cdbFile: byEnv, env });
-		await initCdb({ cdbFile: byFlag, env });
-		const withEnv = { ...env, CENTRS_CDB_FILE: byEnv };
-		await centrs(withEnv, "devices", "add", "192.0.2.1");
-		await centrs(withEnv, "devices", "add", "192.0.2.2", "--cdb-file", byFlag);
-		expect(await targets(byEnv, env)).toEqual(["192.0.2.1"]);
-		expect(await targets(byFlag, env)).toEqual(["192.0.2.2"]);
-		expect(await targets(other, env)).toEqual([]);
-	});
-
 	test("discover --save writes it", async () => {
 		const { env, other, defaultCdb } = await home();
 		const result = await discover({ save: true, env, listen: heardOne });
@@ -247,21 +172,23 @@ describe("the cdb-file setting picks the CDB everywhere (#746)", () => {
 		);
 	});
 
-	// Root reads any file, and Windows has no such mode.
-	test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
-		"an unreadable centrs.env stops only a command that needs it",
+	test.skipIf(process.platform === "win32")(
+		"both centrs.env loaders read a directory or broken link as no file",
 		async () => {
-			const { env, other } = await home();
-			await chmod(join(env.HOME, ".config/tikoci/centrs.env"), 0o000);
-			const [named, needed] = await Promise.all([
-				centrs(env, "devices", "list", "--cdb-file", other, "--json"),
-				centrs(env, "devices", "list", "--json"),
-			]);
-			expect(named.code).toBe(0);
-			expect(needed.code).toBe(1);
-			expect(JSON.parse(needed.stderr || needed.stdout).error.code).toBe(
-				"settings/unusable-file",
+			const { env } = await home();
+			const path = join(env.HOME, ".config/tikoci/centrs.env");
+			expect(loadEnvFileDefaultsSync(env)).toEqual(
+				await loadEnvFileDefaults(env),
 			);
+			for (const plant of [
+				() => mkdir(path),
+				() => symlink("missing.env", path),
+			]) {
+				await rm(path, { recursive: true, force: true });
+				await plant();
+				expect(await loadEnvFileDefaults(env)).toEqual({});
+				expect(loadEnvFileDefaultsSync(env)).toEqual({});
+			}
 		},
 	);
 
@@ -279,11 +206,57 @@ describe("the cdb-file setting picks the CDB everywhere (#746)", () => {
 		});
 	});
 
-	test("CENTRS_SKIP_ENV_FILE leaves it out", async () => {
-		const { env, other, defaultCdb } = await home();
-		const skipping = { ...env, CENTRS_SKIP_ENV_FILE: "1" };
-		await centrs(skipping, "devices", "add", "192.0.2.9");
-		expect(await targets(other, env)).toEqual([]);
-		expect(await targets(defaultCdb, env)).toEqual(["192.0.2.9"]);
-	});
+	// Root reads any file, and Windows has no such modes.
+	test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+		"files that cannot be read",
+		async () => {
+			const { env, other } = await home();
+			const settingsFile = join(env.HOME, ".config/tikoci/centrs.env");
+
+			// The CDB: `settings print` still reports, unless asked for it by name.
+			await chmod(other, 0o000);
+			const printed = await settingsPrint({ env });
+			expect(printed.data["cdb-file"]).toMatchObject({ value: other });
+			expect(printed.warnings.map((warning) => warning.code)).toEqual([
+				"cdb/unreadable",
+			]);
+			await expect(
+				settingsPrint({ env, cdbFile: other }),
+			).rejects.toMatchObject({ code: "cdb/unreadable" });
+			await chmod(other, 0o600);
+
+			// centrs.env: needed for the CDB path, or not.
+			await chmod(settingsFile, 0o000);
+			expect(() => loadEnvFileDefaultsSync(env)).toThrow("cannot be read");
+			await expect(loadEnvFileDefaults(env)).rejects.toMatchObject({
+				code: "settings/unusable-file",
+			});
+			await withProcessEnv(env, async () => {
+				expect(() => createCentrsMcpServer()).toThrow("cannot be read");
+			});
+			await withProcessEnv({ ...env, CENTRS_CDB_FILE: other }, async () => {
+				expect(() => createCentrsMcpServer()).not.toThrow();
+			});
+			const started = await btestClient({
+				host: "127.0.0.1",
+				env,
+				controlPort: 1,
+				durationMs: 50,
+			});
+			expect(started.ok).toBe(false);
+			if (!started.ok) {
+				expect(started.error.code).not.toBe("settings/unusable-file");
+			}
+
+			// A home this user cannot enter, as in some containers: no settings.
+			const config = join(env.HOME, ".config");
+			await chmod(config, 0o000);
+			try {
+				expect(await loadEnvFileDefaults(env)).toEqual({});
+				expect(loadEnvFileDefaultsSync(env)).toEqual({});
+			} finally {
+				await chmod(config, 0o700);
+			}
+		},
+	);
 });

@@ -18,8 +18,8 @@ A `centrs.env` that does not exist is not this error: `settings set` creates it.
 ## Fix
 
 - Check the path in `context.settingsFile`, for example with `ls -l`.
-- Make it readable for this user, or run with `CENTRS_SKIP_ENV_FILE=1` to leave
-  it out.
+- Make it readable for this user. Commands other than `settings` can run without
+  it: set `CENTRS_SKIP_ENV_FILE=1`. `settings` always reads the file.
 - Mount or restore the file the symlink points to, or correct the link.
 - To start over, remove the link. The next `settings set` creates a regular file.
 

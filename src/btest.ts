@@ -291,7 +291,8 @@ export async function btestClient(
 				match: request.match,
 			},
 			env,
-			await loadCdbFileDefault(request.cdbFile, env),
+			// Only a target is looked up in the CDB; `--host` alone needs no file.
+			request.targetInput ? await loadCdbFileDefault(request.cdbFile, env) : {},
 		);
 		// btest is L3 to a control port; reuse the REST host-resolution path purely
 		// to derive the host/identity (the resolved port/scheme are unused — the
