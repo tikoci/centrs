@@ -181,8 +181,8 @@ maintainer adds it here.
    back to the next available transport and reports each hop; a pinned `--via`
    still never falls back. Ports are stored per service, not as one `port=`.
    Issues: #588, #620, #621, #622, #131. Done: the default and its fallback
-   (#588). Left: per-service env and config port keys (#620), the legacy
-   `port=` tip (#621).
+   (#588), per-service env and config port keys (#620), the legacy `port=`
+   tip (#621) and `via` aliases (#131). #622 was closed as not planned.
    [Protocol selection](CONSTITUTION.md#protocol-selection) changes in the
    same PR.
 2. **[Devices and onboarding](#devices-and-onboarding).** Port discovery
