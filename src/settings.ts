@@ -698,10 +698,9 @@ function collectUnrecognized(
 }
 
 /**
- * Probe the `__default__` CDB record for `print`'s summary. Deliberately
- * never consults the `centrs.env` config tier for the CDB path (README
- * Surface: "never centrs.env") — only cli/env, matching `resolveDevicesSettings`
- * called with no `config`. A missing CDB is `{configured: false}`, not an
+ * Probe the `__default__` CDB record for `print`'s summary, in the CDB the other
+ * commands use: `config` is the same `centrs.env` that `print` reports, so its
+ * `cdb-file` counts (#746). A missing CDB is `{configured: false}`, not an
  * error, unlike `devices list` — settings should never require a CDB to exist.
  */
 async function probeDefaultDevice(
@@ -709,6 +708,7 @@ async function probeDefaultDevice(
 		SettingsPrintArgs,
 		"cdbFile" | "cdbPassword" | "cdbPasswordFile" | "env"
 	>,
+	config: Record<string, string>,
 	warnings: Warning[],
 ): Promise<SettingsDefaultDeviceSummary> {
 	const settings = resolveDevicesSettings({
@@ -716,6 +716,7 @@ async function probeDefaultDevice(
 		cdbPassword: args.cdbPassword,
 		cdbPasswordFile: args.cdbPasswordFile,
 		env: args.env,
+		config,
 	});
 	if (!(await Bun.file(settings.cdbFile.value).exists())) {
 		return { configured: false };
@@ -778,7 +779,7 @@ export async function settingsPrint(
 	if (args.all) {
 		data.unrecognized = collectUnrecognized(lines);
 	}
-	data.defaultDevice = await probeDefaultDevice(args, warnings);
+	data.defaultDevice = await probeDefaultDevice(args, config, warnings);
 
 	if (args.skipEnvFile) {
 		warnings.push({

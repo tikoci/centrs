@@ -609,7 +609,7 @@ export async function loadCdb(options: LoadCdbOptions): Promise<LoadedCdb> {
 			throw new CentrsError({
 				code: "cdb/not-found",
 				summary: `CDB file not found: ${settings.cdbFile.value}`,
-				remediation: `To start a new CDB there, run \`centrs devices init --cdb-file ${settings.cdbFile.value}\`. Otherwise check the path; an explicit --cdb-file or CENTRS_CDB_FILE is never created implicitly.`,
+				remediation: `To start a new CDB there, run \`centrs devices init --cdb-file ${settings.cdbFile.value}\`. Otherwise check the path; an explicit --cdb-file, CENTRS_CDB_FILE or \`cdb-file\` setting is never created implicitly.`,
 				context: { cdbFile: settings.cdbFile.value },
 			});
 		}

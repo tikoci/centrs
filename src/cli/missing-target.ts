@@ -16,6 +16,7 @@ import { buildTip, type Tip } from "../core/envelope.ts";
 import { defaultCdbPath, loadCdb } from "../devices.ts";
 import { CentrsError } from "../errors.ts";
 import { DEFAULT_RECORD_TARGET, identityFromComment } from "../resolver/cdb.ts";
+import { loadEnvFileDefaults } from "../resolver/config-file.ts";
 import { type CliCommandOption, valueFlagTokens } from "./common.ts";
 
 /** Cap on how many saved devices a single tip names before "(+N more)". */
@@ -96,8 +97,16 @@ export async function buildTargetSelectionTips(
 	inputs: CdbInputs,
 ): Promise<Tip[]> {
 	const env = inputs.env ?? {};
+	let config: Record<string, string>;
+	try {
+		config = await loadEnvFileDefaults(env);
+	} catch {
+		return [unreadableRegistryTip()];
+	}
 	const explicitCdb =
-		inputs.cdbFile !== undefined || env["CENTRS_CDB_FILE"] !== undefined;
+		inputs.cdbFile !== undefined ||
+		env["CENTRS_CDB_FILE"] !== undefined ||
+		config["CENTRS_CDB_FILE"] !== undefined;
 	if (!explicitCdb && !(await Bun.file(defaultCdbPath(env)).exists())) {
 		return [emptyRegistryTip()];
 	}
@@ -107,6 +116,7 @@ export async function buildTargetSelectionTips(
 		const cdb = await loadCdb({
 			cdbFile: inputs.cdbFile,
 			env,
+			config,
 		});
 		entries = cdb.entries.filter(
 			(entry) =>

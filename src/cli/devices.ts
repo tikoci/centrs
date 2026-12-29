@@ -43,6 +43,7 @@ import {
 	setDevice,
 	showDevice,
 } from "../index.ts";
+import { loadEnvFileDefaults } from "../resolver/config-file.ts";
 import { CDB_PASSWORD_SECRET } from "../resolver/secret-source.ts";
 import {
 	type CliCommandMetadata,
@@ -884,6 +885,7 @@ export async function readPasswordStdin(
 export async function runDevicesCli(args: readonly string[]): Promise<number> {
 	let parsed: DevicesCliArgs | undefined;
 	let envSnapshot: Record<string, string | undefined> | undefined;
+	let config: Record<string, string> = {};
 	try {
 		parsed = parseDevicesCliArgs(args);
 		if (parsed.help) {
@@ -896,6 +898,9 @@ export async function runDevicesCli(args: readonly string[]): Promise<number> {
 		}
 
 		envSnapshot = Bun.env;
+		// Same CDB as `retrieve` and the rest: a path saved with `centrs settings
+		// set cdb-file` counts here too (#746).
+		config = await loadEnvFileDefaults(envSnapshot);
 		// Read stdin before touching the CDB so a TTY or empty pipe fails fast
 		// without loading (or decrypting) anything. Only add/set get here with
 		// the flag; the parser refuses it on every other subcommand.
@@ -908,6 +913,7 @@ export async function runDevicesCli(args: readonly string[]): Promise<number> {
 				cdbPassword: parsed.cdbPassword,
 				cdbPasswordFile: parsed.cdbPasswordFile,
 				env: envSnapshot,
+				config,
 			};
 			const envelope =
 				parsed.subcommand === "init"
@@ -922,6 +928,7 @@ export async function runDevicesCli(args: readonly string[]): Promise<number> {
 			cdbPassword: parsed.cdbPassword,
 			cdbPasswordFile: parsed.cdbPasswordFile,
 			env: envSnapshot,
+			config,
 		};
 		const reload = () => loadCdb(loadOptions);
 		const cdb = await reload();
@@ -1039,6 +1046,7 @@ export async function runDevicesCli(args: readonly string[]): Promise<number> {
 			parsed?.cdbPassword,
 			parsed?.cdbPasswordFile,
 			envSnapshot ?? Bun.env,
+			config,
 		);
 		const centrsError = asCentrsError(error, {
 			code: "input/invalid-command",
@@ -1072,6 +1080,7 @@ function errorEnvelopeSettings(
 	cdbPassword: string | undefined,
 	cdbPasswordFile: string | undefined,
 	env: Record<string, string | undefined>,
+	config: Record<string, string>,
 ): DevicesSettings {
 	try {
 		return resolveDevicesSettings({
@@ -1079,6 +1088,7 @@ function errorEnvelopeSettings(
 			cdbPassword,
 			cdbPasswordFile,
 			env,
+			config,
 		});
 	} catch {
 		const {
@@ -1086,7 +1096,7 @@ function errorEnvelopeSettings(
 			[CDB_PASSWORD_SECRET.fileEnvKey]: _file,
 			...rest
 		} = env;
-		return resolveDevicesSettings({ cdbFile, env: rest });
+		return resolveDevicesSettings({ cdbFile, env: rest, config });
 	}
 }
 

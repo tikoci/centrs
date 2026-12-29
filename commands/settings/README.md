@@ -191,9 +191,9 @@ centrs settings reset [<attr>]                 # clear one/all back to built-in 
   precedence sources — they don't participate in the `default`/`config`/`env`
   vocabulary below, because they're not resolving a `CENTRS_*` value at all;
   they're a one-off read of a different file, reported alongside settings.
-  Absent, they fall back to the normal `CENTRS_CDB_FILE`/`CENTRS_CDB_PASSWORD`
-  resolution (built-in path / env — never `centrs.env`, since `CDB_PASSWORD`
-  is refused there).
+  Absent, they fall back to the resolution every command uses: the path from
+  `CENTRS_CDB_FILE`, then the `cdb-file` setting, then the built-in path (#746);
+  the password from the environment only, since `centrs.env` refuses it.
 - Credentials collected for `__default__` route through the `devices` write
   layer (the only CDB writer) and are redacted from any structured output.
 
@@ -280,8 +280,8 @@ producing `{ value, source: { kind: "config", key: "CENTRS_FORMAT" } }` — a
 genuine new layer, not a value folded into the existing `defaultValue`
 parameter (which would have reported it with `source: "default"`, losing
 provenance). Every command that resolves a managed key (`retrieve`, `execute`,
-`api`, `transfer`, `terminal`, plus `resolveCdb`/`expandCdbSelection` for
-`CENTRS_CDB_FILE` and `mcp/config.ts` for `CENTRS_CDB_FILE`/
+`api`, `transfer`, `terminal`, plus `resolveCdb`/`expandCdbSelection`,
+`devices` and `discover --save` for `CENTRS_CDB_FILE` and `mcp/config.ts` for `CENTRS_CDB_FILE`/
 `CENTRS_MCP_ALLOW_ADHOC`) threads this `config` argument through, so a value
 set via `centrs settings set` actually takes effect everywhere, not just in
 `settings print`'s own report. `CENTRS_USERNAME`/`CENTRS_PASSWORD`/
