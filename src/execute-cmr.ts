@@ -350,6 +350,15 @@ export async function executeCmr(
 		askAgain.forEach((device, index) => {
 			preflight[before.indexOf(device)] = second[index] as CmrScriptOutcome;
 		});
+		// One refused twice is left out only if it is still paired after that: it
+		// may have lost its pairing since the last read.
+		const refusedTwice = new Set(
+			askAgain.filter((_, index) => !second[index]?.selected),
+		);
+		const latest =
+			refusedTwice.size > 0
+				? await readInventoryBeforeDispatch(controller, signal)
+				: middle;
 		const members: Member[] = [];
 		const unapproved: CmrDevice[] = [];
 		before.forEach((device, index) => {
@@ -358,7 +367,11 @@ export async function executeCmr(
 				members.push(judgePreflight(device, outcome, resolved, offline, nonce));
 				return;
 			}
-			const refused = judgeRefusal(device, middle, labels);
+			const refused = judgeRefusal(
+				device,
+				refusedTwice.has(device) ? latest : middle,
+				labels,
+			);
 			if (refused === undefined) return;
 			if (refused.kind === "unapproved") unapproved.push(refused.device);
 			else members.push(refusedMember(refused, resolved, offline));
@@ -656,17 +669,17 @@ function isPairedMatch(
 /**
  * Why a row was refused at preflight, or `undefined` for a plain label miss
  * (#657). RouterOS answers `no devices selected` for a label miss, an unpaired
- * client and a removed row alike. The preflight ran between two inventory
- * reads, so the newer one decides both whether the row matches and how its
- * pairing stands; labels from one read are never combined with pairing from the
- * other. A row paired in both was asked twice, and RouterOS's answer stands.
+ * client and a removed row alike. `later` was read after RouterOS last refused
+ * the row, so it decides both whether the row matches and how its pairing
+ * stands; labels from one read are never combined with pairing from the other.
+ * A row still paired in it was asked twice, and RouterOS's answer stands.
  */
 function judgeRefusal(
 	device: CmrDevice,
-	middle: readonly CmrDevice[],
+	later: readonly CmrDevice[],
 	labels: string,
 ): Refusal | undefined {
-	const now = currentRow(device, middle);
+	const now = currentRow(device, later);
 	const latest = now ?? device;
 	if (!labelsMatch(latest, labels)) return undefined;
 	// A device the controller never approved is not in the fleet: any device

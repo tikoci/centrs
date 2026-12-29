@@ -515,6 +515,28 @@ describe("execute --cmr: selection and binding", () => {
 			expect(f.dispatch.map((c) => c.numbers).sort()).toEqual(["*1", "*2"]);
 		});
 
+		test.each([
+			["lost its pairing", LOST, ["ok", "cmr/client-not-paired"]],
+			["was removed", undefined, ["ok", "cmr/membership-changed"]],
+			["lost the label", { ...PAIRED, labels: ["old"] }, ["ok"]],
+			["is still paired", PAIRED, ["ok"]],
+		] as Array<[string, CmrDevice | undefined, string[]]>)(
+			"refused twice, and by then it %s",
+			async (_name, third, expected) => {
+				const f = fake({
+					inventory: [
+						[CTL, PAIRED],
+						[CTL, PAIRED],
+						third ? [CTL, third] : [CTL],
+					],
+					preflight: { "*2": notSelected },
+				});
+				const envelope = await runFake(f, { command: WRITE, yes: true });
+				expect(codes(envelope)).toEqual(expected);
+				expect(f.dispatch.map((c) => c.numbers)).toEqual(["*1"]);
+			},
+		);
+
 		test("no answer to the second question stops the run", async () => {
 			let asked = 0;
 			const f = fake({

@@ -442,6 +442,8 @@ when the target is itself a CMR client.
   paired and shows a matching label in the newest read, centrs asks once more. A
   client that had only lost its pairing for a moment is then checked and runs;
   one that shows a stale automatic label is refused again and is left out.
+  centrs reads `/cmr/device` once more before it leaves a client out, so one
+  that lost its pairing meanwhile is still named.
 - **Binding:** `/cmr/device` is read before preflight, between preflight and
   the write gate, again for each member just before its own call (the prompt
   and the fan-out queue can both wait), and after dispatch. A device whose row
