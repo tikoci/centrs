@@ -271,7 +271,7 @@ describe.skipIf(process.platform === "win32")("a symlinked CDB (#745)", () => {
 	});
 
 	test("backups are still listed when the real file is gone", async () => {
-		const { home, link, real } = await linkedCdb();
+		const { home, store, link, real } = await linkedCdb();
 		await addDevice({
 			cdb: await loadCdb({ cdbFile: link, env: HERMETIC_ENV }),
 			target: "192.0.2.1",
@@ -281,8 +281,15 @@ describe.skipIf(process.platform === "win32")("a symlinked CDB (#745)", () => {
 		await symlink("winbox.cdb", outer);
 		const backups = await listWinBoxCdbBackups(real);
 		expect(backups).toHaveLength(1);
+		// `jump/..` is the store only when `jump` is followed first.
+		const child = join(store, "child");
+		await mkdir(child);
+		await symlink(child, join(home, "jump"));
+		const dotted = join(home, "dotted.cdb");
+		await symlink("jump/../real.cdb", dotted);
 		await unlink(real);
 		expect(await listWinBoxCdbBackups(link)).toEqual(backups);
+		expect(await listWinBoxCdbBackups(dotted)).toEqual(backups);
 		expect(await listWinBoxCdbBackups(outer)).toEqual(backups);
 	});
 

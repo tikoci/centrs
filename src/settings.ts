@@ -12,6 +12,8 @@
  * `loadEnvFileDefaults`); inspecting/editing the file is this command's job.
  */
 
+import { randomUUID } from "node:crypto";
+import { constants as fsConstants } from "node:fs";
 import { copyFile, open, rename, stat, unlink } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import type {
@@ -591,9 +593,11 @@ async function replaceBackup(
 	backup: string,
 	mode: number,
 ): Promise<void> {
-	const staged = `${backup}.tmp.${process.pid}.${Date.now().toString(36)}`;
+	// Exclusive, so it is never a file someone else made with a wider mode. The
+	// copy starts with the source's mode, less the umask.
+	const staged = `${backup}.tmp.${randomUUID()}`;
 	try {
-		await copyFile(path, staged);
+		await copyFile(path, staged, fsConstants.COPYFILE_EXCL);
 		await setModeIfAllowed(staged, mode);
 		await rename(staged, backup);
 	} catch (error) {
