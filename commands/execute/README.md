@@ -437,6 +437,10 @@ when the target is itself a CMR client.
   - A device with no answer at all (timeout, lost connection) makes the
     selection incomplete: `cmr/selection-incomplete`, and nothing runs. A
     partial selection is never run as if it were the whole one.
+- **Refused, but it looks like a match:** when RouterOS refuses a client that is
+  paired and shows a matching label in the newest read, centrs asks once more. A
+  client that had only lost its pairing for a moment is then checked and runs;
+  one that shows a stale automatic label is refused again and is left out.
 - **Binding:** `/cmr/device` is read before preflight, between preflight and
   the write gate, again for each member just before its own call (the prompt
   and the fan-out queue can both wait), and after dispatch. A device whose row

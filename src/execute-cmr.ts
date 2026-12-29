@@ -313,52 +313,43 @@ export async function executeCmr(
 		const preflightScript = resolved.validate.value
 			? `:put [:parse ${routerOsStringLiteral(resolved.command)}]; :put "${nonce}"`
 			: `:put "${nonce}"`;
-		const preflight = await runBoundedPool(before, concurrency, (device) =>
-			signal.aborted
-				? Promise.resolve<CmrScriptOutcome>({
-						selected: true,
-						sent: false,
-						error: cancelledError(),
-					})
-				: controller.runScript(
-						{
-							numbers: device.id,
-							labels,
-							script: preflightScript,
-							timeoutMs: callTimeoutMs,
-						},
-						signal,
-					),
-		);
-		if (signal.aborted) throw cancelledError();
-		const unknownMembership = before.filter(
-			(_, index) =>
-				preflight[index]?.selected === true &&
-				preflight[index]?.row === undefined,
-		);
-		if (unknownMembership.length > 0) {
-			const refused = preflight.find(isRefusedLogin)?.error;
-			if (refused) throw cmrLoginRefused(refused, resolved.auth.username);
-			throw new CentrsError({
-				code: "cmr/selection-incomplete",
-				summary: `The controller did not say whether ${unknownMembership.length} CMR device(s) match \`${labels}\`, so nothing was run.`,
-				remediation:
-					"Check the controller is reachable and responsive, raise `--timeout`, then retry. A partial selection is never run.",
-				context: {
-					labels,
-					devices: unknownMembership.map((d) => ({
-						id: d.id,
-						identity: d.identity,
-					})),
-					causes: unknownMembership.map((d) => {
-						const error = preflight[before.indexOf(d)]?.error;
-						return error ? error.code : "no reply";
-					}),
-				},
-			});
-		}
+		const ask = async (devices: readonly CmrDevice[]) => {
+			const outcomes = await runBoundedPool(devices, concurrency, (device) =>
+				signal.aborted
+					? Promise.resolve<CmrScriptOutcome>({
+							selected: true,
+							sent: false,
+							error: cancelledError(),
+						})
+					: controller.runScript(
+							{
+								numbers: device.id,
+								labels,
+								script: preflightScript,
+								timeoutMs: callTimeoutMs,
+							},
+							signal,
+						),
+			);
+			if (signal.aborted) throw cancelledError();
+			assertMembershipKnown(devices, outcomes, labels, resolved);
+			return outcomes;
+		};
+		const preflight = await ask(before);
 
 		const middle = await readInventoryBeforeDispatch(controller, signal);
+		// A client that lost its pairing and got it back between the two reads
+		// looks the same as one RouterOS leaves out for a stale automatic label.
+		// Ask again: RouterOS runs the check on the first and refuses the second.
+		const askAgain = before.filter(
+			(device, index) =>
+				!preflight[index]?.selected &&
+				isPairedMatch(device, currentRow(device, middle), labels),
+		);
+		const second = await ask(askAgain);
+		askAgain.forEach((device, index) => {
+			preflight[before.indexOf(device)] = second[index] as CmrScriptOutcome;
+		});
 		const members: Member[] = [];
 		const unapproved: CmrDevice[] = [];
 		before.forEach((device, index) => {
@@ -636,30 +627,86 @@ interface Refusal {
 	now?: CmrDevice;
 }
 
+/** The same client's row in a later read: same `.id`, same key. */
+function currentRow(
+	device: CmrDevice,
+	later: readonly CmrDevice[],
+): CmrDevice | undefined {
+	return later.find((d) => d.id === device.id && d.ids === device.ids);
+}
+
+function labelsMatch(device: CmrDevice, labels: string): boolean {
+	return cmrLabelsSelect(labels, new Set(device.labels));
+}
+
+/** Paired in both reads, and the newer one shows a matching label. */
+function isPairedMatch(
+	device: CmrDevice,
+	now: CmrDevice | undefined,
+	labels: string,
+): boolean {
+	return (
+		now !== undefined &&
+		!isUnpaired(device) &&
+		!isUnpaired(now) &&
+		labelsMatch(now, labels)
+	);
+}
+
 /**
  * Why a row was refused at preflight, or `undefined` for a plain label miss
  * (#657). RouterOS answers `no devices selected` for a label miss, an unpaired
  * client and a removed row alike. The preflight ran between two inventory
- * reads, so the row matches when either read says so, and the newer read says
- * how its pairing stands. For a row that was paired in both, RouterOS's answer
- * stands: it is not a member.
+ * reads, so the newer one decides both whether the row matches and how its
+ * pairing stands; labels from one read are never combined with pairing from the
+ * other. A row paired in both was asked twice, and RouterOS's answer stands.
  */
 function judgeRefusal(
 	device: CmrDevice,
 	middle: readonly CmrDevice[],
 	labels: string,
 ): Refusal | undefined {
-	const now = middle.find((d) => d.id === device.id && d.ids === device.ids);
+	const now = currentRow(device, middle);
 	const latest = now ?? device;
-	const matches = (row: CmrDevice) =>
-		cmrLabelsSelect(labels, new Set(row.labels));
-	if (!matches(device) && !matches(latest)) return undefined;
+	if (!labelsMatch(latest, labels)) return undefined;
 	// A device the controller never approved is not in the fleet: any device
 	// that reaches the controller can appear so, under any identity.
 	if (latest.pending) return { kind: "unapproved", device: latest };
 	if (isUnpaired(latest)) return { kind: "not-paired", device: latest };
 	if (!now || isUnpaired(device)) return { kind: "changed", device, now };
 	return undefined;
+}
+
+/** Stop when RouterOS did not say whether a device is selected. */
+function assertMembershipKnown(
+	devices: readonly CmrDevice[],
+	outcomes: readonly CmrScriptOutcome[],
+	labels: string,
+	resolved: ResolvedExecuteRequest,
+): void {
+	const unknown = devices.flatMap((device, index) => {
+		const outcome = outcomes[index];
+		return outcome?.selected === true && outcome.row === undefined
+			? [{ device, error: outcome.error }]
+			: [];
+	});
+	if (unknown.length === 0) return;
+	const refused = outcomes.find(isRefusedLogin)?.error;
+	if (refused) throw cmrLoginRefused(refused, resolved.auth.username);
+	throw new CentrsError({
+		code: "cmr/selection-incomplete",
+		summary: `The controller did not say whether ${unknown.length} CMR device(s) match \`${labels}\`, so nothing was run.`,
+		remediation:
+			"Check the controller is reachable and responsive, raise `--timeout`, then retry. A partial selection is never run.",
+		context: {
+			labels,
+			devices: unknown.map(({ device }) => ({
+				id: device.id,
+				identity: device.identity,
+			})),
+			causes: unknown.map(({ error }) => (error ? error.code : "no reply")),
+		},
+	});
 }
 
 /** A refused row that belongs to the selection: a failed member, never sent anything. */

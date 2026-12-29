@@ -10,6 +10,7 @@ import { apiEnvelope, resolveApiRequest } from "../../src/api.ts";
 import { ilInvokesCmrDashboard } from "../../src/core/cmr.ts";
 import { expandFanoutTarget, fanoutExitCode } from "../../src/core/fanout.ts";
 import { routerOsStringLiteral } from "../../src/core/routeros-string.ts";
+import { toYaml } from "../../src/core/yaml.ts";
 import { CentrsError } from "../../src/errors.ts";
 import { executeEnvelope, resolveExecuteRequest } from "../../src/execute.ts";
 import {
@@ -72,7 +73,7 @@ interface Fake {
 function fake(options: {
 	/** One entry per read (S1, S2, S3…); the last repeats. An error is thrown. */
 	inventory: Array<CmrDevice[] | CentrsError>;
-	preflight?: Record<string, CmrScriptOutcome>;
+	preflight?: Record<string, CmrScriptOutcome | Script>;
 	dispatch?: Record<string, CmrScriptOutcome | Script>;
 	onDispatch?: () => void;
 	/** Called with the 0-based read number before each inventory read. */
@@ -96,7 +97,8 @@ function fake(options: {
 		async runScript(call) {
 			if (call.script.includes(NONCE)) {
 				state.preflight.push(call);
-				return options.preflight?.[call.numbers] ?? accepted();
+				const answer = options.preflight?.[call.numbers] ?? accepted();
+				return typeof answer === "function" ? answer(call) : answer;
 			}
 			state.dispatch.push(call);
 			options.onDispatch?.();
@@ -450,6 +452,18 @@ describe("execute --cmr: selection and binding", () => {
 				["ok", "cmr/membership-changed"],
 			],
 			["lost the label", PAIRED, { ...PAIRED, labels: ["old"] }, ["ok"]],
+			[
+				"lost the label and then its pairing",
+				PAIRED,
+				{ ...LOST, labels: ["old"] },
+				["ok"],
+			],
+			[
+				"shows a label RouterOS no longer selects it by",
+				PAIRED,
+				PAIRED,
+				["ok"],
+			],
 		];
 		for (const [name, first, second, expected] of races) {
 			test(`refused at preflight while it ${name}: ${expected.at(-1)}`, async () => {
@@ -463,6 +477,32 @@ describe("execute --cmr: selection and binding", () => {
 				expect(f.dispatch.map((c) => c.numbers)).toEqual(["*1"]);
 			});
 		}
+
+		test("lost its pairing and got it back while it was checked: asked again, and runs", async () => {
+			let asked = 0;
+			const f = fake({
+				inventory: [[CTL, PAIRED]],
+				preflight: { "*2": () => (asked++ === 0 ? notSelected : accepted()) },
+			});
+			const envelope = await runFake(f, { command: WRITE, yes: true });
+			expect(codes(envelope)).toEqual(["ok", "ok"]);
+			expect(asked).toBe(2);
+			expect(f.dispatch.map((c) => c.numbers).sort()).toEqual(["*1", "*2"]);
+		});
+
+		test("no answer to the second question stops the run", async () => {
+			let asked = 0;
+			const f = fake({
+				inventory: [[CTL, PAIRED]],
+				preflight: {
+					"*2": () =>
+						asked++ === 0 ? notSelected : { selected: true, sent: true },
+				},
+			});
+			const error = await rejection(runFake(f, { command: WRITE, yes: true }));
+			expect(error.code).toBe("cmr/selection-incomplete");
+			expect(f.dispatch).toEqual([]);
+		});
 
 		test("validated, then unpaired before the write gate: counted as excluded", async () => {
 			const inventory = [
@@ -495,6 +535,21 @@ describe("execute --cmr: selection and binding", () => {
 				before: { labels: ["lab", "c1"] },
 				after: { labels: ["lab", "c1"] },
 			});
+		});
+
+		test("a device-chosen name with control characters stays valid YAML", async () => {
+			const identity = "c3\u0080\u0085\u2028\u007f";
+			const envelope = await runFake(
+				fake({
+					inventory: [[CTL, { ...NEVER, identity }]],
+					preflight: { "*3": notSelected },
+				}),
+			);
+			const yaml = toYaml(JSON.parse(JSON.stringify(envelope.warnings)));
+			expect(yaml).toMatch(/^[\x20-\x7e\n]*$/);
+			expect(Bun.YAML.parse(yaml)).toMatchObject([
+				{ context: { devices: [{ identity }] } },
+			]);
 		});
 
 		test("a device-chosen name cannot add a line to the text error", async () => {
