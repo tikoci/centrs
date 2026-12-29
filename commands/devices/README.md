@@ -655,7 +655,9 @@ Revision-checked writes use one helper (`writeWinBoxCdb`) under the CDB lock
 A CDB path that is a symlink is followed first (#745): the lock, backups, temp
 file and rename all use the real file and its directory, and the link stays a
 link. `backupPath` then names a file beside the real CDB. A link pointed at
-another file during the write fails `cdb/conflict`. A symlink to a missing file
+another file during the write fails `cdb/conflict`, unless that happens in the
+instant between the last check and the rename; the write then lands in the
+earlier file. A symlink to a missing file
 is refused (`cdb/not-found`), never replaced. Backups that an earlier version
 made beside the link itself stay there: they are neither listed nor pruned.
 
