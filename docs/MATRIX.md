@@ -192,7 +192,7 @@ an `@next` preview, and each still gets its issues when it is picked up:
 [Docs and onboarding](#docs-and-onboarding),
 [CI, release and review](#ci-release-and-review),
 [SNMP and OIDs](#snmp-and-oids) (#748) and
-[Transfer methods](#transfer-methods) (#750, past the 60 KB upload cap).
+SFTP password login from [Transfer methods](#transfer-methods) (#750).
 [Provisioning](#provisioning) is not in 0.2.0: the maintainer reviews its lean
 first.
 
@@ -389,12 +389,13 @@ that keeps growing is being used as an issue.
 
 - **Question:** moving files where REST or native-api size limits, or missing
   SSH access, get in the way.
-- **Lean:** first, SFTP that logs in with the resolved password (#750). It
-  changes the rule that batch SSH clients never send one, so the constitution
-  changes with it. Then `--via fetch` upload: explicit only, centrs serves one
-  HTTP GET and the router runs `/tool/fetch`. That is a new network listener, so
-  it also amends the constitution, and it needs a route back to centrs. Later:
-  directory upload, version-aware `mkdir`, File Share
+- **Decided, for 0.2.0:** SFTP logs in with the resolved password (#750), for
+  `transfer` only. It changes the rule that batch SSH clients never send one, so
+  the constitution changes with it; `execute --via ssh` stays key-only.
+- **Lean, after 0.2.0:** `--via fetch` upload next: explicit only, centrs serves
+  one HTTP GET and the router runs `/tool/fetch`. That is a new network
+  listener, so it also amends the constitution, and it needs a route back to
+  centrs. Then directory upload, version-aware `mkdir`, File Share
   (`/ip/cloud/back-to-home-file`), and a path from uploaded assets to an
   owner-accessible URL. Chunked REST or native-api writes are a dead end for
   binaries (CHR 7.25.3: no append, and joining parts in a script fails).
@@ -456,15 +457,16 @@ that keeps growing is being used as an issue.
 ### SNMP and OIDs
 
 - **Question:** how an agent setting up an NMS gets the OIDs for RouterOS
-  properties, and whether centrs speaks SNMP at all.
+  properties.
 - **Lean:** `retrieve --oid` (#748) returns the property → OID map over
   native-api or rest-api, from RouterOS's `<property>.oid` names. `print oid`
   over the API is not usable: it silently loses data. centrs does not speak
   SNMP: no transport, no stored community or v3 credentials, no MIB cache. A
   consumer that needs SNMP reads uses an SNMP client with these OIDs.
-- **Open:** whether the `snmp` protocol id, which has never worked, is removed
-  in the same slice (lean: yes). Until then it stays a known id that fails as
-  not implemented, and help and docs do not advertise it.
+- **Decided:** the `snmp` protocol id, which has never worked, is removed in the
+  same slice. If centrs speaks SNMP one day, it will not be through `--via`.
+  Until the slice lands it stays a known id that fails as not implemented, and
+  help and docs do not advertise it.
 - **Limit:** RouterOS maps only the menus whose `print` takes `oid` (19 on a
   7.25.3 CHR). Other MIB objects, such as IP pools and Netwatch, need the
   MikroTik MIB.
