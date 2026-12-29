@@ -293,8 +293,8 @@ export const routerOsErrorRules: readonly RouterOsErrorRule[] = [
 		code: "routeros/command-failed",
 		description:
 			"Generic RouterOS command failure carrying a `failure: <msg>` string.",
-		test: /^\s*failure:\s*(.+?)\s*$/i,
-		resultTest: /^\s*failure:\s*.+?\s*$/i,
+		test: /^\s*failure:\s*(\S.*)$/i,
+		resultTest: /^\s*failure:\s*\S.*$/i,
 		build: (match) => {
 			const failure = (match[1] ?? "").trim();
 			return {
@@ -308,8 +308,8 @@ export const routerOsErrorRules: readonly RouterOsErrorRule[] = [
 	{
 		code: "routeros/command-failed",
 		description: "Generic RouterOS command failure carrying an error prefix.",
-		test: /^\s*error:\s*(.+?)\s*$/i,
-		resultTest: /^\s*error:\s*.+?\s*$/i,
+		test: /^\s*error:\s*(\S.*)$/i,
+		resultTest: /^\s*error:\s*\S.*$/i,
 		build: (match) => {
 			const failure = (match[1] ?? "").trim();
 			return {
@@ -388,11 +388,12 @@ const VERBOSE_IMPORT_LINE = /^#line \d+\r?\n/m;
  * A `/log/print` entry about a script. RouterOS logs a failed script with the
  * same location, so a log read just after a failure ends like one: ` 2026-12-29
  * 01:11:02 script,error boom (:error; line 2)` (CHR 7.25.3, 7.26rc4). An
- * `:error` message can copy the shape, so the script must read the log too.
+ * `:error` message can copy the shape, so the script must print the log too.
  */
 const ROUTEROS_SCRIPT_LOG_ENTRY =
 	/^(?:\S+ )?\d{2}:\d{2}:\d{2} script,(?:debug|error|info|warning)(?:,[a-z]+)* /;
-const READS_LOG = /(?:^|[^\w:-])log[\s/{]/;
+const PRINTS_LOG = /(?:^|[^\w:=-])log[\s/{]+print\b/;
+const QUOTED_OR_COMMENT = /"(?:[^"\\]|\\[\s\S])*(?:"|$)|^[^\S\n]*#.*$/gm;
 
 function isResultDiagnostic(text: string): boolean {
 	return (
@@ -426,7 +427,7 @@ export function mapRouterOsResultError(
 	const last = trimmed.slice(trimmed.lastIndexOf("\n") + 1).trim();
 	if (opts.transport === "rest-api" || opts.transport === "native-api") {
 		if (
-			READS_LOG.test(opts.script ?? "") &&
+			PRINTS_LOG.test((opts.script ?? "").replace(QUOTED_OR_COMMENT, "")) &&
 			ROUTEROS_SCRIPT_LOG_ENTRY.test(last)
 		) {
 			return undefined;
@@ -453,7 +454,9 @@ interface ScriptFailure {
 
 /** How a script failed at run time, or `undefined` for ordinary output. */
 function scriptFailure(text: string, last: string): ScriptFailure | undefined {
-	return locatedFailure(last) ?? verboseImportFailure(text);
+	const imported = verboseImportFailure(text);
+	// A location inside the script's own message is part of the message.
+	return imported?.raised ? imported : (locatedFailure(last) ?? imported);
 }
 
 /**
@@ -485,7 +488,8 @@ function locatedFailure(last: string): ScriptFailure | undefined {
  * `/import verbose=yes` prints the failure last with no location, under the
  * echo of the line that failed: `#line 2`, `:error boom`, `Script Error: boom`
  * (CHR 7.25.3, 7.26rc4). The echo tells it from output that merely starts with
- * the words, and shows whether `:error` wrote the message.
+ * the words, and shows whether `:error` wrote the message. Only the last echo
+ * counts: an import that caught a failure and went on is not a failed one.
  */
 function verboseImportFailure(text: string): ScriptFailure | undefined {
 	const blocks = text.split(VERBOSE_IMPORT_LINE);

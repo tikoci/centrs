@@ -436,6 +436,12 @@ describe("mapRouterOsResultError", () => {
 			"routeros/invalid-value",
 			undefined,
 		],
+		// A location inside the script's own message is not RouterOS's.
+		[
+			'#line 1\r\n:error "no such item (/file/get; line 1)"\r\nScript Error: no such item (/file/get; line 1)',
+			"routeros/command-failed",
+			"no such item (/file/get; line 1)",
+		],
 		// The rule reads the message without the locations around it.
 		[
 			"before\r\nScript Error: failure: disk full (/file/set; line 2) (:import; line 1)",
@@ -525,6 +531,10 @@ describe("mapRouterOsResultError", () => {
 		["spaces", `x${" ".repeat(200_000)}y`],
 		["locations", `boom${" (:import; line 1)".repeat(20_000)}`],
 		["locations, then text", `boom${" (:import; line 1)".repeat(20_000)}y`],
+		[
+			"spaces in an import's message",
+			`#line 1\n/import a.rsc\nScript Error: failure:${" ".repeat(50_000)}a\nb`,
+		],
 		["import echoes", "#line 1\n:put a\n".repeat(20_000)],
 	])("many %s are classified in linear time", (_name, raw) => {
 		const start = performance.now();
@@ -563,7 +573,10 @@ describe("mapRouterOsResultError", () => {
 	test.each([
 		':put before; :error "12:00:00 script,error backup failed"',
 		':log error "x"; :error "12:00:00 script,error backup failed"',
-		'/import log.rsc; :error "12:00:00 script,error backup failed"',
+		'/import log.rsc; :put before; :error "12:00:00 script,error backup failed"',
+		':put "/log print"; :error "12:00:00 script,error backup failed"',
+		'# /log print\n:error "12:00:00 script,error backup failed"',
+		"/system/script/run log",
 		undefined,
 	])("an :error message shaped like a log entry is a failure: %j", (script) => {
 		const error = mapRouterOsResultError(
