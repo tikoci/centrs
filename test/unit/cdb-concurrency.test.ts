@@ -913,7 +913,7 @@ describe("filesystems without hard links (#698)", () => {
 				writeWinBoxCdb(cdbFile, [record("ours.example")], {
 					expectedRevision: WINBOX_CDB_ABSENT_REVISION,
 				}),
-			).rejects.toMatchObject({ code: "ENOENT" });
+			).rejects.toMatchObject({ code: "cdb/not-found" });
 			expect((await lstat(cdbFile)).isSymbolicLink()).toBe(true);
 			expect((await readdir(dir)).sort()).toEqual(["winbox.cdb"]);
 		},

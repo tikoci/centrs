@@ -12,7 +12,7 @@
  * `loadEnvFileDefaults`); inspecting/editing the file is this command's job.
  */
 
-import { copyFile, open, rename, unlink } from "node:fs/promises";
+import { chmod, copyFile, open, rename, stat, unlink } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import type {
 	CentrsEnvelope,
@@ -26,8 +26,11 @@ import type {
 import { buildTip } from "./core/envelope.ts";
 import { toYaml } from "./core/yaml.ts";
 import { mkdirPrivate } from "./data/private-dir.ts";
-import { resolveSymlinkTarget } from "./data/symlink-target.ts";
-import { closeAfter } from "./data/winbox-cdb-lock.ts";
+import {
+	BrokenSymlinkError,
+	resolveSymlinkTarget,
+} from "./data/symlink-target.ts";
+import { closeAfter, setModeIfAllowed } from "./data/winbox-cdb-lock.ts";
 import { loadCdb, resolveDevicesSettings } from "./devices.ts";
 import {
 	CentrsError,
@@ -492,29 +495,86 @@ function rawValueAtLine(lines: readonly string[], index: number): string {
 }
 
 /**
+ * The real file `set` and `reset` edit. A symlinked `centrs.env` (a dotfiles
+ * checkout, say) is followed once, before the read, so the lines read and the
+ * lines written belong to one file.
+ */
+async function resolveEditableSettingsFile(
+	settingsFile: string,
+): Promise<string> {
+	const unusable = (summary: string, cause?: unknown): CentrsError =>
+		new CentrsError({
+			code: "settings/unusable-file",
+			summary,
+			remediation:
+				"Make this path a regular file, or a symlink to one. If it points into a volume or checkout that is not there, mount or restore that first.",
+			context: { settingsFile },
+			cause,
+		});
+	let path: string;
+	try {
+		path = await resolveSymlinkTarget(settingsFile);
+	} catch (cause) {
+		if (!(cause instanceof BrokenSymlinkError)) throw cause;
+		throw unusable(
+			`The settings file leads to no file: ${cause.message}.`,
+			cause,
+		);
+	}
+	const info = await statIfPresent(path);
+	if (info !== undefined && !info.isFile()) {
+		throw unusable(`The settings file ${settingsFile} is not a regular file.`);
+	}
+	return path;
+}
+
+async function statIfPresent(
+	path: string,
+): Promise<Awaited<ReturnType<typeof stat>> | undefined> {
+	try {
+		return await stat(path);
+	} catch (error) {
+		if (isNotFound(error)) return undefined;
+		throw error;
+	}
+}
+
+function isNotFound(error: unknown): boolean {
+	return (error as NodeJS.ErrnoException | undefined)?.code === "ENOENT";
+}
+
+/**
  * Atomic write, scaled down from `data/winbox-cdb-write.ts`'s pattern: a
  * single `.bak` copy (this file has no multi-KB record set or retention
- * policy to manage), temp file + fsync + rename. A symlinked `centrs.env` (a
- * dotfiles checkout, say) is written through the link, `.bak` included.
+ * policy to manage), temp file + fsync + rename. `path` comes from
+ * {@link resolveEditableSettingsFile}. The new file and the backup keep the
+ * mode of the file they replace.
  */
 async function writeSettingsFileLines(
-	settingsFile: string,
+	path: string,
 	lines: readonly string[],
 ): Promise<void> {
-	const path = await resolveSymlinkTarget(settingsFile);
 	const dir = dirname(path);
 	await mkdirPrivate(dir);
-	if (await Bun.file(path).exists()) {
-		await copyFile(path, `${path}.bak`);
+	const current = await statIfPresent(path);
+	const mode = current === undefined ? undefined : Number(current.mode) & 0o777;
+	if (mode !== undefined) {
+		const backup = `${path}.bak`;
+		// `copyFile` keeps the mode of a backup that is already there, so narrow
+		// an older, wider one before it holds these lines.
+		await chmod(backup, mode).catch(() => undefined);
+		await copyFile(path, backup);
+		await setModeIfAllowed(backup, mode);
 	}
 	const content = lines.length > 0 ? `${lines.join("\n")}\n` : "";
 	const tempPath = join(
 		dir,
 		`${basename(path)}.tmp.${process.pid}.${Date.now().toString(36)}`,
 	);
-	const handle = await open(tempPath, "w");
+	const handle = await open(tempPath, "w", mode);
 	try {
 		await closeAfter(handle, async () => {
+			if (mode !== undefined) await setModeIfAllowed(handle, mode);
 			await handle.writeFile(content);
 			await handle.sync();
 		});
@@ -924,7 +984,8 @@ export async function settingsSet(
 	const def = lookup.def;
 	const parsed = def.parse(args.value, def.envKey);
 
-	const lines = await readRawLines(settingsFile);
+	const editPath = await resolveEditableSettingsFile(settingsFile);
+	const lines = await readRawLines(editPath);
 	const index = findLineIndex(lines, def.envKey);
 	const previousRaw = index >= 0 ? rawValueAtLine(lines, index) : undefined;
 	const previous =
@@ -936,7 +997,7 @@ export async function settingsSet(
 	} else {
 		lines.push(newLine);
 	}
-	await writeSettingsFileLines(settingsFile, lines);
+	await writeSettingsFileLines(editPath, lines);
 
 	const warnings: Warning[] = [];
 	const warning = def.warn?.(parsed.value);
@@ -979,12 +1040,13 @@ export async function settingsReset(
 		if (lookup.kind === "refused") {
 			throw reservedKeyError(lookup.def);
 		}
-		const lines = await readRawLines(settingsFile);
+		const editPath = await resolveEditableSettingsFile(settingsFile);
+		const lines = await readRawLines(editPath);
 		const index = findLineIndex(lines, lookup.def.envKey);
 		const wasSet = index >= 0;
 		if (wasSet) {
 			lines.splice(index, 1);
-			await writeSettingsFileLines(settingsFile, lines);
+			await writeSettingsFileLines(editPath, lines);
 		}
 		return {
 			ok: true,
@@ -995,7 +1057,8 @@ export async function settingsReset(
 		};
 	}
 
-	const lines = await readRawLines(settingsFile);
+	const editPath = await resolveEditableSettingsFile(settingsFile);
+	const lines = await readRawLines(editPath);
 	const managedEnvKeys = new Map(
 		settingsManagedKeys.map((def) => [def.envKey, def.attr]),
 	);
@@ -1018,7 +1081,7 @@ export async function settingsReset(
 		return false;
 	});
 	if (cleared.length > 0) {
-		await writeSettingsFileLines(settingsFile, kept);
+		await writeSettingsFileLines(editPath, kept);
 	}
 
 	return {
