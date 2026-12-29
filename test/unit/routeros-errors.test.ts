@@ -542,6 +542,17 @@ describe("mapRouterOsResultError", () => {
 		expect(performance.now() - start).toBeLessThan(1_000);
 	});
 
+	test("a script with an unclosed string is read in linear time", () => {
+		const start = performance.now();
+		for (const tail of ["", "\\"]) {
+			mapRouterOsResultError("boom (:error; line 1)", {
+				transport: "rest-api",
+				script: `:put "${'\\"'.repeat(150_000)}${tail}`,
+			});
+		}
+		expect(performance.now() - start).toBeLessThan(1_000);
+	});
+
 	test("the location alone proves nothing over ssh or mac-telnet (#743)", () => {
 		for (const transport of ["ssh", "mac-telnet"] as const) {
 			expect(

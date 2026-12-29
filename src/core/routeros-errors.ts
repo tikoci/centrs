@@ -393,7 +393,9 @@ const VERBOSE_IMPORT_LINE = /^#line \d+\r?\n/m;
 const ROUTEROS_SCRIPT_LOG_ENTRY =
 	/^(?:\S+ )?\d{2}:\d{2}:\d{2} script,(?:debug|error|info|warning)(?:,[a-z]+)* /;
 const PRINTS_LOG = /(?:^|[^\w:=-])log[\s/{]+print\b/;
-const QUOTED_OR_COMMENT = /"(?:[^"\\]|\\[\s\S])*(?:"|$)|^[^\S\n]*#.*$/gm;
+// Nothing after the opening quote is required, so an unclosed string cannot
+// make this backtrack.
+const QUOTED_OR_COMMENT = /"(?:[^"\\]|\\[\s\S]?)*"?|^[^\S\n]*#.*$/gm;
 
 function isResultDiagnostic(text: string): boolean {
 	return (
