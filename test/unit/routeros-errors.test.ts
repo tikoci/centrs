@@ -544,12 +544,12 @@ describe("mapRouterOsResultError", () => {
 
 	test("a script with an unclosed string is read in linear time", () => {
 		const start = performance.now();
-		// Bun gives up early on a longer one, which hides the slow match.
-		const script = `:put "${'\\"'.repeat(20_000)}\\`;
-		for (let run = 0; run < 5; run++) {
+		// Bun gives up early on a longer script and remembers a repeated one;
+		// both hide a slow match.
+		for (let run = 0; run < 8; run++) {
 			mapRouterOsResultError("boom (:error; line 1)", {
 				transport: "rest-api",
-				script,
+				script: `:put "${'\\"'.repeat(10_000 + run)}\\`,
 			});
 		}
 		expect(performance.now() - start).toBeLessThan(1_000);
