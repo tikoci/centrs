@@ -33,5 +33,6 @@ centrs execute <device> -- '<command>'
 
 Giving the controller login more policies does not help. A login that may not
 use CMR at all is
-[`routeros/permission-denied`](../routeros/permission-denied.md) instead, and
-nothing runs.
+[`routeros/permission-denied`](../routeros/permission-denied.md) instead. As
+the outer error it means nothing ran. On one client's result it means only that
+client was not sent the command, because the login lost a policy during the run.

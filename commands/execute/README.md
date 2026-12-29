@@ -375,7 +375,7 @@ run and stays silent, including one fed by a lone substitution
 ## CMR clients through their controller (`--cmr`)
 
 `execute <controller> --cmr --labels <expr> -- '<command>'` runs one command on
-the CMR clients (RouterOS 7.26+) that a RouterOS label expression selects
+the CMR clients (RouterOS 7.26rc2+) that a RouterOS label expression selects
 on the controller (#450). The `<controller>` is an ordinary single target: a
 positional or CDB identity, one `--quickchr`, or `--host`. It is resolved and
 authenticated as usual, and **only the controller's credentials are used**. A
@@ -447,8 +447,11 @@ when the target is itself a CMR client.
 - **The controller login needs `read`, `write`, `test` and `reboot`**, all
   four, for a read as well as a write. RouterOS refuses `run-script` to any
   other login, and centrs reports that as `routeros/permission-denied` with
-  `context.requiredPolicies`; nothing is dispatched (#527, CMR15). So a
-  read-only controller login cannot use `--cmr`. centrs takes this from
+  `context.requiredPolicies` (#527, CMR15). The preflight normally gets that
+  answer, and then nothing is dispatched. If the login loses a policy after the
+  preflight, only the refused clients are not sent the command: the others may
+  have run it, so check every member's result before a retry. A read-only
+  controller login cannot use `--cmr`. centrs takes this from
   RouterOS's answer and does not read the login's group itself.
 - **A login that has them is close to full control of every client it
   selects.** A script is not held to the login's policies: one without

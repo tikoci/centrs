@@ -433,7 +433,7 @@ typed unsupported-provider error, never a silent fallback.
 
 #### Controller-mediated selection (CMR)
 
-A **CMR controller** (RouterOS 7.26+) is a third kind of source: a live
+A **CMR controller** (RouterOS 7.26rc2+) is a third kind of source: a live
 inventory whose members centrs never dials. `execute <controller> --cmr
 --labels <expr>` (#450) resolves the **controller** as an ordinary single
 target, and only its credentials are used. RouterOS's label expression selects

@@ -2,7 +2,7 @@
  * `execute --cmr`: run one validated RouterOS command on CMR clients through
  * their controller (#450).
  *
- * CMR (RouterOS 7.26+) keeps a device inventory on a controller and runs
+ * CMR (RouterOS 7.26rc2+) keeps a device inventory on a controller and runs
  * scripts on paired clients with `/cmr/device/run-script`. centrs talks only to
  * the controller, with the controller's credentials; a client's address is
  * never dialed. CMR is a selection source here, not a protocol: `--via` pins
@@ -924,7 +924,7 @@ const CMR_CONTROLLER: CapabilityRequirement = {
 
 /**
  * A missing `/cmr/device` has three causes, told apart only on this failure
- * path: RouterOS older than CMR (`routeros/version-unsupported`), or a 7.26+
+ * path: RouterOS older than CMR (`routeros/version-unsupported`), or a 7.26rc2+
  * router without the `cmr` package, possibly a CMR client.
  */
 async function noCmrError(
@@ -953,7 +953,7 @@ async function noCmrError(
 				? `RouterOS ${found.version} supports CMR, but the target has no \`/cmr/device\`: the optional \`cmr\` package is not installed.${client}`
 				: "The target did not answer `/cmr/device`; it is not a CMR controller.",
 		remediation:
-			"Point `--cmr` at the router running the optional `cmr` package (RouterOS 7.26+) with `/cmr set enabled=yes`, or install that package on this router.",
+			"Point `--cmr` at the router running the optional `cmr` package (RouterOS 7.26rc2+) with `/cmr set enabled=yes`, or install that package on this router.",
 		context: {
 			detail,
 			...(found.version !== undefined ? { version: found.version } : {}),
