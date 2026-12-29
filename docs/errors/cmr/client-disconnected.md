@@ -6,8 +6,9 @@ command was **not** sent to it.
 ## Typical trigger
 
 The controller answered `run-script` for this client with status `skipped` and
-output `disconnected`. The client is down, unpaired, or cannot reach the
-controller on TCP/54321. A client that has just gone down may instead stall
+output `disconnected`. The client is down or cannot reach the controller on
+TCP/54321. One that is connected but unpaired is
+[`cmr/client-not-paired`](./client-not-paired.md). A client that has just gone down may instead stall
 until the controller notices; that case surfaces as
 [`cmr/validation-incomplete`](./validation-incomplete.md) or
 [`cmr/outcome-unknown`](./outcome-unknown.md).

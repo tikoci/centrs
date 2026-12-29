@@ -161,7 +161,8 @@ export function cmrLabelsSelect(
 
 type Row = Record<string, string>;
 
-function labelSet(row: Row): Set<string> {
+/** A `/cmr/device` row's own and automatic labels. */
+export function cmrRowLabels(row: Row): Set<string> {
 	return new Set(
 		`${row["labels"] ?? ""},${row["auto-labels"] ?? ""}`
 			.split(",")
@@ -243,7 +244,7 @@ export async function resolveCmrFleetScope(
 				(row) =>
 					(ids === undefined ||
 						ids.some((item) => rowNamed(row, item, "identity"))) &&
-					(labels === undefined || cmrLabelsSelect(labels, labelSet(row))),
+					(labels === undefined || cmrLabelsSelect(labels, cmrRowLabels(row))),
 			)
 			.map(toDevice);
 	};
