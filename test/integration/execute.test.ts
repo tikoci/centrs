@@ -1019,6 +1019,89 @@ describeFast("execute against CHR", () => {
 });
 
 describeFast("RouterOS drops a long /execute script's reply (R3, #639)", () => {
+	// #743: RouterOS reports these in the returned text only.
+	test("a script that fails after printing is a failure on both transports", async () => {
+		const started = await startIntegrationChr({}, { reuse: true });
+		const auth = splitQuickChrAuth(
+			readEnv(started.env, "QUICKCHR_AUTH") ?? "admin:",
+		);
+		const bare = {
+			targetInput: started.chr.restUrl,
+			username: auth.username,
+			password: auth.password,
+			yes: true,
+		};
+		const run = (via: "rest-api" | "native-api", command: string) =>
+			executeEnvelope(
+				via === "rest-api"
+					? { ...bare, via, command }
+					: {
+							...bare,
+							via,
+							targetInput: "127.0.0.1",
+							port: started.chr.ports.api,
+							command,
+						},
+			);
+		try {
+			for (const via of ["rest-api", "native-api"] as const) {
+				for (const [command, code, detail] of [
+					[
+						":put before; :error boom",
+						"routeros/command-failed",
+						"before\r\nboom (:error; line 1)",
+					],
+					[
+						':put before; :error "a\\nb"',
+						"routeros/command-failed",
+						"before\r\na\nb (:error; line 1)",
+					],
+					[
+						':put before; :error ""',
+						"routeros/command-failed",
+						"before\r\n (:error; line 1)",
+					],
+					[
+						":put before; /ip/address/add address=192.0.2.1/24 interface=nosuch",
+						"routeros/invalid-value",
+						"before\r\ninput does not match any value of interface (/ip/address/add (interface); line 1)",
+					],
+					[
+						"/import nosuch.rsc",
+						"routeros/command-failed",
+						"Cannot open import file, file does not exist (:import; line 1)",
+					],
+				] as const) {
+					const failed = expectExecuteFailure(
+						await run(via, command),
+						via,
+						code,
+					);
+					expect(failed.error.context?.["detail"], command).toBe(detail);
+				}
+				for (const [command, ret] of [
+					[':put before; :put "boom"', "before\r\nboom"],
+					[":put before; :return 5", "before\r\n5"],
+					[":do {:error boom} on-error={:put caught}", "caught"],
+				] as const) {
+					const ok = expectExecuteSuccess(await run(via, command), via);
+					expect((ok.data as Record<string, unknown>)["ret"]).toBe(ret);
+				}
+				// The failures above are in the log with the same location text, so
+				// reading them must not look like another failure.
+				const log = expectExecuteSuccess(
+					await run(via, '/log/print where message~":error; line 1"'),
+					via,
+				);
+				expect(String((log.data as Record<string, unknown>)["ret"])).toMatch(
+					/\(:error; line 1\)$/,
+				);
+			}
+		} finally {
+			await started.chr.destroy();
+		}
+	}, 240_000);
+
 	test("native-api: action timed out past ~60 s; a write carries write-outcome-unknown", async () => {
 		const started = await startIntegrationChr({}, { reuse: true });
 		const chr = started.chr;

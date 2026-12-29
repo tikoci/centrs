@@ -106,6 +106,16 @@ selection**, examples F1–F5). `romon` and `winbox-terminal` remain
   mappings in `src/core/routeros-errors.ts`, uses anchored result shapes so
   ordinary output containing error-like prose remains output, and preserves a
   passed validation history while failing the overall envelope.
+- **A script that fails after printing output (#743).** On `rest-api` and
+  `native-api` the only sign of it is how the returned text ends: the message
+  and the command that failed, such as `boom (:error; line 1)` or `… (/ip/address/add
+  (interface); line 1)`. `execute` and `api` on `/execute` report text that ends
+  that way as `ok: false`, with all of it in `context.detail`. A script that
+  prints such text last itself looks the same, so it is reported as failed too:
+  `:onerror e in={…} do={:put $e}`, or a log message read with `:put`. Print
+  something else last to mark success. `/log/print` entries are recognized and
+  stay a success. SSH has a better signal; see
+  [SSH exit status](#ssh-exit-status).
 - Output is *string*-shaped for script-mode; richer parsing is a future
   concern. The envelope must still distinguish RouterOS errors from successful
   runs (a 200 with a RouterOS error string is still an error — see

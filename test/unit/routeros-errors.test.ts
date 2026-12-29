@@ -377,6 +377,93 @@ describe("mapRouterOsResultError", () => {
 		}
 	});
 
+	// #743: shapes recorded from `/execute as-string` on CHR 7.25.3 and
+	// 7.26rc4, the same on both transports.
+	test.each([
+		["before\r\nboom (:error; line 1)", "routeros/command-failed", "boom"],
+		["before\r\na\nb (:error; line 1)", "routeros/command-failed", "b"],
+		["(:error; line 1)", "routeros/command-failed", ""],
+		["before\r\n (:error; line 1)", "routeros/command-failed", ""],
+		[
+			"before\r\ninput does not match any value of interface (/ip/address/add (interface); line 1)",
+			"routeros/invalid-value",
+			undefined,
+		],
+		[
+			"Cannot open import file, file does not exist (:import; line 1)",
+			"routeros/command-failed",
+			"Cannot open import file, file does not exist",
+		],
+		[
+			"before\r\ninvalid time value for argument delay-time (:delay (delay-time); line 1)",
+			"routeros/command-failed",
+			"invalid time value for argument delay-time",
+		],
+		[
+			"before\r\nScript Error: input does not match any value of interface (/ip/address/add (interface); line 2) (:import; line 1)",
+			"routeros/invalid-value",
+			undefined,
+		],
+		[
+			"#line 1\r\n:error boom\r\nScript Error: boom",
+			"routeros/command-failed",
+			"boom",
+		],
+		// A caught error the script prints is the same text, so it is a failure.
+		["before\r\ninner (:error; line 1)", "routeros/command-failed", "inner"],
+	] as const)(
+		"a run-time location ends a failed script: %j",
+		(raw, code, failure) => {
+			for (const transport of ["rest-api", "native-api"] as const) {
+				const error = mapRouterOsResultError(raw, { transport });
+				expect(error?.code).toBe(code);
+				expect(ctx(error as CentrsError).detail).toBe(raw);
+				expect(ctx(error as CentrsError)["failure"]).toBe(failure);
+			}
+		},
+	);
+
+	test("an error without a message does not name earlier output (#743)", () => {
+		const error = mapRouterOsResultError("before\r\n (:error; line 1)", {
+			transport: "rest-api",
+		});
+		expect(error?.summary).not.toContain("before");
+		expect(error?.summary).toContain("(:error; line 1)");
+	});
+
+	test("whitespace-heavy output is classified in linear time", () => {
+		const start = performance.now();
+		const raw = `x${" ".repeat(200_000)}y`;
+		expect(mapRouterOsResultError(raw, { transport: "rest-api" })).toBe(
+			undefined,
+		);
+		expect(performance.now() - start).toBeLessThan(1_000);
+	});
+
+	test("the location alone proves nothing over ssh or mac-telnet (#743)", () => {
+		for (const transport of ["ssh", "mac-telnet"] as const) {
+			expect(
+				mapRouterOsResultError("before\r\ninner (:error; line 1)", {
+					transport,
+				}),
+			).toBeUndefined();
+		}
+	});
+
+	// RouterOS logs a failed script with the same location, so `/log/print`
+	// after a failure ends like one (CHR 7.25.3, 7.26rc4).
+	test.each([
+		" 2026-12-29 01:11:02 script,error boom (:error; line 2)",
+		" 2026-12-29 01:11:02 script,error executing script\r\n 2026-12-29 01:11:02 script,error,debug (api:admin@::) Script Error: boom (:error; line 2) (:import; line 1)",
+		"before\r\nboom\r\n5",
+		"before\r\ncaught",
+		"before\r\nx (y; line 1)",
+	])("ordinary output stays a success: %j", (raw) => {
+		for (const transport of ["rest-api", "native-api"] as const) {
+			expect(mapRouterOsResultError(raw, { transport })).toBeUndefined();
+		}
+	});
+
 	test("does not classify prose that starts with a 'no such' phrase", () => {
 		for (const raw of [
 			"no such command was found in the help text",

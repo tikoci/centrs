@@ -322,8 +322,8 @@ export const routerOsErrorRules: readonly RouterOsErrorRule[] = [
 		code: "routeros/command-failed",
 		description:
 			"RouterOS /execute as-string returned a script :error value with source location.",
-		test: /^\s*(.+?)\s*\(:error; line \d+\)\s*$/i,
-		resultTest: /^\s*.+?\s*\(:error; line \d+\)\s*$/i,
+		test: /^(.*\S)[^\S\n]*\(:error; line \d+\)$/i,
+		resultTest: /^.*\S[^\S\n]*\(:error; line \d+\)$/i,
 		build: (match) => {
 			const failure = (match[1] ?? "").trim();
 			return {
@@ -347,6 +347,47 @@ export const routerOsErrorRules: readonly RouterOsErrorRule[] = [
 			remediation: UNKNOWN_PATH_REMEDIATION,
 		}),
 	},
+	{
+		// Any other message with a run-time location. Last, so a message the
+		// rules above know keeps its specific code. No `resultTest`: whether the
+		// location alone proves a failure depends on the transport (see
+		// `mapRouterOsResultError`).
+		code: "routeros/command-failed",
+		description:
+			"A script stopped at a command, named in the location RouterOS appends (`(<command>; line N)`).",
+		// Grounded on CHR 7.25.3 and 7.26rc4 (#743): `Cannot open import file,
+		// file does not exist (:import; line 1)`, `invalid json (:deserialize;
+		// line 1)`, and `:error ""`, which has a location and no message.
+		test: /^(.*)(\((?::[a-z-]+|\/[^\s();]+)(?: \([^\s()]+\))?; line \d+\))$/i,
+		build: (match) => {
+			const failure = (match[1] ?? "").trim();
+			return {
+				summary: failure
+					? `RouterOS command failed: ${failure}`
+					: `RouterOS stopped the script with an error that has no message ${match[2]}.`,
+				remediation:
+					"Inspect the RouterOS failure message, then adjust the script or request shape accordingly.",
+				context: { failure },
+			};
+		},
+	},
+	{
+		// What `/import verbose=yes` prints last when a line fails; it leaves
+		// the location out (CHR 7.25.3 and 7.26rc4, #743).
+		code: "routeros/command-failed",
+		description:
+			"A verbose /import stopped at a failing line (`Script Error: <msg>`).",
+		test: /^Script Error: (.+)$/,
+		build: (match) => {
+			const failure = (match[1] ?? "").trim();
+			return {
+				summary: `RouterOS command failed: ${failure}`,
+				remediation:
+					"Inspect the RouterOS failure message, then fix the line of the imported file printed above it. The lines before it have already run.",
+				context: { failure },
+			};
+		},
+	},
 ];
 
 /**
@@ -368,6 +409,24 @@ const ROUTEROS_RESULT_CATCH_ALL =
 const ROUTEROS_DIAGNOSTIC_LOCATION =
 	/\((?:\/[^\s();]+; line \d+|line \d+ column \d+)\)$/;
 
+/**
+ * How RouterOS ends the text of a script that failed at run time, on REST and
+ * the native API: the command that failed, the argument it refused when there
+ * is one, and the line (`(:error; line 1)`, `(/ip/address/add (interface);
+ * line 1)`). `/import verbose=yes` prints `Script Error: <message>` with no
+ * location. Grounded on CHR 7.25.3 and 7.26rc4 (#743).
+ */
+const ROUTEROS_SCRIPT_FAILURE =
+	/^Script Error: |\((?::[a-z-]+|\/[^\s();]+)(?: \([^\s()]+\))?; line \d+\)$/;
+
+/**
+ * An entry of `/log/print`. RouterOS logs a failed script with the same
+ * location, so a log read just after a failure ends like one: ` 2026-12-29
+ * 01:11:02 script,error boom (:error; line 2)` (CHR 7.25.3, 7.26rc4).
+ */
+const ROUTEROS_LOG_ENTRY =
+	/^\s*(?:(?:\d{4}-\d{2}-\d{2}|[a-z]{3}\/\d{2}(?:\/\d{4})?|\d{2}-\d{2}) )?\d{2}:\d{2}:\d{2} [a-z][\w,!-]* /i;
+
 function isResultDiagnostic(text: string): boolean {
 	return (
 		ROUTEROS_RESULT_CATCH_ALL.test(text) ||
@@ -384,6 +443,12 @@ function isResultDiagnostic(text: string): boolean {
  * position, so a fault phrase in the earlier output cannot pick the code. The
  * error is still built from the whole output, so its summary and
  * `context.detail` show what the earlier statements printed (#549).
+ *
+ * REST and the native API say in no other way that a script failed, so there
+ * the location is enough, whatever the message (#743). A script that prints
+ * such text last, such as a caught error, is therefore reported as failed. SSH
+ * and MAC-Telnet do not use that rule: SSH has its own failure signal
+ * (`src/protocols/ssh.ts`), and MAC-Telnet is not measured.
  */
 export function mapRouterOsResultError(
 	raw: string,
@@ -391,14 +456,15 @@ export function mapRouterOsResultError(
 ): CentrsError | undefined {
 	const trimmed = raw.trim();
 	if (trimmed.length === 0) return undefined;
+	const last = trimmed.slice(trimmed.lastIndexOf("\n") + 1).trim();
+	if (ROUTEROS_LOG_ENTRY.test(last)) return undefined;
 	if (isResultDiagnostic(trimmed)) return mapRouterOsError(raw, opts);
-	const lineBreak = trimmed.lastIndexOf("\n");
-	if (lineBreak < 0) return undefined;
-	const last = trimmed.slice(lineBreak + 1).trim();
-	if (!ROUTEROS_DIAGNOSTIC_LOCATION.test(last) || !isResultDiagnostic(last)) {
-		return undefined;
-	}
-	return buildRouterOsError(raw, last, opts);
+	const locationIsProof =
+		opts.transport === "rest-api" || opts.transport === "native-api";
+	const failed =
+		(ROUTEROS_DIAGNOSTIC_LOCATION.test(last) && isResultDiagnostic(last)) ||
+		(locationIsProof && ROUTEROS_SCRIPT_FAILURE.test(last));
+	return failed ? buildRouterOsError(raw, last, opts) : undefined;
 }
 
 /**
