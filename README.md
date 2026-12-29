@@ -44,8 +44,7 @@ product; without them this would just be a worse `curl`.
 > `docs/MATRIX.md` is the single source of truth for what works today — treat
 > anything not green there as not-yet-shipped.
 > The [known issues](CHANGELOG.md#known-issues) cover the MCP authorization
-> race during concurrent CDB edits (#604) and CMR clients RouterOS will not
-> select (#657).
+> race during concurrent CDB edits (#604).
 
 ## What it talks to, and how
 

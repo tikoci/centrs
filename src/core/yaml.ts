@@ -78,9 +78,19 @@ function isScalar(value: unknown): value is boolean | number | string | null {
 	);
 }
 
+/**
+ * What `JSON.stringify` leaves literal and a YAML double-quoted scalar may not
+ * hold (DEL, the C1 controls, U+FFFE, U+FFFF) or reads as a line break (U+0085,
+ * U+2028, U+2029). A router can put any of them in an identity.
+ */
+const YAML_UNSAFE = /[\u007f-\u009f\u2028\u2029\ufeff\ufffe\uffff]/g;
+
 function yamlScalar(value: string): string {
 	if (value.length === 0) {
 		return '""';
 	}
-	return JSON.stringify(value);
+	return JSON.stringify(value).replace(
+		YAML_UNSAFE,
+		(char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
+	);
 }

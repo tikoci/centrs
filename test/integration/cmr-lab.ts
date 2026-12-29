@@ -40,6 +40,10 @@ export interface CmrLab {
 	client: CmrLabRouter;
 	/** Snapshot of `/cmr/device` on the controller. */
 	devices(): Promise<Row[]>;
+	/** Wait until the client is connected but its pairing is open. */
+	waitUnpaired(): Promise<void>;
+	/** Pair the client (again) once it is connected and unpaired. */
+	pair(): Promise<void>;
 	/** Wait until the client is paired and connected again (after a restart). */
 	waitConnected(timeoutMs?: number): Promise<void>;
 	remove(): Promise<void>;
@@ -217,28 +221,21 @@ export async function startCmrLab(prefix: string): Promise<CmrLab> {
 		// The client is enabled right after its link address is added, which on
 		// every build measured makes the first connect take ~85 s (FINDINGS.md →
 		// First connect), hence the longer bound.
-		await until(
-			`controller sees ${client.identity} pending`,
-			async () => {
-				const row = await clientRow();
-				return (
-					row?.["connected"] === "true" &&
-					(row["pending"] === "true" ||
-						row["remote-pending"] === "true" ||
-						(row["state"] ?? "").startsWith("pair:"))
-				);
-			},
-			180_000,
-		);
-		const findClient = `[find identity=${quote(client.identity)}]`;
-		// Pairing follows tikoci/quickchr examples/cmr (FINDINGS.md → Pairing,
-		// `pairClient()` in tool/pairing.ts), the grounding lab for CMR:
-		// commit the controller's own `confirm` approval with a bare `pair`, then
-		// satisfy the client's `password` requirement.
-		await controller.run(`/cmr/device/pair ${findClient}`);
-		await controller.run(
-			`/cmr/device/pair ${findClient} username=${quote(client.username)} password=${quote(client.password)}`,
-		);
+		const waitUnpaired = async () => {
+			await until(
+				`controller sees ${client.identity} pending`,
+				async () => {
+					const row = await clientRow();
+					return (
+						row?.["connected"] === "true" &&
+						(row["pending"] === "true" ||
+							row["remote-pending"] === "true" ||
+							(row["state"] ?? "").startsWith("pair:"))
+					);
+				},
+				180_000,
+			);
+		};
 		// Both sides must agree. The client's `paired,connected` alone is not
 		// proof: some betas said it while the controller's row kept a `state`
 		// and `run-script` never selected it. Poll the settled row; the `pair`
@@ -253,8 +250,29 @@ export async function startCmrLab(prefix: string): Promise<CmrLab> {
 				timeoutMs,
 			);
 		};
-		await waitConnected();
-		return { controller, client, devices, waitConnected, remove };
+		const pair = async () => {
+			await waitUnpaired();
+			const findClient = `[find identity=${quote(client.identity)}]`;
+			// Pairing follows tikoci/quickchr examples/cmr (FINDINGS.md → Pairing,
+			// `pairClient()` in tool/pairing.ts), the grounding lab for CMR:
+			// commit the controller's own `confirm` approval with a bare `pair`, then
+			// satisfy the client's `password` requirement.
+			await controller.run(`/cmr/device/pair ${findClient}`);
+			await controller.run(
+				`/cmr/device/pair ${findClient} username=${quote(client.username)} password=${quote(client.password)}`,
+			);
+			await waitConnected();
+		};
+		await pair();
+		return {
+			controller,
+			client,
+			devices,
+			waitUnpaired,
+			pair,
+			waitConnected,
+			remove,
+		};
 	} catch (error) {
 		await remove();
 		throw error;

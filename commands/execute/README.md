@@ -417,7 +417,18 @@ when the target is itself a CMR client.
   the labels is refused up front instead of run.
 - **Preflight, per inventory row:** the call sends `:put [:parse <command>]`
   followed by `:put "<nonce>"`, or the nonce alone with `--no-validate`.
-  - A refusal (`no devices selected`) means the device is not a member.
+  - A refusal (`no devices selected`) means the device is not a member, unless
+    its row says it is not paired and its labels match the expression. RouterOS
+    refuses both the same way, and leaves an unpaired client out of a larger
+    selection silently, so centrs names it as `cmr/client-not-paired` (#657):
+    - a client that **lost its pairing** (`remote-pending`, or a `state` left
+      on the row) is a failed member, like a disconnected one. The others run. It is
+      checked again before the write gate and before each call;
+    - a device the controller **never approved** (`pending`) is a warning, and
+      the exit code does not change: any device that reaches the controller can
+      appear so, under an identity it chose. That holds when its row goes away
+      during the check. When it is the only match, a write is the outer error
+      `cmr/client-not-paired`.
   - Any row means it is a member; its validation result must be **complete**
     before it is classified:
     - status `success`;
@@ -427,6 +438,12 @@ when the target is itself a CMR client.
   - A device with no answer at all (timeout, lost connection) makes the
     selection incomplete: `cmr/selection-incomplete`, and nothing runs. A
     partial selection is never run as if it were the whole one.
+- **Refused, but it looks like a match:** when RouterOS refuses a client that is
+  paired and shows a matching label in the newest read, centrs asks once more. A
+  client that had only lost its pairing for a moment is then checked and runs;
+  one that shows a stale automatic label is refused again and is left out.
+  centrs reads `/cmr/device` once more before it leaves a client out, so one
+  that lost its pairing meanwhile is still named.
 - **Binding:** `/cmr/device` is read before preflight, between preflight and
   the write gate, again for each member just before its own call (the prompt
   and the fan-out queue can both wait), and after dispatch. A device whose row

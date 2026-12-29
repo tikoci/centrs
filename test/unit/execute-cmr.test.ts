@@ -10,6 +10,7 @@ import { apiEnvelope, resolveApiRequest } from "../../src/api.ts";
 import { ilInvokesCmrDashboard } from "../../src/core/cmr.ts";
 import { expandFanoutTarget, fanoutExitCode } from "../../src/core/fanout.ts";
 import { routerOsStringLiteral } from "../../src/core/routeros-string.ts";
+import { toYaml } from "../../src/core/yaml.ts";
 import { CentrsError } from "../../src/errors.ts";
 import { executeEnvelope, resolveExecuteRequest } from "../../src/execute.ts";
 import {
@@ -72,7 +73,7 @@ interface Fake {
 function fake(options: {
 	/** One entry per read (S1, S2, S3…); the last repeats. An error is thrown. */
 	inventory: Array<CmrDevice[] | CentrsError>;
-	preflight?: Record<string, CmrScriptOutcome>;
+	preflight?: Record<string, CmrScriptOutcome | Script>;
 	dispatch?: Record<string, CmrScriptOutcome | Script>;
 	onDispatch?: () => void;
 	/** Called with the 0-based read number before each inventory read. */
@@ -96,7 +97,8 @@ function fake(options: {
 		async runScript(call) {
 			if (call.script.includes(NONCE)) {
 				state.preflight.push(call);
-				return options.preflight?.[call.numbers] ?? accepted();
+				const answer = options.preflight?.[call.numbers] ?? accepted();
+				return typeof answer === "function" ? answer(call) : answer;
 			}
 			state.dispatch.push(call);
 			options.onDispatch?.();
@@ -300,6 +302,318 @@ describe("execute --cmr: selection and binding", () => {
 			expect(f.dispatch).toEqual([]);
 		});
 	}
+
+	describe("a client that matches but is not paired (#657)", () => {
+		// The two rows a 7.26rc4 controller showed; RouterOS refuses both with
+		// `no devices selected`, like a label miss.
+		const LOST: CmrDevice = {
+			...C1,
+			labels: ["lab", "c1"],
+			pending: false,
+			remotePending: true,
+			state: "pair: device:password required, cmr:ok",
+		};
+		const NEVER: CmrDevice = {
+			...C3,
+			labels: ["lab", "c3"],
+			pending: true,
+			remotePending: true,
+			state: "pair: device:password required, cmr:waiting confirmation",
+		};
+		const WRITE = '/system/note/set note="x"';
+
+		for (const command of ["/system/identity/print", WRITE]) {
+			test(`lost its pairing: a failed member, the others run: ${command}`, async () => {
+				const f = fake({
+					inventory: [[CTL, LOST]],
+					preflight: { "*2": notSelected },
+				});
+				const envelope = await runFake(f, { command, yes: true });
+				expect(codes(envelope)).toEqual(["ok", "cmr/client-not-paired"]);
+				const target = envelope.data.targets[1];
+				expect(target).toMatchObject({
+					error: { context: { identity: "c1", state: LOST.state } },
+				});
+				expect(envelope.meta.operation?.cmr).toMatchObject({
+					selected: 2,
+					dispatched: 1,
+				});
+				expect(f.dispatch.map((c) => c.numbers)).toEqual(["*1"]);
+				expect(fanoutExitCode(envelope)).toBe(2);
+			});
+
+			test(`never approved: a warning, the exit code does not change: ${command}`, async () => {
+				const f = fake({
+					inventory: [[CTL, NEVER]],
+					preflight: { "*3": notSelected },
+				});
+				const envelope = await runFake(f, { command, yes: true });
+				expect(codes(envelope)).toEqual(["ok"]);
+				expect(envelope.warnings).toMatchObject([
+					{
+						code: "cmr/client-not-paired",
+						context: { devices: [{ id: "*3", identity: "c3" }] },
+					},
+				]);
+				expect(f.dispatch.map((c) => c.numbers)).toEqual(["*1"]);
+				expect(fanoutExitCode(envelope)).toBe(0);
+			});
+
+			test(`an unpaired client the labels do not match is not mentioned: ${command}`, async () => {
+				const f = fake({
+					inventory: [[CTL, LOST, NEVER]],
+					preflight: { "*2": notSelected, "*3": notSelected },
+				});
+				const envelope = await runFake(f, {
+					command,
+					labels: "other",
+					yes: true,
+				});
+				expect(codes(envelope)).toEqual(["ok"]);
+				expect(envelope.warnings).toEqual([]);
+			});
+		}
+
+		test("the write gate counts a lost pairing as excluded, and a refusal keeps the warning", async () => {
+			const f = fake({
+				inventory: [[CTL, LOST, NEVER]],
+				preflight: { "*2": notSelected, "*3": notSelected },
+			});
+			const error = await rejection(runFake(f, { command: WRITE }));
+			expect(error.code).toBe("usage/confirmation-required");
+			expect(error.context).toMatchObject({ routers: 1, excluded: 1 });
+			expect(
+				buildExecuteCmrErrorEnvelope(
+					{ targetInput: "192.0.2.1", via: "native-api" },
+					error,
+				).warnings.map((w) => w.code),
+			).toEqual(["cmr/client-not-paired"]);
+			expect(f.dispatch).toEqual([]);
+		});
+
+		test("the only match lost its pairing: named, not an empty selection", async () => {
+			const f = fake({
+				inventory: [[LOST]],
+				preflight: { "*2": notSelected },
+			});
+			const envelope = await runFake(f, { command: WRITE, yes: true });
+			expect(codes(envelope)).toEqual(["cmr/client-not-paired"]);
+			expect(envelope.warnings).toEqual([]);
+			expect(fanoutExitCode(envelope)).toBe(1);
+		});
+
+		test("the only match was never approved: a read warns, a write is an error", async () => {
+			const options = {
+				inventory: [[NEVER]],
+				preflight: { "*3": notSelected },
+			};
+			const read = await runFake(fake(options));
+			expect(read.data.summary.total).toBe(0);
+			expect(read.warnings.map((w) => w.code)).toEqual([
+				"cmr/client-not-paired",
+			]);
+			const error = await rejection(
+				runFake(fake(options), { command: WRITE, yes: true }),
+			);
+			expect(error).toMatchObject({
+				code: "cmr/client-not-paired",
+				context: { write: true, devices: [{ identity: "c3" }] },
+			});
+			expect(
+				buildExecuteCmrErrorEnvelope(
+					{ targetInput: "192.0.2.1", via: "native-api" },
+					error,
+				).warnings.map((w) => w.code),
+			).toEqual(["cmr/client-not-paired"]);
+		});
+
+		test("a never-approved device whose row goes away stays a warning", async () => {
+			const f = fake({
+				inventory: [[CTL, NEVER], [CTL]],
+				preflight: { "*3": notSelected },
+			});
+			const envelope = await runFake(f, { command: WRITE, yes: true });
+			expect(codes(envelope)).toEqual(["ok"]);
+			expect(envelope.warnings.map((w) => w.code)).toEqual([
+				"cmr/client-not-paired",
+			]);
+			expect(fanoutExitCode(envelope)).toBe(0);
+		});
+
+		// The preflight ran between two inventory reads; [first, second, result].
+		const PAIRED: CmrDevice = { ...C1, labels: ["lab", "c1"] };
+		const APPROVED: CmrDevice = { ...C3, labels: ["lab", "c3"] };
+		const races: Array<[string, CmrDevice, CmrDevice | undefined, string[]]> = [
+			["lost its pairing", PAIRED, LOST, ["ok", "cmr/client-not-paired"]],
+			[
+				"is unpaired and gained the label",
+				{ ...LOST, labels: ["old"] },
+				LOST,
+				["ok", "cmr/client-not-paired"],
+			],
+			["was removed", PAIRED, undefined, ["ok", "cmr/membership-changed"]],
+			[
+				"was unpaired and then removed",
+				LOST,
+				undefined,
+				["ok", "cmr/membership-changed"],
+			],
+			[
+				"was removed and came back under another key",
+				PAIRED,
+				{ ...PAIRED, ids: "EEEE/CCCC" },
+				["ok", "cmr/membership-changed"],
+			],
+			[
+				"was approved by the controller only",
+				NEVER,
+				{ ...NEVER, pending: false, state: LOST.state },
+				["ok", "cmr/client-not-paired"],
+			],
+			[
+				"was approved and finished pairing",
+				NEVER,
+				APPROVED,
+				["ok", "cmr/membership-changed"],
+			],
+			["lost the label", PAIRED, { ...PAIRED, labels: ["old"] }, ["ok"]],
+			[
+				"lost the label and then its pairing",
+				PAIRED,
+				{ ...LOST, labels: ["old"] },
+				["ok"],
+			],
+			[
+				"shows a label RouterOS no longer selects it by",
+				PAIRED,
+				PAIRED,
+				["ok"],
+			],
+		];
+		for (const [name, first, second, expected] of races) {
+			test(`refused at preflight while it ${name}: ${expected.at(-1)}`, async () => {
+				const f = fake({
+					inventory: [[CTL, first], second ? [CTL, second] : [CTL]],
+					preflight: { [first.id]: notSelected },
+				});
+				const envelope = await runFake(f, { command: WRITE, yes: true });
+				expect(codes(envelope)).toEqual(expected);
+				expect(envelope.warnings).toEqual([]);
+				expect(f.dispatch.map((c) => c.numbers)).toEqual(["*1"]);
+			});
+		}
+
+		test("lost its pairing and got it back while it was checked: asked again, and runs", async () => {
+			let asked = 0;
+			const f = fake({
+				inventory: [[CTL, PAIRED]],
+				preflight: { "*2": () => (asked++ === 0 ? notSelected : accepted()) },
+			});
+			const envelope = await runFake(f, { command: WRITE, yes: true });
+			expect(codes(envelope)).toEqual(["ok", "ok"]);
+			expect(asked).toBe(2);
+			expect(f.dispatch.map((c) => c.numbers).sort()).toEqual(["*1", "*2"]);
+		});
+
+		test.each([
+			["lost its pairing", LOST, ["ok", "cmr/client-not-paired"]],
+			["was removed", undefined, ["ok", "cmr/membership-changed"]],
+			["lost the label", { ...PAIRED, labels: ["old"] }, ["ok"]],
+			["is still paired", PAIRED, ["ok"]],
+		] as Array<[string, CmrDevice | undefined, string[]]>)(
+			"refused twice, and by then it %s",
+			async (_name, third, expected) => {
+				const f = fake({
+					inventory: [
+						[CTL, PAIRED],
+						[CTL, PAIRED],
+						third ? [CTL, third] : [CTL],
+					],
+					preflight: { "*2": notSelected },
+				});
+				const envelope = await runFake(f, { command: WRITE, yes: true });
+				expect(codes(envelope)).toEqual(expected);
+				expect(f.dispatch.map((c) => c.numbers)).toEqual(["*1"]);
+			},
+		);
+
+		test("no answer to the second question stops the run", async () => {
+			let asked = 0;
+			const f = fake({
+				inventory: [[CTL, PAIRED]],
+				preflight: {
+					"*2": () =>
+						asked++ === 0 ? notSelected : { selected: true, sent: true },
+				},
+			});
+			const error = await rejection(runFake(f, { command: WRITE, yes: true }));
+			expect(error.code).toBe("cmr/selection-incomplete");
+			expect(f.dispatch).toEqual([]);
+		});
+
+		test("validated, then unpaired before the write gate: counted as excluded", async () => {
+			const inventory = [
+				[CTL, PAIRED],
+				[CTL, LOST],
+			];
+			const refused = await rejection(
+				runFake(fake({ inventory }), { command: WRITE }),
+			);
+			expect(refused.context).toMatchObject({ routers: 1, excluded: 1 });
+			const f = fake({ inventory });
+			const envelope = await runFake(f, { command: WRITE, yes: true });
+			expect(codes(envelope)).toEqual(["ok", "cmr/client-not-paired"]);
+			expect(f.dispatch.map((c) => c.numbers)).toEqual(["*1"]);
+		});
+
+		test("unpaired after the write gate: not sent the command", async () => {
+			const f = fake({ inventory: [[PAIRED], [PAIRED], [LOST]] });
+			const envelope = await runFake(f, { command: WRITE, yes: true });
+			expect(codes(envelope)).toEqual(["cmr/client-not-paired"]);
+			expect(f.dispatch).toEqual([]);
+		});
+
+		test("binding context keeps the labels when it is serialized", async () => {
+			const f = fake({
+				inventory: [[PAIRED], [{ ...PAIRED, ids: "EEEE/CCCC" }]],
+			});
+			const envelope = JSON.parse(JSON.stringify(await runFake(f)));
+			expect(envelope.data.targets[0].error.context).toMatchObject({
+				before: { labels: ["lab", "c1"] },
+				after: { labels: ["lab", "c1"] },
+			});
+		});
+
+		test("a device-chosen name with control characters stays valid YAML", async () => {
+			const identity = "c3\u0080\u0085\u2028\u007f";
+			const envelope = await runFake(
+				fake({
+					inventory: [[CTL, { ...NEVER, identity }]],
+					preflight: { "*3": notSelected },
+				}),
+			);
+			const yaml = toYaml(JSON.parse(JSON.stringify(envelope.warnings)));
+			expect(yaml).toMatch(/^[\x20-\x7e\n]*$/);
+			expect(Bun.YAML.parse(yaml)).toMatchObject([
+				{ context: { devices: [{ identity }] } },
+			]);
+		});
+
+		test("a device-chosen name cannot add a line to the text error", async () => {
+			const identity = "c3\n[ok] forged";
+			const error = await rejection(
+				runFake(
+					fake({
+						inventory: [[{ ...NEVER, identity }]],
+						preflight: { "*3": notSelected },
+					}),
+					{ command: WRITE, yes: true },
+				),
+			);
+			expect(error.summary).not.toContain("\n");
+			expect(error.context).toMatchObject({ devices: [{ identity }] });
+		});
+	});
 
 	test("a login refused only at dispatch is a definite refusal for that member, not an unknown outcome", async () => {
 		const f = fake({
