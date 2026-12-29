@@ -22,8 +22,8 @@
  *     that path is a **soft smoke test** here (logged, never fails the suite)
  *     until grounded — see the README's Open questions.
  *
- * Covers `commands/btest/examples.md` 1–3. Multi-connection TCP (example 5) is a
- * follow-up (the server's parallel-stream fan-out is not built yet).
+ * Covers `commands/btest/examples.md` 1–3 and 5: the server refuses parallel
+ * TCP at RouterOS's default connection count of 20.
  */
 
 import { describe, expect, test } from "bun:test";
