@@ -625,6 +625,11 @@ export const errorCatalog: readonly ErrorCatalogEntry[] = [
 			"`settings get`/`set` received a token that is not a recognized CENTRS_*-shaped setting.",
 	},
 	{
+		code: "settings/unusable-file",
+		summary:
+			"`centrs.env` is a broken symlink or not a regular file, so `settings set`/`reset` cannot edit it. Nothing was written.",
+	},
+	{
 		code: "settings/unsafe-protocol-blocked",
 		summary:
 			"A cleartext protocol (e.g. ftp) was requested without the explicit ALLOW_UNSAFE_PROTOCOLS opt-in.",

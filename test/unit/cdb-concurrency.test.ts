@@ -895,17 +895,25 @@ describe("filesystems without hard links (#698)", () => {
 		"a dangling symlink at the CDB path is never replaced",
 		async () => {
 			const { dir, cdbFile } = await sandbox();
-			await symlink(join(dir, "missing.cdb"), cdbFile);
+			const plant = () => symlink(join(dir, "missing.cdb"), cdbFile);
 			const { spy } = failLink("EPERM");
 			try {
+				// It appears after the path was resolved: the publish check refuses it.
 				await expect(
 					writeWinBoxCdb(cdbFile, [record("ours.example")], {
 						expectedRevision: WINBOX_CDB_ABSENT_REVISION,
+						beforePublish: plant,
 					}),
 				).rejects.toMatchObject({ code: "EEXIST" });
 			} finally {
 				spy.mockRestore();
 			}
+			// It was there from the start: resolving the path refuses it.
+			await expect(
+				writeWinBoxCdb(cdbFile, [record("ours.example")], {
+					expectedRevision: WINBOX_CDB_ABSENT_REVISION,
+				}),
+			).rejects.toMatchObject({ code: "cdb/not-found" });
 			expect((await lstat(cdbFile)).isSymbolicLink()).toBe(true);
 			expect((await readdir(dir)).sort()).toEqual(["winbox.cdb"]);
 		},

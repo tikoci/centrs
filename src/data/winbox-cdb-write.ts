@@ -20,6 +20,13 @@
  * snapshot copies the existing on-disk bytes verbatim, so an encrypted CDB
  * stays encrypted across backup + write.
  *
+ * A `target` that is a symlink is followed first: the lock, backup, temp file
+ * and rename all use the real file, and the link stays a link. The link is read
+ * again under the lock and just before the publish, so one that was pointed at
+ * another file meanwhile fails `cdb/conflict` instead of updating the old file.
+ * That is best effort: a link moved between the last check and the rename is not
+ * noticed, and the write lands in the file it led to before.
+ *
  * Concurrency (#581): pass `expectedRevision` (the revision the records were
  * loaded from) and the whole backup → write → rename sequence runs under the
  * cross-process lock in `winbox-cdb-lock.ts`, after re-reading the file and
@@ -36,12 +43,15 @@ import {
 	lstat,
 	open,
 	readdir,
+	realpath,
 	rename,
 	stat,
 	unlink,
 } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, isAbsolute, join } from "node:path";
+import { CentrsError } from "../errors.ts";
 import { mkdirPrivate } from "./private-dir.ts";
+import { BrokenSymlinkError, resolveSymlinkTarget } from "./symlink-target.ts";
 import {
 	encodeOpenWinBoxCdb,
 	encryptWinBoxCdb,
@@ -109,7 +119,7 @@ export interface WriteWinBoxCdbOptions {
 }
 
 export interface WriteWinBoxCdbResult {
-	/** Absolute/target path that now holds the new bytes. */
+	/** The target path as the caller gave it, also when it is a symlink. */
 	path: string;
 	/** Number of record(s) serialized. */
 	recordCount: number;
@@ -137,10 +147,30 @@ function backupPrefix(target: string): string {
 
 /**
  * List backups newest first: timestamp order, then numeric collision suffix.
+ * For a symlinked CDB they are beside the real file. Backups that centrs made
+ * beside the link itself, before it followed links (#745), are not listed.
  */
 export async function listWinBoxCdbBackups(
-	target: string,
+	path: string,
 ): Promise<readonly string[]> {
+	let target: string;
+	try {
+		target = await resolveSymlinkTarget(path);
+	} catch (error) {
+		if (!(error instanceof BrokenSymlinkError) || error.code !== "ENOENT") {
+			return [];
+		}
+		// The CDB is gone, which is when its backups matter: look where the link
+		// says it was. `ENOENT` rules out a loop, so a chain of links ends. The
+		// path is joined as text: normalizing `a/../b` is wrong when `a` is a link.
+		const next = isAbsolute(error.linkTarget)
+			? error.linkTarget
+			: `${dirname(path)}/${error.linkTarget}`;
+		const dir = await realpath(dirname(next)).catch(() => undefined);
+		return dir === undefined
+			? []
+			: listWinBoxCdbBackups(join(dir, basename(next)));
+	}
 	const dir = dirname(target);
 	const prefix = backupPrefix(target);
 	let names: string[];
@@ -178,33 +208,92 @@ async function pathExists(path: string): Promise<boolean> {
 }
 
 /**
- * Write `records` to `target` atomically, snapshotting and pruning backups.
+ * Write `records` to `path` atomically, snapshotting and pruning backups.
  *
  * The records are serialized with {@link encodeOpenWinBoxCdb}; pass the full
  * record set (including untouched records) so the whole file is rewritten.
  */
 export async function writeWinBoxCdb(
-	target: string,
+	path: string,
 	records: readonly WinBoxCdbRecord[],
 	options: WriteWinBoxCdbOptions = {},
 ): Promise<WriteWinBoxCdbResult> {
+	// Resolved before the lock, so writers that reach one CDB through a link and
+	// through its real path take the same lock.
+	const target = await resolveCdbTarget(path);
+	const written = await writeResolved(path, target, records, options);
+	return { ...written, path };
+}
+
+/**
+ * The real file behind a CDB path. A symlink that leads to no file is
+ * `cdb/not-found`, naming the link: `devices init` cannot help there.
+ */
+export async function resolveCdbTarget(path: string): Promise<string> {
+	try {
+		return await resolveSymlinkTarget(path);
+	} catch (cause) {
+		if (!(cause instanceof BrokenSymlinkError)) throw cause;
+		throw new CentrsError({
+			code: "cdb/not-found",
+			summary: `The CDB path leads to no file: ${cause.message}.`,
+			remediation:
+				"Restore or mount what the symlink points to, or correct the link. centrs never replaces a link or creates the file behind it.",
+			context: { cdbFile: path, linkTarget: cause.linkTarget },
+			cause,
+		});
+	}
+}
+
+/** Refuse a write when `path` no longer leads to the file being written. */
+async function assertSameTarget(path: string, target: string): Promise<void> {
+	let current: string;
+	let cause: unknown;
+	try {
+		current = await resolveSymlinkTarget(path);
+		if (current === target) return;
+	} catch (error) {
+		if (!(error instanceof BrokenSymlinkError)) throw error;
+		current = error.linkTarget;
+		cause = error;
+	}
+	throw new CentrsError({
+		code: "cdb/conflict",
+		summary: `The CDB at ${path} now leads to a different file; this write was refused.`,
+		remediation:
+			"Check where the path leads, then reload the CDB and re-apply the change.",
+		context: { cdbFile: path, expectedTarget: target, currentTarget: current },
+		cause,
+	});
+}
+
+/** Write to the real file, under the lock when a revision is given. */
+async function writeResolved(
+	path: string,
+	target: string,
+	records: readonly WinBoxCdbRecord[],
+	options: WriteWinBoxCdbOptions,
+): Promise<WriteWinBoxCdbResult> {
 	const expected = options.expectedRevision;
 	if (expected === undefined) {
-		return writeUnlocked(target, records, options);
+		return writeUnlocked(path, target, records, options);
 	}
 	await mkdirPrivate(dirname(target));
 	return withWinBoxCdbLock(
 		target,
 		async () => {
-			await assertWinBoxCdbRevision(target, expected);
-			return writeUnlocked(target, records, options);
+			await assertSameTarget(path, target);
+			await assertWinBoxCdbRevision(target, expected, path);
+			return writeUnlocked(path, target, records, options);
 		},
 		options.lock,
+		path,
 	);
 }
 
 /** Serialize, back up, and replace a CDB after the caller establishes exclusivity. */
 async function writeUnlocked(
+	path: string,
 	target: string,
 	records: readonly WinBoxCdbRecord[],
 	options: WriteWinBoxCdbOptions,
@@ -289,7 +378,7 @@ async function writeUnlocked(
 			// created after the revision check, possibly with plaintext over an
 			// encrypted file. A collision becomes `cdb/conflict`, and a retrying
 			// caller reloads the new file and its encryption (#697 review).
-			if (await publishNew(tempPath, target, options.platform)) {
+			if (await publishNew(tempPath, target, path, options.platform)) {
 				// Linked: drop the temp name, which holds the same bytes,
 				// credentials included. A failure here must not report the write
 				// as failed (a caller would retry a committed write), but Windows
@@ -301,7 +390,9 @@ async function writeUnlocked(
 				}
 			}
 		} else {
-			await renameReplacing(tempPath, target, options.platform);
+			await renameReplacing(tempPath, target, options.platform, () =>
+				assertSameTarget(path, target),
+			);
 		}
 	} catch (error) {
 		await unlink(tempPath).catch(() => undefined);
@@ -402,6 +493,7 @@ async function renameReplacing(
 async function publishNew(
 	tempPath: string,
 	target: string,
+	shownPath: string,
 	platform: NodeJS.Platform | undefined,
 ): Promise<boolean> {
 	try {
@@ -409,7 +501,7 @@ async function publishNew(
 		return true;
 	} catch (error) {
 		if (errorCode(error) === "EEXIST") {
-			await refuseExisting(target, error);
+			await refuseExisting(target, shownPath, error);
 		}
 		if (!isHardLinkUnsupported(error)) {
 			throw error;
@@ -419,6 +511,7 @@ async function publishNew(
 		if (await entryExists(target)) {
 			await refuseExisting(
 				target,
+				shownPath,
 				Object.assign(
 					new Error(`EEXIST: file already exists, rename -> '${target}'`),
 					{ code: "EEXIST" },
@@ -434,8 +527,12 @@ async function publishNew(
  * is `cdb/conflict`; anything else that is not a readable file (a dangling
  * symlink, say) throws `cause`, the EEXIST that found it.
  */
-async function refuseExisting(target: string, cause: unknown): Promise<never> {
-	await assertWinBoxCdbRevision(target, WINBOX_CDB_ABSENT_REVISION);
+async function refuseExisting(
+	target: string,
+	shownPath: string,
+	cause: unknown,
+): Promise<never> {
+	await assertWinBoxCdbRevision(target, WINBOX_CDB_ABSENT_REVISION, shownPath);
 	throw cause;
 }
 
