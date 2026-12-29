@@ -212,6 +212,18 @@ has no `result`. Its device stage is `skipped` with
 `reason: "not reached: transport/auth-failed"`, because RouterOS answered 401
 before `/console/inspect` could give a verdict.
 
+### 16f. An `/execute` script that prints and then fails is a failure (#743)
+
+```bash
+centrs api $R execute -X POST -f script=':put before; :error boom' --username $U --password $P --yes
+```
+
+Envelope: `ok: false`, `error.code=routeros/command-failed`, with all of the
+output in `error.context.detail`. A failed `/import … verbose=yes` is one too, and
+`/log/print` right after a failure stays `ok: true`. The rules are those of
+`centrs execute` ([R5 to R7](../execute/examples.md)), and the native API gives the
+same results.
+
 ### 17. `--via rest-api --stream` is rejected
 
 ```bash

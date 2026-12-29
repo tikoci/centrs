@@ -7,8 +7,22 @@ string in `context.detail`.
 ## Typical RouterOS strings
 
 - `failure: <msg>` (for example, `failure: already have such entry`)
+- `<msg> (<command>; line N)`: a script stopped at that command (for example,
+  `boom (:error; line 1)`, or `Cannot open import file, file does not exist
+  (:import; line 1)`)
+- `Script Error: <msg>`: a line of an `/import` file failed. With `verbose=yes`
+  there is no location, and the `#line N` echo above it shows which line it was
 
 ## Fix
 
 Inspect the RouterOS failure message, then adjust the path, attributes, or
 request shape accordingly.
+
+If a script stopped partway, the statements before the failing one have already
+run. Check their effect before you run the script again.
+
+Over `rest-api` and `native-api`, a script that catches an error and prints it
+last (`:onerror e in={…} do={:put $e}`) returns the same text as one that failed,
+so it gets this error too. So does an `/import verbose=yes` file that prints
+`Script Error:` last. Print something else last to show that it succeeded; in an
+imported file, do that on a later line of the file.

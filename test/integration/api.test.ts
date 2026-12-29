@@ -396,6 +396,60 @@ describeFast("api against CHR (rest-api)", () => {
 				"rest-api",
 			);
 
+			// 16f (#743). A script that prints and then fails is a failure on both
+			// transports; reading the log it was written to is not.
+			expectApiSuccess(
+				await apiEnvelope({
+					...base,
+					endpoint: "execute",
+					method: "POST",
+					fields: {
+						script:
+							'/file/add name=i743-api.rsc contents=":put hi; :error boom"',
+					},
+					yes: true,
+				}),
+				"rest-api",
+			);
+			for (const via of ["rest-api", "native-api"] as const) {
+				const run = (command: string) =>
+					apiEnvelope({
+						...base,
+						...(via === "native-api"
+							? { targetInput: "127.0.0.1", port: chr.ports.api }
+							: {}),
+						via,
+						endpoint: "execute",
+						method: "POST",
+						fields: { script: command },
+						yes: true,
+					});
+				for (const [command, detail] of [
+					[":put before; :error boom", "before\r\nboom (:error; line 1)"],
+					[
+						"/import i743-api.rsc verbose=yes",
+						"#line 1\r\n:put hi; :error boom\r\nhi\r\nScript Error: boom",
+					],
+					[
+						'/log/print; :error "12:00:00 script,error backup failed"',
+						expect.stringMatching(
+							/\r\n12:00:00 script,error backup failed \(:error; line 1\)$/,
+						),
+					],
+				] as const) {
+					const failed = expectApiFailure(
+						await run(command),
+						"routeros/command-failed",
+					);
+					expect(failed.error.context?.["detail"], command).toEqual(detail);
+				}
+				const log = expectApiSuccess(
+					await run('/log/print where message~":error; line 1"'),
+					via,
+				);
+				expect(String(log.data)).toMatch(/\(:error; line 1\)$/);
+			}
+
 			// 16b. The /execute script is gated offline, and the gate opens no
 			// connection — an unreachable port still yields the syntax rejection
 			// rather than a `transport/*` code. Before GH#354 this surface ran no
@@ -570,7 +624,15 @@ describeFast("api against CHR (rest-api)", () => {
 				quickChrName: chr.name,
 				requestedChannel: started.requestedChannel,
 				requestedVersion: started.requestedVersion,
-				exampleIds: [...exampleIds(21), "16b", "16c", "16d", "16e", "23"],
+				exampleIds: [
+					...exampleIds(21),
+					"16b",
+					"16c",
+					"16d",
+					"16e",
+					"16f",
+					"23",
+				],
 			});
 		} finally {
 			await chr.destroy();

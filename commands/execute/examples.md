@@ -790,6 +790,41 @@ them, stays ordinary output.
 `test/integration/routeros-error-classes.test.ts` runs all four on both
 transports.
 
+### R5. A script that prints and then fails is a failure (#743)
+
+```bash
+centrs execute $R ':put before; :error boom' --via rest-api --username $U --password $P --yes --json
+```
+
+Envelope: `ok: false`, `error.code=routeros/command-failed`, exit `1`, with all of
+the output in `error.context.detail`: `before\r\nboom (:error; line 1)`. A message
+RouterOS wrote keeps its own code: an address on an unknown interface is
+`routeros/invalid-value`. `:put before; :put "boom"` and an error the script
+catches without printing it stay `ok: true`.
+
+### R6. A failed `/import verbose=yes` has no location (#743)
+
+```bash
+centrs execute $R '/import setup.rsc verbose=yes' --via rest-api --username $U --password $P --yes --json
+```
+
+When a line of the file fails, the output ends with `Script Error: …` under the
+`#line N` echo of that line. Envelope: `ok: false`, with
+`error.code=routeros/command-failed` for the file's own `:error`, whatever its
+words, and `routeros/invalid-value` for a value RouterOS refused.
+
+### R7. Reading the log after a failure is a success (#743)
+
+```bash
+centrs execute $R '/log/print where message~":error; line 1"' --via rest-api --username $U --password $P --json
+```
+
+Envelope: `ok: true`, although the output ends with
+`script,error … boom (:error; line 1)`: RouterOS logs a failed script with the
+location it returns.
+
+`test/integration/execute.test.ts` runs R5 to R7 on both transports.
+
 ## Target selection (fan-out)
 
 These exercise the shared target-selection grammar

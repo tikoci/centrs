@@ -1018,6 +1018,148 @@ describeFast("execute against CHR", () => {
 	}, 120_000);
 });
 
+describeFast("a script that fails after printing (R5 to R7, #743)", () => {
+	// RouterOS reports these in the returned text only.
+	test("a script that fails after printing is a failure on both transports", async () => {
+		const started = await startIntegrationChr({}, { reuse: true });
+		const auth = splitQuickChrAuth(
+			readEnv(started.env, "QUICKCHR_AUTH") ?? "admin:",
+		);
+		const bare = {
+			targetInput: started.chr.restUrl,
+			username: auth.username,
+			password: auth.password,
+			yes: true,
+		};
+		const run = (via: "rest-api" | "native-api", command: string) =>
+			executeEnvelope(
+				via === "rest-api"
+					? { ...bare, via, command }
+					: {
+							...bare,
+							via,
+							targetInput: "127.0.0.1",
+							port: started.chr.ports.api,
+							command,
+						},
+			);
+		try {
+			for (const [name, source] of [
+				["i743-empty.rsc", ':put hi; :error \\"\\"'],
+				["i743-multi.rsc", ':error \\"a\\\\nb\\"'],
+				["i743-own.rsc", ':error \\"no such item\\"'],
+				[
+					"i743-ros.rsc",
+					"/ip/address/add address=192.0.2.1/24 interface=nosuch",
+				],
+			] as const) {
+				expectExecuteSuccess(
+					await run("rest-api", `/file/add name=${name} contents="${source}"`),
+					"rest-api",
+				);
+			}
+			for (const via of ["rest-api", "native-api"] as const) {
+				for (const [command, code, detail] of [
+					[
+						":put before; :error boom",
+						"routeros/command-failed",
+						"before\r\nboom (:error; line 1)",
+					],
+					[
+						':put before; :error "a\\nb"',
+						"routeros/command-failed",
+						"before\r\na\nb (:error; line 1)",
+					],
+					[
+						':put before; :error ""',
+						"routeros/command-failed",
+						"before\r\n (:error; line 1)",
+					],
+					[
+						":put before; /ip/address/add address=192.0.2.1/24 interface=nosuch",
+						"routeros/invalid-value",
+						"before\r\ninput does not match any value of interface (/ip/address/add (interface); line 1)",
+					],
+					// Starts like a log entry, and names a closed session.
+					[
+						':error "12:34:56 probe: session closed"',
+						"routeros/command-failed",
+						"12:34:56 probe: session closed (:error; line 1)",
+					],
+					[
+						"/import nosuch.rsc",
+						"routeros/command-failed",
+						"Cannot open import file, file does not exist (:import; line 1)",
+					],
+					// The message copies a log entry, but the script reads no log.
+					[
+						':put before; :error "12:00:00 script,error backup failed"',
+						"routeros/command-failed",
+						"before\r\n12:00:00 script,error backup failed (:error; line 1)",
+					],
+					// A verbose import gives no location, only its echo of the line.
+					[
+						"/import i743-empty.rsc verbose=yes",
+						"routeros/command-failed",
+						'#line 1\r\n:put hi; :error ""\r\nhi\r\nScript Error: ',
+					],
+					[
+						"/import i743-multi.rsc verbose=yes",
+						"routeros/command-failed",
+						'#line 1\r\n:error "a\\nb"\r\nScript Error: a\nb',
+					],
+					[
+						"/import i743-own.rsc verbose=yes",
+						"routeros/command-failed",
+						'#line 1\r\n:error "no such item"\r\nScript Error: no such item',
+					],
+					[
+						"/import i743-ros.rsc verbose=yes",
+						"routeros/invalid-value",
+						"#line 1\r\n/ip/address/add address=192.0.2.1/24 interface=nosuch\r\nScript Error: input does not match any value of interface",
+					],
+				] as const) {
+					const failed = expectExecuteFailure(
+						await run(via, command),
+						via,
+						code,
+					);
+					expect(failed.error.context?.["detail"], command).toBe(detail);
+				}
+				for (const [command, ret] of [
+					[':put before; :put "boom"', "before\r\nboom"],
+					[":put before; :return 5", "before\r\n5"],
+					[":do {:error boom} on-error={:put caught}", "caught"],
+				] as const) {
+					const ok = expectExecuteSuccess(await run(via, command), via);
+					expect((ok.data as Record<string, unknown>)["ret"]).toBe(ret);
+				}
+				// The failures above are in the log with the same location text, so
+				// reading them must not look like another failure.
+				const log = expectExecuteSuccess(
+					await run(via, '/log/print where message~":error; line 1"'),
+					via,
+				);
+				expect(String((log.data as Record<string, unknown>)["ret"])).toMatch(
+					/\(:error; line 1\)$/,
+				);
+				await recordIntegrationEvidence({
+					quickChrName: started.chr.name,
+					routerosVersion: started.chr.state.version,
+					requestedChannel: started.requestedChannel,
+					requestedVersion: started.requestedVersion,
+					suite: "a script that fails after printing",
+					command: "execute",
+					protocol: via,
+					exampleIds: ["R5", "R6", "R7"],
+				});
+			}
+		} finally {
+			await started.chr.destroy();
+		}
+	}, 240_000);
+});
+
 describeFast("RouterOS drops a long /execute script's reply (R3, #639)", () => {
 	test("native-api: action timed out past ~60 s; a write carries write-outcome-unknown", async () => {
 		const started = await startIntegrationChr({}, { reuse: true });

@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+	mapRouterOsDiagnostic,
 	mapRouterOsError,
 	mapRouterOsResultError,
 	parseRouterOsPosition,
@@ -374,6 +375,270 @@ describe("mapRouterOsResultError", () => {
 			"before\r\nsyntax error (line 1 column 8)\r\nafter",
 		]) {
 			expect(mapRouterOsResultError(raw), raw).toBeUndefined();
+		}
+	});
+
+	// #743: shapes recorded from `/execute as-string` on CHR 7.25.3 and
+	// 7.26rc4, the same on both transports.
+	test.each([
+		["before\r\nboom (:error; line 1)", "routeros/command-failed", "boom"],
+		["before\r\na\nb (:error; line 1)", "routeros/command-failed", "b"],
+		["(:error; line 1)", "routeros/command-failed", ""],
+		["before\r\n (:error; line 1)", "routeros/command-failed", ""],
+		[
+			"before\r\ninput does not match any value of interface (/ip/address/add (interface); line 1)",
+			"routeros/invalid-value",
+			undefined,
+		],
+		[
+			"Cannot open import file, file does not exist (:import; line 1)",
+			"routeros/command-failed",
+			"Cannot open import file, file does not exist",
+		],
+		[
+			"before\r\ninvalid time value for argument delay-time (:delay (delay-time); line 1)",
+			"routeros/command-failed",
+			"invalid time value for argument delay-time",
+		],
+		[
+			"before\r\nScript Error: input does not match any value of interface (/ip/address/add (interface); line 2) (:import; line 1)",
+			"routeros/invalid-value",
+			undefined,
+		],
+		[
+			"#line 1\r\n:error boom\r\nScript Error: boom",
+			"routeros/command-failed",
+			"boom",
+		],
+		[
+			'#line 1\r\n:put hi\r\nhi\r\n#line 2\r\n:error ""\r\nScript Error: ',
+			"routeros/command-failed",
+			"",
+		],
+		[
+			'#line 1\r\n:put hi\r\nhi\r\n#line 2\r\n:error "a\\r\\nb"\r\nScript Error: a\r\nb',
+			"routeros/command-failed",
+			"a\r\nb",
+		],
+		// The words are the script's own here, and RouterOS's in the next two.
+		[
+			'#line 1\r\n:error "no such item"\r\nScript Error: no such item',
+			"routeros/command-failed",
+			"no such item",
+		],
+		[
+			"#line 1\r\n/ip/address/add address=192.0.2.1/24 interface=nosuch\r\nScript Error: input does not match any value of interface",
+			"routeros/invalid-value",
+			undefined,
+		],
+		[
+			"#line 1\r\n/import p-ros.rsc\r\nScript Error: input does not match any value of interface (/ip/address/add (interface); line 1)",
+			"routeros/invalid-value",
+			undefined,
+		],
+		// A location inside the script's own message is not RouterOS's.
+		[
+			'#line 1\r\n:error "no such item (/file/get; line 1)"\r\nScript Error: no such item (/file/get; line 1)',
+			"routeros/command-failed",
+			"no such item (/file/get; line 1)",
+		],
+		// The rule reads the message without the locations around it.
+		[
+			"before\r\nScript Error: failure: disk full (/file/set; line 2) (:import; line 1)",
+			"routeros/command-failed",
+			"disk full",
+		],
+		// The quoted `:error` is text, so the message is RouterOS's.
+		[
+			'#line 1\r\n:put ":error"; /ip/address/add address=192.0.2.1/24 interface=nosuch\r\nScript Error: input does not match any value of interface',
+			"routeros/invalid-value",
+			undefined,
+		],
+		// Only an import puts these words before the message.
+		[
+			"Script Error: boom (:error; line 1)",
+			"routeros/command-failed",
+			"Script Error: boom",
+		],
+		[
+			"Script Error: (:error; line 1)",
+			"routeros/command-failed",
+			"Script Error:",
+		],
+		[
+			"Script Error: Script Error: boom (:error; line 2) (:import; line 1)",
+			"routeros/command-failed",
+			"Script Error: boom",
+		],
+		// Raised again with `:error $e`: the last command decides.
+		[
+			"input does not match any value of interface (/ip/address/add (interface); line 1) (:error; line 1)",
+			"routeros/command-failed",
+			"input does not match any value of interface (/ip/address/add (interface); line 1)",
+		],
+		// Printed by a line that succeeded, but nothing in the reply says so.
+		[
+			'#line 1\r\n:put "Script Error: healthy"\r\nScript Error: healthy',
+			"routeros/command-failed",
+			"healthy",
+		],
+		// A caught error the script prints is the same text, so it is a failure.
+		["before\r\ninner (:error; line 1)", "routeros/command-failed", "inner"],
+	] as const)(
+		"a run-time location ends a failed script: %j",
+		(raw, code, failure) => {
+			for (const transport of ["rest-api", "native-api"] as const) {
+				const error = mapRouterOsResultError(raw, { transport });
+				expect(error?.code).toBe(code);
+				expect(ctx(error as CentrsError).detail).toBe(raw);
+				expect(ctx(error as CentrsError)["failure"]).toBe(failure);
+			}
+		},
+	);
+
+	// The words of an `:error` are the script's own, and one may start with a time.
+	test.each([
+		"12:34:56 health-check could not reach gateway",
+		"2026-12-29 01:11:02 backup failed",
+		"uplink probe: session closed by upstream",
+		"session closed by peer",
+		"no such item in the price list",
+		"failure: not enough permissions (9)",
+	])("an :error message picks no other code: %s", (message) => {
+		for (const raw of [
+			`${message} (:error; line 1)`,
+			`before\r\n${message} (:error; line 2)`,
+			`before\r\nScript Error: ${message} (:error; line 2) (:import; line 1)`,
+		]) {
+			const error = mapRouterOsResultError(raw, { transport: "rest-api" });
+			expect(error?.code, raw).toBe("routeros/command-failed");
+			expect(error?.summary, raw).toContain(message);
+		}
+	});
+
+	test("a command's own closed session is not the management session", () => {
+		const error = mapRouterOsResultError(
+			"before\r\nfailure: session closed (/tool/fetch; line 1)",
+			{ transport: "native-api" },
+		);
+		expect(error?.code).toBe("routeros/command-failed");
+	});
+
+	test("an error without a message does not name earlier output (#743)", () => {
+		const error = mapRouterOsResultError("before\r\n (:error; line 1)", {
+			transport: "rest-api",
+		});
+		expect(error?.summary).not.toContain("before");
+		expect(error?.summary).toContain("(:error; line 1)");
+	});
+
+	test("a syntax error in an imported file keeps its position", () => {
+		const error = mapRouterOsResultError(
+			"hi\r\nScript Error: bad command name nosuch (line 2 column 2) (:import; line 1)",
+			{ transport: "rest-api" },
+		);
+		expect(error?.position).toEqual({ line: 2, column: 2 });
+	});
+
+	test("the message may end on the line before the location", () => {
+		const raw = "boom\r\n (:error; line 1)";
+		for (const transport of ["ssh", "mac-telnet"] as const) {
+			const error = mapRouterOsDiagnostic(raw, raw, { transport });
+			expect(error.code).toBe("routeros/command-failed");
+			expect(ctx(error)["failure"]).toBe("boom");
+		}
+	});
+
+	test.each([
+		["spaces", `x${" ".repeat(200_000)}y`],
+		["locations", `boom${" (:import; line 1)".repeat(20_000)}`],
+		["locations, then text", `boom${" (:import; line 1)".repeat(20_000)}y`],
+		[
+			"spaces in an import's message",
+			`#line 1\n/import a.rsc\nScript Error: failure:${" ".repeat(50_000)}a\nb`,
+		],
+		["import echoes", "#line 1\n:put a\n".repeat(20_000)],
+	])("many %s are classified in linear time", (_name, raw) => {
+		const start = performance.now();
+		mapRouterOsResultError(raw, { transport: "rest-api" });
+		expect(performance.now() - start).toBeLessThan(1_000);
+	});
+
+	test("a script with an unclosed string is read in linear time", () => {
+		const start = performance.now();
+		// Bun gives up early on a longer script and remembers a repeated one;
+		// both hide a slow match.
+		for (let run = 0; run < 8; run++) {
+			mapRouterOsResultError("boom (:error; line 1)", {
+				transport: "rest-api",
+				script: `:put "${'\\"'.repeat(10_000 + run)}\\`,
+			});
+		}
+		expect(performance.now() - start).toBeLessThan(1_000);
+	});
+
+	test("the location alone proves nothing over ssh or mac-telnet (#743)", () => {
+		for (const transport of ["ssh", "mac-telnet"] as const) {
+			expect(
+				mapRouterOsResultError("before\r\ninner (:error; line 1)", {
+					transport,
+				}),
+			).toBeUndefined();
+		}
+	});
+
+	// RouterOS logs a failed script with the same location, so `/log/print`
+	// after a failure ends like one (CHR 7.25.3, 7.26rc4).
+	const LOG_READ =
+		" 2026-12-29 01:11:02 script,error executing script\r\n 2026-12-29 01:11:02 script,error,debug (api:admin@::) Script Error: boom (:error; line 2) (:import; line 1)";
+	test.each([
+		"/log/print",
+		"/log print",
+		"/log\nprint",
+		":put 1; /log { print }",
+		"/log/print; # done",
+		"/log/print # all of it",
+		'/log/print \\\n    where topics~"error"',
+		"/log/print \\\r\n where message~x",
+		':foreach t in={"a"} do={ /log/print where topics~"error; x" };\n',
+		"log print",
+	])("a script that reads the log may end like a failure: %j", (script) => {
+		for (const transport of ["rest-api", "native-api"] as const) {
+			expect(
+				mapRouterOsResultError(LOG_READ, { transport, script }),
+			).toBeUndefined();
+		}
+	});
+
+	test.each([
+		':put before; :error "12:00:00 script,error backup failed"',
+		':log error "x"; :error "12:00:00 script,error backup failed"',
+		'/import log.rsc; :put before; :error "12:00:00 script,error backup failed"',
+		':put "/log print"; :error "12:00:00 script,error backup failed"',
+		'# /log print\n:error "12:00:00 script,error backup failed"',
+		"/system/script/run log",
+		'/log/print \\\n; :error "12:00:00 script,error backup failed"',
+		'/log/print; :error "12:00:00 script,error backup failed"',
+		'/log/print\n:error "12:00:00 script,error backup failed"',
+		':do { /log/print; :error "12:00:00 script,error backup failed" }',
+		undefined,
+	])("an :error message shaped like a log entry is a failure: %j", (script) => {
+		const error = mapRouterOsResultError(
+			"before\r\n12:00:00 script,error backup failed (:error; line 1)",
+			{ transport: "rest-api", ...(script ? { script } : {}) },
+		);
+		expect(error?.code).toBe("routeros/command-failed");
+	});
+
+	test.each([
+		"Script Error: 0 failures in the last hour",
+		'#line 1\r\n:put "Script Error: fake"; :put ok\r\nScript Error: fake\r\nok',
+		"before\r\nboom\r\n5",
+		"before\r\ncaught",
+		"before\r\nx (y; line 1)",
+	])("ordinary output stays a success: %j", (raw) => {
+		for (const transport of ["rest-api", "native-api"] as const) {
+			expect(mapRouterOsResultError(raw, { transport })).toBeUndefined();
 		}
 	});
 
