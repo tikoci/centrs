@@ -227,6 +227,74 @@ describe.skipIf(process.platform === "win32")("a symlinked CDB (#745)", () => {
 		]);
 	});
 
+	test("a link left dangling during the write is a conflict too", async () => {
+		const { link, real } = await linkedCdb();
+		const cdb = await loadCdb({ cdbFile: link, env: HERMETIC_ENV });
+		const before = await readFile(real);
+		await expect(
+			writeWinBoxCdb(link, [], {
+				expectedRevision: cdb.revision,
+				skipBackup: true,
+				beforePublish: async () => {
+					await unlink(link);
+					await symlink("missing.cdb", link);
+				},
+			}),
+		).rejects.toMatchObject({
+			code: "cdb/conflict",
+			context: { cdbFile: link, currentTarget: "missing.cdb" },
+		});
+		expect(await readFile(real)).toEqual(before);
+	});
+
+	test("conflict and lock errors name the path the caller gave", async () => {
+		const { link, real } = await linkedCdb();
+		const stale = await loadCdb({ cdbFile: link, env: HERMETIC_ENV });
+		await addDevice({ cdb: stale, target: "192.0.2.1", user: "a" });
+		const add = (timeoutMs?: number) =>
+			addDevice({
+				cdb: stale,
+				target: "192.0.2.2",
+				user: "a",
+				writeOptions: { lock: { timeoutMs } },
+			}).catch((cause) => cause as CentrsError);
+		const conflict = await add();
+		expect(conflict).toMatchObject({
+			code: "cdb/conflict",
+			context: { cdbFile: link },
+		});
+		const locked = await withWinBoxCdbLock(real, () => add(50));
+		expect(locked).toMatchObject({
+			code: "cdb/locked",
+			context: { cdbFile: link, lockFile: winBoxCdbLockPath(real) },
+		});
+	});
+
+	test("backups are still listed when the real file is gone", async () => {
+		const { home, link, real } = await linkedCdb();
+		await addDevice({
+			cdb: await loadCdb({ cdbFile: link, env: HERMETIC_ENV }),
+			target: "192.0.2.1",
+			user: "a",
+		});
+		const outer = join(home, "outer.cdb");
+		await symlink("winbox.cdb", outer);
+		const backups = await listWinBoxCdbBackups(real);
+		expect(backups).toHaveLength(1);
+		await unlink(real);
+		expect(await listWinBoxCdbBackups(link)).toEqual(backups);
+		expect(await listWinBoxCdbBackups(outer)).toEqual(backups);
+	});
+
+	test("a link through a regular file is broken too", async () => {
+		const { home, real } = await linkedCdb();
+		const link = join(home, "through.cdb");
+		await symlink(join(real, "child"), link);
+		await expect(
+			writeWinBoxCdb(link, [], { skipBackup: true }),
+		).rejects.toMatchObject({ code: "cdb/not-found" });
+	});
+
 	test("a broken link names the link and never suggests init", async () => {
 		const { link, real } = await linkedCdb();
 		await unlink(real);
@@ -304,22 +372,45 @@ describe.skipIf(process.platform === "win32")(
 			expect(await isLink(link)).toBe(true);
 		});
 
-		// Missing file, a link to itself, and a directory.
-		test.each(["missing.env", join("tikoci", "centrs.env"), "tikoci"])(
-			"set and reset refuse a link to %s",
-			async (target) => {
-				const { link, env } = await linkedSettings(target);
-				for (const attempt of [
-					() => settingsSet({ attr: "format", value: "json", env }),
-					() => settingsReset({ attr: "format", env }),
-					() => settingsReset({ env }),
-				]) {
-					await expect(attempt()).rejects.toMatchObject({
-						code: "settings/unusable-file",
-					});
-				}
-				expect(await isLink(link)).toBe(true);
-			},
-		);
+		test("a read-only file can be edited, and its backup stays private", async () => {
+			const { base, env } = await linkedSettings("real.env");
+			const real = join(base, "real.env");
+			await Bun.write(real, "CENTRS_VIA=ssh\n");
+			await Bun.write(`${real}.bak`, "old");
+			await chmod(real, 0o400);
+			await chmod(`${real}.bak`, 0o400);
+			await settingsSet({ attr: "format", value: "json", env });
+			await settingsReset({ attr: "format", env });
+			expect(await readFile(real, "utf8")).toBe("CENTRS_VIA=ssh\n");
+			expect(await readFile(`${real}.bak`, "utf8")).toContain("FORMAT=json");
+			expect(await modeOf(real)).toBe(0o400);
+			expect(await modeOf(`${real}.bak`)).toBe(0o400);
+			expect((await readdir(base)).sort()).toEqual([
+				"real.env",
+				"real.env.bak",
+				"tikoci",
+			]);
+		});
+
+		// Missing file, a path through a file, a link to itself, and a directory.
+		test.each([
+			"missing.env",
+			join("real.env", "child"),
+			join("tikoci", "centrs.env"),
+			"tikoci",
+		])("set and reset refuse a link to %s", async (target) => {
+			const { base, link, env } = await linkedSettings(target);
+			await Bun.write(join(base, "real.env"), "");
+			for (const attempt of [
+				() => settingsSet({ attr: "format", value: "json", env }),
+				() => settingsReset({ attr: "format", env }),
+				() => settingsReset({ env }),
+			]) {
+				await expect(attempt()).rejects.toMatchObject({
+					code: "settings/unusable-file",
+				});
+			}
+			expect(await isLink(link)).toBe(true);
+		});
 	},
 );

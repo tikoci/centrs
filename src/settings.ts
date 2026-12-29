@@ -12,7 +12,7 @@
  * `loadEnvFileDefaults`); inspecting/editing the file is this command's job.
  */
 
-import { chmod, copyFile, open, rename, stat, unlink } from "node:fs/promises";
+import { copyFile, open, rename, stat, unlink } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import type {
 	CentrsEnvelope,
@@ -559,12 +559,7 @@ async function writeSettingsFileLines(
 	const current = await statIfPresent(path);
 	const mode = current === undefined ? undefined : Number(current.mode) & 0o777;
 	if (mode !== undefined) {
-		const backup = `${path}.bak`;
-		// `copyFile` keeps the mode of a backup that is already there, so narrow
-		// an older, wider one before it holds these lines.
-		await chmod(backup, mode).catch(() => undefined);
-		await copyFile(path, backup);
-		await setModeIfAllowed(backup, mode);
+		await replaceBackup(path, `${path}.bak`, mode);
 	}
 	const content = lines.length > 0 ? `${lines.join("\n")}\n` : "";
 	const tempPath = join(
@@ -584,6 +579,27 @@ async function writeSettingsFileLines(
 		throw error;
 	}
 	await syncDirectory(dir);
+}
+
+/**
+ * Copy `path` to a fresh file and rename that over the old backup. Copying onto
+ * the old one would keep its mode, which can be wider, and would fail when it is
+ * read-only.
+ */
+async function replaceBackup(
+	path: string,
+	backup: string,
+	mode: number,
+): Promise<void> {
+	const staged = `${backup}.tmp.${process.pid}.${Date.now().toString(36)}`;
+	try {
+		await copyFile(path, staged);
+		await setModeIfAllowed(staged, mode);
+		await rename(staged, backup);
+	} catch (error) {
+		await unlink(staged).catch(() => undefined);
+		throw error;
+	}
 }
 
 /** Best-effort directory fsync so the rename is durable across a crash. */

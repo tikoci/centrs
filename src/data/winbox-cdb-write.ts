@@ -24,6 +24,8 @@
  * and rename all use the real file, and the link stays a link. The link is read
  * again under the lock and just before the publish, so one that was pointed at
  * another file meanwhile fails `cdb/conflict` instead of updating the old file.
+ * That is best effort: a link moved between the last check and the rename is not
+ * noticed, and the write lands in the file it led to before.
  *
  * Concurrency (#581): pass `expectedRevision` (the revision the records were
  * loaded from) and the whole backup → write → rename sequence runs under the
@@ -41,11 +43,12 @@ import {
 	lstat,
 	open,
 	readdir,
+	realpath,
 	rename,
 	stat,
 	unlink,
 } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { CentrsError } from "../errors.ts";
 import { mkdirPrivate } from "./private-dir.ts";
 import { BrokenSymlinkError, resolveSymlinkTarget } from "./symlink-target.ts";
@@ -153,8 +156,16 @@ export async function listWinBoxCdbBackups(
 	let target: string;
 	try {
 		target = await resolveSymlinkTarget(path);
-	} catch {
-		return [];
+	} catch (error) {
+		if (!(error instanceof BrokenSymlinkError) || error.code !== "ENOENT") {
+			return [];
+		}
+		// The CDB is gone, which is when its backups matter: look where the link
+		// says it was. `ENOENT` rules out a loop, so a chain of links ends.
+		const dir = await realpath(dirname(path)).catch(() => undefined);
+		return dir === undefined
+			? []
+			: listWinBoxCdbBackups(resolve(dir, error.linkTarget));
 	}
 	const dir = dirname(target);
 	const prefix = backupPrefix(target);
@@ -232,14 +243,23 @@ export async function resolveCdbTarget(path: string): Promise<string> {
 
 /** Refuse a write when `path` no longer leads to the file being written. */
 async function assertSameTarget(path: string, target: string): Promise<void> {
-	const current = await resolveCdbTarget(path);
-	if (current === target) return;
+	let current: string;
+	let cause: unknown;
+	try {
+		current = await resolveSymlinkTarget(path);
+		if (current === target) return;
+	} catch (error) {
+		if (!(error instanceof BrokenSymlinkError)) throw error;
+		current = error.linkTarget;
+		cause = error;
+	}
 	throw new CentrsError({
 		code: "cdb/conflict",
 		summary: `The CDB at ${path} now leads to a different file; this write was refused.`,
 		remediation:
 			"Check where the path leads, then reload the CDB and re-apply the change.",
 		context: { cdbFile: path, expectedTarget: target, currentTarget: current },
+		cause,
 	});
 }
 
@@ -259,10 +279,11 @@ async function writeResolved(
 		target,
 		async () => {
 			await assertSameTarget(path, target);
-			await assertWinBoxCdbRevision(target, expected);
+			await assertWinBoxCdbRevision(target, expected, path);
 			return writeUnlocked(path, target, records, options);
 		},
 		options.lock,
+		path,
 	);
 }
 

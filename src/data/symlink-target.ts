@@ -13,8 +13,8 @@
  * nothing: the temp file and the target are in the same real directory, and the
  * path in messages stays the one the user gave.
  *
- * A symlink that leads to no file is refused (`ENOENT`, or `ELOOP` for links
- * that lead to each other). It is more likely an unmounted volume or a typo than
+ * A symlink that leads to no file is refused (`ENOENT`, `ENOTDIR` when part of
+ * the path is a file, or `ELOOP` for links that lead to each other). It is more likely an unmounted volume or a typo than
  * a request to create the file there. Callers give it their own error code.
  */
 
@@ -32,8 +32,12 @@ export async function resolveSymlinkTarget(path: string): Promise<string> {
 		return await realpath(path);
 	} catch (error) {
 		const code = errorCode(error);
-		if (code !== "ENOENT" && code !== "ELOOP") throw error;
-		throw new BrokenSymlinkError(path, await readlink(path), code, error);
+		if (code !== "ENOENT" && code !== "ENOTDIR" && code !== "ELOOP") {
+			throw error;
+		}
+		// The link can vanish meanwhile; keep the error that says why.
+		const linkTarget = await readlink(path).catch(() => "an unknown path");
+		throw new BrokenSymlinkError(path, linkTarget, code, error);
 	}
 }
 
@@ -43,7 +47,7 @@ export class BrokenSymlinkError extends Error {
 		readonly path: string,
 		/** What the link says, as written in it. */
 		readonly linkTarget: string,
-		readonly code: "ENOENT" | "ELOOP",
+		readonly code: "ENOENT" | "ENOTDIR" | "ELOOP",
 		cause: unknown,
 	) {
 		super(
