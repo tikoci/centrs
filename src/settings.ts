@@ -26,6 +26,7 @@ import type {
 import { buildTip } from "./core/envelope.ts";
 import { toYaml } from "./core/yaml.ts";
 import { mkdirPrivate } from "./data/private-dir.ts";
+import { resolveSymlinkTarget } from "./data/symlink-target.ts";
 import { closeAfter } from "./data/winbox-cdb-lock.ts";
 import { loadCdb, resolveDevicesSettings } from "./devices.ts";
 import {
@@ -493,12 +494,14 @@ function rawValueAtLine(lines: readonly string[], index: number): string {
 /**
  * Atomic write, scaled down from `data/winbox-cdb-write.ts`'s pattern: a
  * single `.bak` copy (this file has no multi-KB record set or retention
- * policy to manage), temp file + fsync + rename.
+ * policy to manage), temp file + fsync + rename. A symlinked `centrs.env` (a
+ * dotfiles checkout, say) is written through the link, `.bak` included.
  */
 async function writeSettingsFileLines(
-	path: string,
+	settingsFile: string,
 	lines: readonly string[],
 ): Promise<void> {
+	const path = await resolveSymlinkTarget(settingsFile);
 	const dir = dirname(path);
 	await mkdirPrivate(dir);
 	if (await Bun.file(path).exists()) {

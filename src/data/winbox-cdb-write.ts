@@ -20,6 +20,9 @@
  * snapshot copies the existing on-disk bytes verbatim, so an encrypted CDB
  * stays encrypted across backup + write.
  *
+ * A `target` that is a symlink is followed first: the lock, backup, temp file
+ * and rename all use the real file, and the link stays a link.
+ *
  * Concurrency (#581): pass `expectedRevision` (the revision the records were
  * loaded from) and the whole backup → write → rename sequence runs under the
  * cross-process lock in `winbox-cdb-lock.ts`, after re-reading the file and
@@ -42,6 +45,7 @@ import {
 } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { mkdirPrivate } from "./private-dir.ts";
+import { resolveSymlinkTarget } from "./symlink-target.ts";
 import {
 	encodeOpenWinBoxCdb,
 	encryptWinBoxCdb,
@@ -109,7 +113,7 @@ export interface WriteWinBoxCdbOptions {
 }
 
 export interface WriteWinBoxCdbResult {
-	/** Absolute/target path that now holds the new bytes. */
+	/** The target path as the caller gave it, also when it is a symlink. */
 	path: string;
 	/** Number of record(s) serialized. */
 	recordCount: number;
@@ -137,10 +141,17 @@ function backupPrefix(target: string): string {
 
 /**
  * List backups newest first: timestamp order, then numeric collision suffix.
+ * For a symlinked CDB they are beside the real file.
  */
 export async function listWinBoxCdbBackups(
-	target: string,
+	path: string,
 ): Promise<readonly string[]> {
+	let target: string;
+	try {
+		target = await resolveSymlinkTarget(path);
+	} catch {
+		return [];
+	}
 	const dir = dirname(target);
 	const prefix = backupPrefix(target);
 	let names: string[];
@@ -178,15 +189,28 @@ async function pathExists(path: string): Promise<boolean> {
 }
 
 /**
- * Write `records` to `target` atomically, snapshotting and pruning backups.
+ * Write `records` to `path` atomically, snapshotting and pruning backups.
  *
  * The records are serialized with {@link encodeOpenWinBoxCdb}; pass the full
  * record set (including untouched records) so the whole file is rewritten.
  */
 export async function writeWinBoxCdb(
-	target: string,
+	path: string,
 	records: readonly WinBoxCdbRecord[],
 	options: WriteWinBoxCdbOptions = {},
+): Promise<WriteWinBoxCdbResult> {
+	// Resolved before the lock, so writers that reach one CDB through a link and
+	// through its real path take the same lock.
+	const target = await resolveSymlinkTarget(path);
+	const written = await writeResolved(target, records, options);
+	return { ...written, path };
+}
+
+/** Write to a path that is not a symlink, under the lock when a revision is given. */
+async function writeResolved(
+	target: string,
+	records: readonly WinBoxCdbRecord[],
+	options: WriteWinBoxCdbOptions,
 ): Promise<WriteWinBoxCdbResult> {
 	const expected = options.expectedRevision;
 	if (expected === undefined) {

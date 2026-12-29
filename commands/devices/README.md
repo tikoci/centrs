@@ -652,6 +652,11 @@ Revision-checked writes use one helper (`writeWinBoxCdb`) under the CDB lock
    rename is retried briefly on `EPERM`/`EACCES`/`EBUSY` before the error
    surfaces.
 
+A CDB path that is a symlink is followed first (#745): the lock, backups, temp
+file and rename all use the real file and its directory, and the link stays a
+link. `backupPath` then names a file beside the real CDB. A symlink to a missing
+file is refused, never replaced.
+
 Encrypted CDBs: the write layer decrypts on load, mutates the open record set,
 then re-encrypts with the same password loaded from settings before the atomic
 rename. A fresh salt is rolled on every write; the backup is the verbatim prior

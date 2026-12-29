@@ -260,6 +260,13 @@ to `@next`; `@latest` stays on 0.1.10.
 
 ### Fixed
 
+- **A write through a symlinked CDB updates the real file** (#745). `devices add`,
+  `set`, `remove`, `encrypt` and `discover --save` replaced the link with a new
+  file and left the real CDB as it was, in plaintext after `encrypt`. They now
+  keep the link, and the backup is beside the real file. If you ran one through
+  a link, compare the two files: the changes went to the one at the link's path.
+  `centrs settings set` had the same fault with a symlinked `centrs.env`. A link
+  to a missing file is refused.
 - **A script that prints something and then fails is no longer reported as
   `ok: true` over `rest-api` and `native-api`** (#743). `execute` and
   `api /execute` passed RouterOS's error text on as output unless it was one of
