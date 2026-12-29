@@ -6,8 +6,7 @@ which one you meant. Nothing was changed, and no router was contacted.
 ## Context
 
 - `target`: the `<router>` string.
-- `matches`: each candidate's `cdbRecordIndex`, `target`, `user` and
-  `recordType`.
+- `matches`: each candidate's `cdbRecordIndex`, `target` and `user`.
 
 ## Typical triggers
 
@@ -19,15 +18,22 @@ which one you meant. Nothing was changed, and no router was contacted.
 
 ## Fix
 
-- On a single target, pick one record with `--match`: `--match user=<name>`,
-  `--match target=<addr>`, or a record type (`--match ipAdmin`).
+- On a single target, pick one record with `--match`: `--match user=<name>`
+  or `--match target=<addr>`.
+- If a shared `identity=` leaves several records either way, pass one
+  candidate's address as `<router>` and add `--match user=<name>`.
 - In a fan-out, `--match` is refused. Run that target on its own with
   `--match`, or select it with `--group` or `--where`.
 - Over MCP, which has no `--match`, pass one candidate's address from
   `context.matches[].target`. This works only when the candidates have
   different addresses. When they share one, as in the same-address case above,
+  pass a candidate's own `identity=`, `mac=` or `ip=` key. If none has one,
   remove the duplicate with the CLI first, then retry over MCP.
 - To remove the duplicate for good: `centrs devices remove <router> --match …`.
+- When the candidates have the same target *and* user, `--match` cannot tell
+  them apart. If one has its own `identity=`, `mac=` or `ip=` key, pass that as
+  `<router>`. Otherwise delete or edit the extra one in WinBox. `devices add`
+  and `devices set` refuse to create such a pair.
 
 ## Related
 

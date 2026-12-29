@@ -11,36 +11,18 @@
  * Scope is deliberately **device-records-first** (per the plan): it validates
  * mutation input, stays permissive about target/profile *formats* (a target may
  * be IPv4/IPv6/MAC, optionally `host:port`; a profile may be a `<none>`/own
- * sentinel), and is **lenient about `recordType`** — the CDB decoder preserves
- * record types centrs does not name yet ({@link recordTypeName} → `unknown(N)`),
- * so the model must round-trip them. The strict record-type *name* check stays
- * at the `add` CLI boundary, where a human types a name. Settings and the read
+ * sentinel). The WinBox row number is a detail of the CDB rendering, so it is
+ * not part of this model. Settings and the read
  * (decode) path are out of scope until this layer stays clean.
  */
 import { z } from "zod";
-import { winBoxCdbRecordType } from "./data/winbox-cdb.ts";
 import { CentrsError } from "./errors.ts";
-
-/** Record-type names a human can supply (the strict, user-facing set). */
-export const recordTypeNames: readonly string[] =
-	Object.keys(winBoxCdbRecordType);
-
-/** True when `value` is a record type centrs names (vs. a preserved unknown). */
-export function isKnownRecordType(value: number): boolean {
-	return (Object.values(winBoxCdbRecordType) as number[]).includes(value);
-}
 
 /**
  * The logical device record. Field semantics mirror `commands/devices/README.md`
  * and the WinBox CDB field tags (`src/data/winbox-cdb.ts`).
  */
 export const deviceRecordSchema = z.object({
-	/**
-	 * WinBox CDB record-type tag. Lenient (non-negative int) so a decoded record
-	 * with a not-yet-named type round-trips; {@link isKnownRecordType} is the
-	 * strict check for user-supplied types.
-	 */
-	recordType: z.number().int().nonnegative(),
 	/**
 	 * Address or MAC (optionally `host:port`); the record's natural identity with
 	 * `user`. Must be non-blank.
@@ -65,11 +47,9 @@ export type DeviceRecord = z.infer<typeof deviceRecordSchema>;
 function remediationFor(field: string): string {
 	switch (field) {
 		case "(record)":
-			return "Pass a device record object with at least `recordType` (a non-negative integer) and a non-blank `target`.";
+			return "Pass a device record object with at least a non-blank `target`.";
 		case "target":
 			return "Pass a non-blank address or MAC (optionally host:port) as the target.";
-		case "recordType":
-			return `Record type must be a non-negative integer; the named types are ${recordTypeNames.join(", ")}.`;
 		default:
 			return "Check the device-record field types: strings for user/password/session/comment/group/profile, a boolean for savedPassword.";
 	}

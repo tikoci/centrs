@@ -49,7 +49,7 @@ export const errorCatalog: readonly ErrorCatalogEntry[] = [
 	{
 		code: "cdb/already-exists",
 		summary:
-			"devices add refused: a saved device with that target and user already exists. Nothing was written.",
+			"devices add or set --user refused: a saved device with that target and user already exists. Nothing was written.",
 	},
 	{
 		code: "cdb/conflict",
@@ -234,8 +234,7 @@ export const errorCatalog: readonly ErrorCatalogEntry[] = [
 	},
 	{
 		code: "input/invalid-match",
-		summary:
-			"The --match value is not user=, target= or a record type. Nothing was changed.",
+		summary: "The --match value is not user= or target=. Nothing was changed.",
 	},
 	{
 		code: "input/invalid-path",

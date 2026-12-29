@@ -419,8 +419,9 @@ The first two are `ok: true`: the `print` runs in the address-list menu, and
 `data.ret` of the second is `17`. The third passes `:parse` (`:error` fails at
 run time) and stops at its second line: `ok: false`,
 `error.code=routeros/command-failed`, and `error.context` carries
-`exitCode: 1`, the `output` (`before` and `boom (:error; line 2)`, never
-`after`) and `partialRunPossible: true`; a write that fails like this also gets
+`exitCode: 1` (sometimes `0` before RouterOS 7.26beta3, see
+[SSH exit status](README.md#ssh-exit-status)), the `output` (`before` and
+`boom (:error; line 2)`, never `after`) and `partialRunPossible: true`; a write that fails like this also gets
 `transport/write-outcome-unknown`. Over SSH, a RouterOS diagnostic the error
 table recognizes keeps its specific code instead (for example
 `bad command name …` is `routeros/unknown-path` with its position), also when

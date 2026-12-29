@@ -5,7 +5,6 @@ import { runCli } from "../../src/cli.ts";
 import {
 	buildWinBoxCdbEntryRecord,
 	encodeOpenWinBoxCdb,
-	winBoxCdbRecordType,
 } from "../../src/data/winbox-cdb.ts";
 import {
 	exampleIds,
@@ -79,7 +78,7 @@ async function writeApiFanoutCdb(
 	// gives `--where` a device-class fact to select the live one.
 	const bytes = encodeOpenWinBoxCdb([
 		buildWinBoxCdbEntryRecord({
-			recordType: winBoxCdbRecordType.ipAdmin,
+			rowId: 1,
 			target: chrTarget,
 			user: username,
 			password,
@@ -89,7 +88,7 @@ async function writeApiFanoutCdb(
 			savedPassword: true,
 		}),
 		buildWinBoxCdbEntryRecord({
-			recordType: winBoxCdbRecordType.ipAdmin,
+			rowId: 1,
 			target: UNREACHABLE_TARGET,
 			user: username,
 			password,
@@ -101,7 +100,7 @@ async function writeApiFanoutCdb(
 		// Record 2: the reserved credential-fallback record. `--all`/`--group` must
 		// exclude it; `--default` selects it and it fails the connectable guard.
 		buildWinBoxCdbEntryRecord({
-			recordType: winBoxCdbRecordType.ipAdmin,
+			rowId: 1,
 			target: "__default__",
 			user: username,
 			password,

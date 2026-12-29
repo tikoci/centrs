@@ -505,7 +505,7 @@ lone positional: one flag stays single-target, repeating it fans out, and mixing
 it with positionals or CDB selectors is `usage/conflicting-flags` (constitution:
 resolution providers). When several CDB records share one `<router>` (the
 same address saved under two users), `--match user=<name>` (or
-`target=<addr>`, or a record type) picks one, as on `devices show`; it is
+`target=<addr>`) picks one, as on `devices show`; it is
 single-target only (see
 [devices → Ambiguity](../devices/README.md#ambiguity), #583). The `--host` **flag** with no `<router>` positional
 (`retrieve --host http://192.0.2.10:8080 /system/resource`) is a single target

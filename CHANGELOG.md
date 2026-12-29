@@ -116,6 +116,28 @@ to `@next`; `@latest` stays on 0.1.10.
 - **A tip when a record's legacy `port=` is used** (#621). It names the
   per-service key to save instead (`tip/legacy-cdb-port`), or all four REST and
   native API keys when no `via` or well-known number says which service it is.
+- **Breaking: CDB record types are gone** (#734). The number behind `ipAdmin`,
+  `macTarget` and the rest is WinBox's row number, which changes when WinBox
+  saves, so `--match <record-type>` could pick the wrong record.
+  - `--match` takes only `user=<name>` or `target=<addr>`. A record type is
+    `input/invalid-match`.
+  - `devices add --record-type` and the MCP `recordType` input are removed.
+    `centrs_devices` now refuses any argument it does not know.
+  - `recordType` and `recordTypeName` are gone from `devices` output, from
+    `identity/ambiguous` and from `centrs://devices`. `groups --members` gives
+    `target` and `user`.
+  - In the library, `recordType` on CDB entries is now `rowId`,
+    `winBoxCdbFieldTag.recordType` is `target`, and `winBoxCdbRecordType`,
+    `recordTypeName` and `recordTypeFromName` are removed. New:
+    `nextWinBoxCdbRowId`.
+- **`devices set --user` refuses a user that another record for the target
+  already has**, with `cdb/already-exists` (#734). It used to write a second identical record that
+  `--match` could not select.
+- **A CDB with a row number above 255 loads.** centrs read only one-byte row
+  numbers and failed the whole file with `cdb/parse-failed` (#734). WinBox can
+  write such a number in a file of any size: 4.5 gave a four-row file 558 to
+  561. Earlier versions still fail, so upgrade every centrs that reads a CDB
+  WinBox saves.
 - A port typed in `--host` or the target outranks the CDB record's port keys and
   a configured `CENTRS_PORT`, which used to win.
 - `retrieve` honors `CENTRS_HOST` and `CENTRS_PORT` from `centrs.env`; it used to
@@ -232,6 +254,14 @@ to `@next`; `@latest` stays on 0.1.10.
   `discover` envelope or `MndpNeighbor` must move to the new fields.
 
 ### Fixed
+
+- **A script that fails over SSH is no longer reported as `ok: true`** (#741).
+  Before 7.26beta3, RouterOS sometimes sends exit 0 for a failed script, and
+  `execute --via ssh` then returned success for some errors and left
+  `partialRunPossible` and `transport/write-outcome-unknown` off the others,
+  even when an earlier statement had changed the router. centrs now recognizes
+  the error line RouterOS ends the output with, and reports the same error as
+  with exit 1 (`context.exitCode` is `0`).
 
 - **`explain` no longer misses a write behind a comment that holds a `]`**
   (#701). In `:put "$[\ # ]⏎/system/identity/set name=x]"` the comment's `]`

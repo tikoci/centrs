@@ -17,7 +17,6 @@ import {
 	parseWinBoxCdb,
 	type WinBoxCdbField,
 	type WinBoxCdbRecord,
-	winBoxCdbRecordType,
 } from "../../src/data/winbox-cdb.ts";
 import {
 	listWinBoxCdbBackups,
@@ -40,7 +39,7 @@ function rawTailField(): WinBoxCdbField {
 
 function recordWithRawTail(): WinBoxCdbRecord {
 	return buildWinBoxCdbEntryRecord({
-		recordType: winBoxCdbRecordType.ipAdmin,
+		rowId: 1,
 		target: "192.0.2.50",
 		user: "admin",
 		password: "secret",
@@ -101,7 +100,7 @@ describe("WinBox CDB atomic write", () => {
 		try {
 			const before = Array.from(await readFile(path));
 			const mutated = buildWinBoxCdbEntryRecord({
-				recordType: winBoxCdbRecordType.ipAdmin,
+				rowId: 1,
 				target: "192.0.2.50",
 				user: "changed",
 				password: "secret",
@@ -121,7 +120,7 @@ describe("WinBox CDB atomic write", () => {
 		try {
 			const beforeBackups = await listWinBoxCdbBackups(path);
 			const mutated = buildWinBoxCdbEntryRecord({
-				recordType: winBoxCdbRecordType.ipAdmin,
+				rowId: 1,
 				target: "192.0.2.50",
 				user: "changed",
 				password: "secret",
@@ -186,7 +185,7 @@ describe("WinBox CDB atomic write", () => {
 			const before = await readFile(path);
 
 			const mutated = buildWinBoxCdbEntryRecord({
-				recordType: winBoxCdbRecordType.ipAdmin,
+				rowId: 1,
 				target: "192.0.2.50",
 				user: "rotated",
 				password: "secret",

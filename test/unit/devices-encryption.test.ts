@@ -89,7 +89,7 @@ test("concurrent encrypted initialization publishes one complete CDB and cleans 
 test("conversion preserves records and opaque fields, retains plaintext backups, and verifies idempotency", async () => {
 	const cdbFile = await sandbox();
 	const record = buildWinBoxCdbEntryRecord({
-		recordType: 1,
+		rowId: 1,
 		target: "192.0.2.1",
 		user: "reader",
 		password: "fixture",

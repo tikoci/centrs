@@ -13,7 +13,6 @@ import {
 	encodeOpenWinBoxCdb,
 	type WinBoxCdbRecord,
 	winBoxCdbFieldTag,
-	winBoxCdbRecordType,
 } from "../../src/data/winbox-cdb.ts";
 import {
 	addDevice,
@@ -31,7 +30,7 @@ const SECRET = "secret-551";
 
 function record(target: string, password: string): WinBoxCdbRecord {
 	return buildWinBoxCdbEntryRecord({
-		recordType: winBoxCdbRecordType.ipAdmin,
+		rowId: 1,
 		target,
 		user: "admin",
 		password,
@@ -228,7 +227,7 @@ describe("devices password redaction — library (#551)", () => {
 	test("a rawTail after a decoded password keeps its bytes", async () => {
 		const tail = Uint8Array.from([0xca, 0xfe, 0xba, 0xbe]);
 		const trailing = buildWinBoxCdbEntryRecord({
-			recordType: winBoxCdbRecordType.ipAdmin,
+			rowId: 1,
 			target: "192.0.2.1",
 			user: "admin",
 			password: SECRET,

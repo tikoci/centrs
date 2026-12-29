@@ -36,14 +36,12 @@ import {
 	parseBbox,
 	parseGpsTuple,
 	parseNear,
-	recordTypeFromName,
 	removeDevice,
 	renderDevicesEnvelope,
 	resolveDevicesSettings,
 	retryOnCdbConflict,
 	setDevice,
 	showDevice,
-	winBoxCdbRecordType,
 } from "../index.ts";
 import { CDB_PASSWORD_SECRET } from "../resolver/secret-source.ts";
 import {
@@ -158,9 +156,9 @@ const devicesMetadata: CliCommandMetadata = {
 		},
 		{
 			flag: "--match",
-			valueName: "<user=…|target=…|record-type>",
+			valueName: "<user=…|target=…>",
 			description:
-				"`show`,`set`,`remove` — disambiguate when `<router>` matches several records: `user=<name>`, `target=<addr>`, or a record-type token.",
+				"`show`,`set`,`remove` — disambiguate when `<router>` matches several records: `user=<name>` or `target=<addr>`.",
 		},
 		{
 			flag: "--user",
@@ -204,11 +202,6 @@ const devicesMetadata: CliCommandMetadata = {
 			flag: "--comment",
 			valueName: "<text>",
 			description: "`add` only — base free-form comment (may include kv-soup).",
-		},
-		{
-			flag: "--record-type",
-			valueName: `<${Object.keys(winBoxCdbRecordType).join("|")}>`,
-			description: "`add` only — record type (default `ipAdmin`).",
 		},
 		{
 			flag: "--lat / --latitude",
@@ -323,7 +316,6 @@ interface DevicesCliArgs {
 	profileOwn?: boolean;
 	session?: string;
 	comment?: string;
-	recordType?: string;
 	force?: boolean;
 	strict?: boolean;
 	format?: DevicesOutputFormat;
@@ -482,14 +474,6 @@ export function parseDevicesCliArgs(args: readonly string[]): DevicesCliArgs {
 				break;
 			case "--comment":
 				parsed.comment = expectValue(
-					args,
-					++index,
-					arg,
-					devicesCommand.options,
-				);
-				break;
-			case "--record-type":
-				parsed.recordType = expectValue(
 					args,
 					++index,
 					arg,
@@ -976,21 +960,11 @@ export async function runDevicesCli(args: readonly string[]): Promise<number> {
 				if (!parsed.target) {
 					throw new Error("Missing <target> for devices add.");
 				}
-				let recordType: number | undefined;
-				if (parsed.recordType !== undefined) {
-					recordType = recordTypeFromName(parsed.recordType);
-					if (recordType === undefined) {
-						throw new Error(
-							`--record-type must be one of ${Object.keys(winBoxCdbRecordType).join(", ")}; got ${parsed.recordType}.`,
-						);
-					}
-				}
 				const target = parsed.target;
 				envelope = await retryOnCdbConflict(cdb, reload, (snapshot) =>
 					addDevice({
 						cdb: snapshot,
 						target,
-						recordType,
 						user: cli.user,
 						password,
 						group: cli.group,
