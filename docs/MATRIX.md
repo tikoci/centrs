@@ -192,7 +192,7 @@ an `@next` preview, and each still gets its issues when it is picked up:
 [Docs and onboarding](#docs-and-onboarding),
 [CI, release and review](#ci-release-and-review),
 [SNMP and OIDs](#snmp-and-oids) (#748) and
-[Transfer methods](#transfer-methods) (a way past the 60 KB upload cap).
+[Transfer methods](#transfer-methods) (#750, past the 60 KB upload cap).
 [Provisioning](#provisioning) is not in 0.2.0: the maintainer reviews its lean
 first.
 
@@ -389,12 +389,17 @@ that keeps growing is being used as an issue.
 
 - **Question:** moving files where REST or native-api size limits, or missing
   SSH access, get in the way.
-- **Lean:** `--via fetch` upload (centrs serves HTTP and the router runs
-  `/tool/fetch`), File Share (`/ip/cloud/back-to-home-file`) where the router
-  supports it, directory upload, a path from uploaded assets to an
-  owner-accessible URL, and version-aware `mkdir`.
-- **Ready when:** a consumer needs it; routeros-muse dashboards raised it
-  first.
+- **Lean:** first, SFTP that logs in with the resolved password (#750). It
+  changes the rule that batch SSH clients never send one, so the constitution
+  changes with it. Then `--via fetch` upload: explicit only, centrs serves one
+  HTTP GET and the router runs `/tool/fetch`. That is a new network listener, so
+  it also amends the constitution, and it needs a route back to centrs. Later:
+  directory upload, version-aware `mkdir`, File Share
+  (`/ip/cloud/back-to-home-file`), and a path from uploaded assets to an
+  owner-accessible URL. Chunked REST or native-api writes are a dead end for
+  binaries (CHR 7.25.3: no append, and joining parts in a script fails).
+- **Ready when:** now for SFTP password login; app-t3code hit the 60 KB cap
+  (tikoci/app-t3code#29).
 - **Absorbed:** #147, #548, #594, #595.
 
 ### CI, release and review
