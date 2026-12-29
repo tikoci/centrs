@@ -507,6 +507,20 @@ describe("WinBox CDB", () => {
 		});
 	}
 
+	// The open copy of this list was committed with it, before centrs could
+	// encrypt, so neither side of the comparison comes from centrs.
+	test("matches the open copy of a WinBox-encrypted file byte for byte", () => {
+		const encrypted = readFixture(
+			"encrypted-min-with-one-normal-one-romon.cdb",
+		);
+		const open = readFixture(
+			"romon-mac-saved-with-no-password-enabled-with-winbox-proxy-using-claude-saved.cdb",
+		);
+		const salt = encrypted.slice(4, 4 + WINBOX_CDB_ENCRYPTED_SALT_LENGTH);
+		expect(decryptWinBoxCdb(encrypted, "123")).toEqual(open);
+		expect(encryptWinBoxCdb(open, "123", { salt })).toEqual(encrypted);
+	});
+
 	test("keeps centrs entries and WinBox edits after a WinBox 4.5 save", () => {
 		const file = parseWinBoxCdb(
 			decryptWinBoxCdb(
