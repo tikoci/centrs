@@ -426,8 +426,9 @@ when the target is itself a CMR client.
       checked again before the write gate and before each call;
     - a device the controller **never approved** (`pending`) is a warning, and
       the exit code does not change: any device that reaches the controller can
-      appear so, under an identity it chose. When it is the only match, a write
-      is the outer error `cmr/client-not-paired`.
+      appear so, under an identity it chose. That holds when its row goes away
+      during the check. When it is the only match, a write is the outer error
+      `cmr/client-not-paired`.
   - Any row means it is a member; its validation result must be **complete**
     before it is classified:
     - status `success`;

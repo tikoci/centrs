@@ -9,6 +9,11 @@ selection with no row and no error, and answers `no devices selected` when the
 device is the only match. centrs reads the pairing fields on the device's row to
 tell this from a label that does not match.
 
+## Emitted by
+
+`execute --cmr`, with the controller reached over `native-api` or `rest-api`
+*(code)*. RouterOS decides this, so another `--via` does not help.
+
 ## Typical trigger
 
 | Row on the controller | What centrs does |

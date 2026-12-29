@@ -730,9 +730,9 @@ describeFast("execute --cmr against a CMR lab (#450)", () => {
 				expect(exit).toBe(2);
 
 				// CMR19. A client that lost its pairing (its CMR client was turned off
-				// and on) is a failed member. CMR20. One the controller never approved
-				// (its row was removed, so it came back as a new one) is a warning.
-				// RouterOS leaves both out without a word (#657).
+				// and on) is a failed member. CMR20. A client the controller never
+				// approved (its row was removed, so it came back as a new one) is a
+				// warning. RouterOS leaves both out without a word (#657).
 				const unpairedRuns = async (marker: string) => {
 					const runs = [];
 					for (const via of ["native-api", "rest-api"] as const) {

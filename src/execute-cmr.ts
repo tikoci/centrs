@@ -365,6 +365,7 @@ export async function executeCmr(
 		});
 		if (unapproved.length > 0) {
 			const warning = unapprovedWarning(unapproved, labels);
+			warnings.push(warning);
 			if (write && members.length === 0) {
 				throw new CentrsError({
 					code: "cmr/client-not-paired",
@@ -373,7 +374,6 @@ export async function executeCmr(
 					context: { ...warning.context, write: true },
 				});
 			}
-			warnings.push(warning);
 		}
 		if (members.length === 0 && unapproved.length === 0) {
 			const message = `No CMR device on the controller matches \`${labels}\`. Labels are case-sensitive and RouterOS accepts unknown ones silently.`;
@@ -670,10 +670,12 @@ function judgeRefusal(
 	const latest = now ?? device;
 	if (!labelsMatch(latest, labels)) return undefined;
 	// A device the controller never approved is not in the fleet: any device
-	// that reaches the controller can appear so, under any identity.
+	// that reaches the controller can appear so, under any identity. One whose
+	// row then goes away stays a warning, or it could fail the run by leaving.
 	if (latest.pending) return { kind: "unapproved", device: latest };
-	if (isUnpaired(latest)) return { kind: "not-paired", device: latest };
-	if (!now || isUnpaired(device)) return { kind: "changed", device, now };
+	if (!now) return { kind: "changed", device };
+	if (isUnpaired(now)) return { kind: "not-paired", device: now };
+	if (isUnpaired(device)) return { kind: "changed", device, now };
 	return undefined;
 }
 

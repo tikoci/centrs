@@ -419,6 +419,25 @@ describe("execute --cmr: selection and binding", () => {
 				code: "cmr/client-not-paired",
 				context: { write: true, devices: [{ identity: "c3" }] },
 			});
+			expect(
+				buildExecuteCmrErrorEnvelope(
+					{ targetInput: "192.0.2.1", via: "native-api" },
+					error,
+				).warnings.map((w) => w.code),
+			).toEqual(["cmr/client-not-paired"]);
+		});
+
+		test("a never-approved device whose row goes away stays a warning", async () => {
+			const f = fake({
+				inventory: [[CTL, NEVER], [CTL]],
+				preflight: { "*3": notSelected },
+			});
+			const envelope = await runFake(f, { command: WRITE, yes: true });
+			expect(codes(envelope)).toEqual(["ok"]);
+			expect(envelope.warnings.map((w) => w.code)).toEqual([
+				"cmr/client-not-paired",
+			]);
+			expect(fanoutExitCode(envelope)).toBe(0);
 		});
 
 		// The preflight ran between two inventory reads; [first, second, result].
@@ -433,6 +452,12 @@ describe("execute --cmr: selection and binding", () => {
 				["ok", "cmr/client-not-paired"],
 			],
 			["was removed", PAIRED, undefined, ["ok", "cmr/membership-changed"]],
+			[
+				"was unpaired and then removed",
+				LOST,
+				undefined,
+				["ok", "cmr/membership-changed"],
+			],
 			[
 				"was removed and came back under another key",
 				PAIRED,
