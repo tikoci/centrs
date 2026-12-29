@@ -1066,6 +1066,12 @@ describeFast("RouterOS drops a long /execute script's reply (R3, #639)", () => {
 						"routeros/invalid-value",
 						"before\r\ninput does not match any value of interface (/ip/address/add (interface); line 1)",
 					],
+					// Starts like a log entry, and names a closed session.
+					[
+						':error "12:34:56 probe: session closed"',
+						"routeros/command-failed",
+						"12:34:56 probe: session closed (:error; line 1)",
+					],
 					[
 						"/import nosuch.rsc",
 						"routeros/command-failed",

@@ -347,47 +347,6 @@ export const routerOsErrorRules: readonly RouterOsErrorRule[] = [
 			remediation: UNKNOWN_PATH_REMEDIATION,
 		}),
 	},
-	{
-		// Any other message with a run-time location. Last, so a message the
-		// rules above know keeps its specific code. No `resultTest`: whether the
-		// location alone proves a failure depends on the transport (see
-		// `mapRouterOsResultError`).
-		code: "routeros/command-failed",
-		description:
-			"A script stopped at a command, named in the location RouterOS appends (`(<command>; line N)`).",
-		// Grounded on CHR 7.25.3 and 7.26rc4 (#743): `Cannot open import file,
-		// file does not exist (:import; line 1)`, `invalid json (:deserialize;
-		// line 1)`, and `:error ""`, which has a location and no message.
-		test: /^(.*)(\((?::[a-z-]+|\/[^\s();]+)(?: \([^\s()]+\))?; line \d+\))$/i,
-		build: (match) => {
-			const failure = (match[1] ?? "").trim();
-			return {
-				summary: failure
-					? `RouterOS command failed: ${failure}`
-					: `RouterOS stopped the script with an error that has no message ${match[2]}.`,
-				remediation:
-					"Inspect the RouterOS failure message, then adjust the script or request shape accordingly.",
-				context: { failure },
-			};
-		},
-	},
-	{
-		// What `/import verbose=yes` prints last when a line fails; it leaves
-		// the location out (CHR 7.25.3 and 7.26rc4, #743).
-		code: "routeros/command-failed",
-		description:
-			"A verbose /import stopped at a failing line (`Script Error: <msg>`).",
-		test: /^Script Error: (.+)$/,
-		build: (match) => {
-			const failure = (match[1] ?? "").trim();
-			return {
-				summary: `RouterOS command failed: ${failure}`,
-				remediation:
-					"Inspect the RouterOS failure message, then fix the line of the imported file printed above it. The lines before it have already run.",
-				context: { failure },
-			};
-		},
-	},
 ];
 
 /**
@@ -413,19 +372,31 @@ const ROUTEROS_DIAGNOSTIC_LOCATION =
  * How RouterOS ends the text of a script that failed at run time, on REST and
  * the native API: the command that failed, the argument it refused when there
  * is one, and the line (`(:error; line 1)`, `(/ip/address/add (interface);
- * line 1)`). `/import verbose=yes` prints `Script Error: <message>` with no
- * location. Grounded on CHR 7.25.3 and 7.26rc4 (#743).
+ * line 1)`). Grounded on CHR 7.25.3 and 7.26rc4 (#743).
  */
-const ROUTEROS_SCRIPT_FAILURE =
-	/^Script Error: |\((?::[a-z-]+|\/[^\s();]+)(?: \([^\s()]+\))?; line \d+\)$/;
+const ROUTEROS_SCRIPT_LOCATION =
+	/\((?::[a-z-]+|\/[^\s();]+)(?: \([^\s()]+\))?; line \d+\)$/;
+
+/** `:error` raised it, so the script wrote the message (nested in an import, too). */
+const ROUTEROS_SCRIPT_RAISED =
+	/\(:error; line \d+\)(?: \(:import; line \d+\))*$/;
 
 /**
- * An entry of `/log/print`. RouterOS logs a failed script with the same
- * location, so a log read just after a failure ends like one: ` 2026-12-29
- * 01:11:02 script,error boom (:error; line 2)` (CHR 7.25.3, 7.26rc4).
+ * What `/import verbose=yes` prints last when a line of the file fails, with no
+ * location. It echoes each line it runs under `#line N`, which tells it from
+ * output that merely starts with the words (CHR 7.25.3, 7.26rc4).
  */
-const ROUTEROS_LOG_ENTRY =
-	/^\s*(?:(?:\d{4}-\d{2}-\d{2}|[a-z]{3}\/\d{2}(?:\/\d{4})?|\d{2}-\d{2}) )?\d{2}:\d{2}:\d{2} [a-z][\w,!-]* /i;
+const VERBOSE_IMPORT_FAILURE = /^Script Error: (.+)$/;
+const VERBOSE_IMPORT_ECHO = /^#line \d+\r?$/m;
+
+/**
+ * A `/log/print` entry about a script. RouterOS logs a failed script with the
+ * same location, so a log read just after a failure ends like one: ` 2026-12-29
+ * 01:11:02 script,error boom (:error; line 2)` (CHR 7.25.3, 7.26rc4). The
+ * `script,<level>` topics are required: an `:error` message may start with a time.
+ */
+const ROUTEROS_SCRIPT_LOG_ENTRY =
+	/^(?:\S+ )?\d{2}:\d{2}:\d{2} script,(?:debug|error|info|warning)(?:,[a-z]+)* /;
 
 function isResultDiagnostic(text: string): boolean {
 	return (
@@ -457,14 +428,68 @@ export function mapRouterOsResultError(
 	const trimmed = raw.trim();
 	if (trimmed.length === 0) return undefined;
 	const last = trimmed.slice(trimmed.lastIndexOf("\n") + 1).trim();
-	if (ROUTEROS_LOG_ENTRY.test(last)) return undefined;
+	if (opts.transport === "rest-api" || opts.transport === "native-api") {
+		if (ROUTEROS_SCRIPT_LOG_ENTRY.test(last)) return undefined;
+		const failure = scriptFailure(trimmed, last);
+		if (failure !== undefined) {
+			const rule = scriptFailureRule(last, failure);
+			return rule
+				? buildRouterOsError(raw, last, opts, [rule])
+				: scriptStoppedError(raw, last, failure, opts);
+		}
+	}
 	if (isResultDiagnostic(trimmed)) return mapRouterOsError(raw, opts);
-	const locationIsProof =
-		opts.transport === "rest-api" || opts.transport === "native-api";
-	const failed =
-		(ROUTEROS_DIAGNOSTIC_LOCATION.test(last) && isResultDiagnostic(last)) ||
-		(locationIsProof && ROUTEROS_SCRIPT_FAILURE.test(last));
-	return failed ? buildRouterOsError(raw, last, opts) : undefined;
+	return ROUTEROS_DIAGNOSTIC_LOCATION.test(last) && isResultDiagnostic(last)
+		? buildRouterOsError(raw, last, opts)
+		: undefined;
+}
+
+/** The message of a script that failed at run time, or `undefined` for output. */
+function scriptFailure(text: string, last: string): string | undefined {
+	if (ROUTEROS_SCRIPT_LOCATION.test(last)) {
+		return last.replace(ROUTEROS_SCRIPT_LOCATION, "").trim();
+	}
+	const imported = VERBOSE_IMPORT_FAILURE.exec(last)?.[1];
+	return VERBOSE_IMPORT_ECHO.test(text) ? imported : undefined;
+}
+
+/**
+ * The rule for a message RouterOS itself produced. A script's own `:error` text
+ * has none, whatever words it uses. Neither has `session closed`: the session
+ * that returned this text is the one that rule is about.
+ */
+function scriptFailureRule(
+	last: string,
+	failure: string,
+): RouterOsErrorRule | undefined {
+	if (ROUTEROS_SCRIPT_RAISED.test(last)) return undefined;
+	let message = failure.replace(/^Script Error: /, "");
+	while (ROUTEROS_SCRIPT_LOCATION.test(message)) {
+		message = message.replace(ROUTEROS_SCRIPT_LOCATION, "").trim();
+	}
+	return routerOsErrorRules.find(
+		(rule) =>
+			rule.code !== "routeros/session-closed" && rule.resultTest?.test(message),
+	);
+}
+
+/** A script stopped with a message no rule classifies. */
+function scriptStoppedError(
+	raw: string,
+	last: string,
+	failure: string,
+	opts: MapRouterOsErrorOptions,
+): CentrsError {
+	return new CentrsError({
+		code: "routeros/command-failed",
+		summary: failure
+			? `RouterOS command failed: ${failure}`
+			: `RouterOS stopped the script with an error that has no message ${last}.`,
+		remediation:
+			"RouterOS stopped the script at this error, so the statements before it have already run. Check their effect, then fix the failing statement.",
+		context: { detail: raw, failure, ...opts.context },
+		causeData: raw,
+	});
 }
 
 /**
@@ -491,6 +516,7 @@ function buildRouterOsError(
 	raw: string,
 	diagnostic: string,
 	opts: MapRouterOsErrorOptions,
+	rules: readonly RouterOsErrorRule[] = routerOsErrorRules,
 ): CentrsError {
 	const trimmed = raw.trim();
 	const classified = diagnostic.trim();
@@ -500,7 +526,7 @@ function buildRouterOsError(
 		...(opts.httpStatus !== undefined ? { httpStatus: opts.httpStatus } : {}),
 	};
 
-	for (const rule of routerOsErrorRules) {
+	for (const rule of rules) {
 		if (rule.httpStatus !== undefined && rule.httpStatus !== opts.httpStatus) {
 			continue;
 		}

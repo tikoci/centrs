@@ -423,6 +423,34 @@ describe("mapRouterOsResultError", () => {
 		},
 	);
 
+	// The words of an `:error` are the script's own, and one may start with a time.
+	test.each([
+		"12:34:56 health-check could not reach gateway",
+		"2026-12-29 01:11:02 backup failed",
+		"uplink probe: session closed by upstream",
+		"session closed by peer",
+		"no such item in the price list",
+		"failure: not enough permissions (9)",
+	])("an :error message picks no other code: %s", (message) => {
+		for (const raw of [
+			`${message} (:error; line 1)`,
+			`before\r\n${message} (:error; line 2)`,
+			`before\r\nScript Error: ${message} (:error; line 2) (:import; line 1)`,
+		]) {
+			const error = mapRouterOsResultError(raw, { transport: "rest-api" });
+			expect(error?.code, raw).toBe("routeros/command-failed");
+			expect(error?.summary, raw).toContain(message);
+		}
+	});
+
+	test("a command's own closed session is not the management session", () => {
+		const error = mapRouterOsResultError(
+			"before\r\nfailure: session closed (/tool/fetch; line 1)",
+			{ transport: "native-api" },
+		);
+		expect(error?.code).toBe("routeros/command-failed");
+	});
+
 	test("an error without a message does not name earlier output (#743)", () => {
 		const error = mapRouterOsResultError("before\r\n (:error; line 1)", {
 			transport: "rest-api",
@@ -455,6 +483,7 @@ describe("mapRouterOsResultError", () => {
 	test.each([
 		" 2026-12-29 01:11:02 script,error boom (:error; line 2)",
 		" 2026-12-29 01:11:02 script,error executing script\r\n 2026-12-29 01:11:02 script,error,debug (api:admin@::) Script Error: boom (:error; line 2) (:import; line 1)",
+		"Script Error: 0 failures in the last hour",
 		"before\r\nboom\r\n5",
 		"before\r\ncaught",
 		"before\r\nx (y; line 1)",
