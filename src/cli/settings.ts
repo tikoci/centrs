@@ -51,7 +51,7 @@ export const settingsCommand: CliCommandMetadata = {
 			flag: "--cdb-file",
 			valueName: "<path>",
 			description:
-				"`print` only — CDB to probe for the `__default__` record summary (falls back to normal CDB resolution; never centrs.env).",
+				"`print` only — CDB to probe for the `__default__` record summary (falls back to CENTRS_CDB_FILE, then the `cdb-file` setting).",
 		},
 		{
 			flag: "--cdb-password",

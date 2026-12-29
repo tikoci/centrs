@@ -421,7 +421,7 @@ Usage: centrs mcp [start] [--cdb-file <path>] [--allow-adhoc-targets]
 
 | Flag | Value | Description |
 | ---- | ----- | ----------- |
-| `--cdb-file` | `<path>` | CDB allowlist path (default `~/.config/tikoci/winbox.cdb`, or CENTRS_CDB_FILE). |
+| `--cdb-file` | `<path>` | CDB allowlist path (default `~/.config/tikoci/winbox.cdb`, or CENTRS_CDB_FILE, or the `cdb-file` setting). |
 | `--cdb-password` | `<password>` | Decrypt password for an encrypted CDB (or CENTRS_CDB_PASSWORD). |
 | `--cdb-password-file` | `<path>` | Read the CDB password from a file (one trailing newline ignored), e.g. a container secret under /run/secrets. Read on each CDB load; falls back to `CENTRS_CDB_PASSWORD_FILE`. Conflicts with `--cdb-password`. |
 | `--allow-adhoc-targets` |  | Reserved unsafe escape hatch for future inline targets; current tools still use CDB-only targets. |
@@ -438,7 +438,7 @@ Usage: centrs settings [print|get|set|reset] [args] [flags]
 | Flag | Value | Description |
 | ---- | ----- | ----------- |
 | `--all` |  | `print` only — also list unrecognized CENTRS_* lines found in the file. |
-| `--cdb-file` | `<path>` | `print` only — CDB to probe for the `__default__` record summary (falls back to normal CDB resolution; never centrs.env). |
+| `--cdb-file` | `<path>` | `print` only — CDB to probe for the `__default__` record summary (falls back to CENTRS_CDB_FILE, then the `cdb-file` setting). |
 | `--cdb-password` | `<secret>` | `print` only — decrypt password for the probed CDB. |
 | `--cdb-password-file` | `<path>` | Read the CDB password from a file (one trailing newline ignored), e.g. a container secret under /run/secrets. Read on each CDB load; falls back to `CENTRS_CDB_PASSWORD_FILE`. Conflicts with `--cdb-password`. |
 | `--skip-env-file` |  | `print` only — note that other commands in this environment would not see centrs.env (settings itself always reads the real file). |

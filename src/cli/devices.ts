@@ -43,7 +43,7 @@ import {
 	setDevice,
 	showDevice,
 } from "../index.ts";
-import { loadEnvFileDefaults } from "../resolver/config-file.ts";
+import { loadCdbFileDefault } from "../resolver/config-file.ts";
 import { CDB_PASSWORD_SECRET } from "../resolver/secret-source.ts";
 import {
 	type CliCommandMetadata,
@@ -900,7 +900,7 @@ export async function runDevicesCli(args: readonly string[]): Promise<number> {
 		envSnapshot = Bun.env;
 		// Same CDB as `retrieve` and the rest: a path saved with `centrs settings
 		// set cdb-file` counts here too (#746).
-		config = await loadEnvFileDefaults(envSnapshot);
+		config = await loadCdbFileDefault(parsed.cdbFile, envSnapshot);
 		// Read stdin before touching the CDB so a TTY or empty pipe fails fast
 		// without loading (or decrypting) anything. Only add/set get here with
 		// the flag; the parser refuses it on every other subcommand.

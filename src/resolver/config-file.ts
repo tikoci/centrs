@@ -18,8 +18,10 @@
  * user's `~/.config`.
  */
 
+import { readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { CentrsError } from "../errors.ts";
 import { parseBoolean, REFUSED_CONFIG_ENV_KEYS } from "./settings.ts";
 
 const ENV_XDG_CONFIG_HOME = "XDG_CONFIG_HOME";
@@ -74,8 +76,23 @@ export async function readSettingsFileRaw(
 	if (!(await file.exists())) {
 		return { exists: false, lines: [] };
 	}
-	const text = await file.text();
-	return { exists: true, lines: text.split("\n") };
+	try {
+		return { exists: true, lines: (await file.text()).split("\n") };
+	} catch (cause) {
+		throw unreadableSettingsFile(path, cause);
+	}
+}
+
+/** It is there, but this process cannot read it (permissions, usually). */
+function unreadableSettingsFile(path: string, cause: unknown): CentrsError {
+	return new CentrsError({
+		code: "settings/unusable-file",
+		summary: `The settings file ${path} cannot be read: ${cause instanceof Error ? cause.message : String(cause)}.`,
+		remediation:
+			"Make the file readable for this user, or run with CENTRS_SKIP_ENV_FILE=1 to leave it out.",
+		context: { settingsFile: path },
+		cause,
+	});
 }
 
 /**
@@ -109,9 +126,10 @@ export function parseEnvFileDefaults(
 
 /**
  * The `config` tier every command resolver call should pass through. Empty
- * (`{}`) when the file is absent or `CENTRS_SKIP_ENV_FILE` is active — never
- * throws, since a missing or foreign-content file is not an error for
- * anything but `settings` itself.
+ * (`{}`) when the file is absent or `CENTRS_SKIP_ENV_FILE` is active: a missing
+ * or foreign-content file is not an error for anything but `settings` itself. A
+ * file that is there but cannot be read is `settings/unusable-file`, so its
+ * values are not dropped in silence.
  *
  * Credential/self-referential keys ({@link REFUSED_CONFIG_ENV_KEYS}) are
  * stripped even if a hand-edited file contains them: most resolvers already
@@ -126,11 +144,56 @@ export async function loadEnvFileDefaults(
 	if (isSkippingEnvFile(env)) {
 		return {};
 	}
+	const { lines } = await readSettingsFileRaw(defaultSettingsPath(env));
+	return allowedDefaults(lines);
+}
+
+/** {@link loadEnvFileDefaults} for a synchronous entry point. */
+export function loadEnvFileDefaultsSync(
+	env: Record<string, string | undefined> = Bun.env,
+): Record<string, string> {
+	if (isSkippingEnvFile(env)) {
+		return {};
+	}
 	const path = defaultSettingsPath(env);
-	const { lines } = await readSettingsFileRaw(path);
+	if (!isFileSync(path)) {
+		return {};
+	}
+	let text: string;
+	try {
+		text = readFileSync(path, "utf8");
+	} catch (cause) {
+		throw unreadableSettingsFile(path, cause);
+	}
+	return allowedDefaults(text.split("\n"));
+}
+
+/**
+ * The `config` tier for a command that takes only its CDB path from it. Not
+ * read when the flag or the environment already names the CDB, so a bad
+ * `centrs.env` cannot stop a command that does not need it (#746).
+ */
+export async function loadCdbFileDefault(
+	cdbFile: string | undefined,
+	env: Record<string, string | undefined>,
+): Promise<Record<string, string>> {
+	return cdbFile !== undefined || env["CENTRS_CDB_FILE"]
+		? {}
+		: loadEnvFileDefaults(env);
+}
+
+function allowedDefaults(lines: readonly string[]): Record<string, string> {
 	const parsed = parseEnvFileDefaults(lines);
 	for (const key of REFUSED_CONFIG_ENV_KEYS) {
 		delete parsed[key];
 	}
 	return parsed;
+}
+
+function isFileSync(path: string): boolean {
+	try {
+		return statSync(path).isFile();
+	} catch {
+		return false;
+	}
 }

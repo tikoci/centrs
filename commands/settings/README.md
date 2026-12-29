@@ -192,8 +192,11 @@ centrs settings reset [<attr>]                 # clear one/all back to built-in 
   vocabulary below, because they're not resolving a `CENTRS_*` value at all;
   they're a one-off read of a different file, reported alongside settings.
   Absent, they fall back to the resolution every command uses: the path from
-  `CENTRS_CDB_FILE`, then the `cdb-file` setting, then the built-in path (#746);
-  the password from the environment only, since `centrs.env` refuses it.
+  `CENTRS_CDB_FILE`, then the `cdb-file` setting, then the built-in path (#746), with an empty
+  value counting as unset;
+  the password from the environment only, since `centrs.env` refuses it. When
+  that CDB cannot be read, `print` still reports the settings and adds a warning
+  with the CDB error's code; with one of these flags it fails instead.
 - Credentials collected for `__default__` route through the `devices` write
   layer (the only CDB writer) and are redacted from any structured output.
 
@@ -369,7 +372,8 @@ page:
   recognized `CENTRS_*`-shaped name at all — e.g. a typo. (Not needed for
   reads via `print --all`, which tags-and-shows rather than rejecting.)
 - `settings/unusable-file` — `set`/`reset` found a broken symlink, or something
-  other than a regular file, at the `centrs.env` path.
+  other than a regular file, at the `centrs.env` path; or any command that needs
+  the file cannot read it.
 - `settings/consequential-value` — a non-fatal `set` warning (resolves the
   former open question below) for exactly two keys: `insecure=true` and
   `transfer-via=ftp`. `meta.warnings`, not an interactive confirm — a confirm

@@ -31,7 +31,7 @@ export const mcpCommand: CliCommandMetadata = {
 			flag: "--cdb-file",
 			valueName: "<path>",
 			description:
-				"CDB allowlist path (default `~/.config/tikoci/winbox.cdb`, or CENTRS_CDB_FILE).",
+				"CDB allowlist path (default `~/.config/tikoci/winbox.cdb`, or CENTRS_CDB_FILE, or the `cdb-file` setting).",
 		},
 		{
 			flag: "--cdb-password",

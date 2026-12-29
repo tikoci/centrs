@@ -839,7 +839,22 @@ export async function settingsPrint(
 	if (args.all) {
 		data.unrecognized = collectUnrecognized(lines);
 	}
-	data.defaultDevice = await probeDefaultDevice(args, config, warnings);
+	try {
+		data.defaultDevice = await probeDefaultDevice(args, config, warnings);
+	} catch (error) {
+		// Nobody asked for this CDB by name, so it must not cost them the
+		// settings: say why the summary is missing. A flag that names the CDB or
+		// its key keeps the error.
+		const asked =
+			args.cdbFile !== undefined ||
+			args.cdbPassword !== undefined ||
+			args.cdbPasswordFile !== undefined;
+		if (asked || !(error instanceof CentrsError)) throw error;
+		warnings.push({
+			code: error.code,
+			message: `The saved default login was not checked: ${error.message}`,
+		});
+	}
 
 	if (args.skipEnvFile) {
 		warnings.push({

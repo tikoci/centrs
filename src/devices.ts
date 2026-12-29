@@ -226,22 +226,6 @@ export function resolveDevicesSettings(
 	options: LoadCdbOptions,
 ): DevicesSettings {
 	const env = options.env ?? {};
-	let cdbFileSource: SettingSource = { kind: "default", key: "default" };
-	let cdbFile = defaultCdbPath(env);
-	const configCdbFile = options.config?.[ENV_CDB_FILE];
-	if (configCdbFile) {
-		cdbFile = configCdbFile;
-		cdbFileSource = { kind: "config", key: ENV_CDB_FILE };
-	}
-	const envCdbFile = env[ENV_CDB_FILE];
-	if (envCdbFile) {
-		cdbFile = envCdbFile;
-		cdbFileSource = { kind: "env", key: ENV_CDB_FILE };
-	}
-	if (options.cdbFile !== undefined) {
-		cdbFile = options.cdbFile;
-		cdbFileSource = { kind: "cli", key: "--cdb-file" };
-	}
 
 	const choice = chooseSecret(
 		CDB_PASSWORD_SECRET,
@@ -265,8 +249,36 @@ export function resolveDevicesSettings(
 					};
 
 	return {
-		cdbFile: { value: cdbFile, source: cdbFileSource },
+		cdbFile: chooseCdbFile(options),
 		cdbPassword,
+	};
+}
+
+/**
+ * The one rule for which CDB a command uses (#746): the flag, then
+ * `CENTRS_CDB_FILE` in the environment, then in `centrs.env` (`config`), then
+ * the default path. An empty environment or `centrs.env` value counts as unset.
+ */
+export function chooseCdbFile(
+	options: Pick<LoadCdbOptions, "cdbFile" | "env" | "config">,
+): DevicesSettings["cdbFile"] {
+	if (options.cdbFile !== undefined) {
+		return {
+			value: options.cdbFile,
+			source: { kind: "cli", key: "--cdb-file" },
+		};
+	}
+	const fromEnv = options.env?.[ENV_CDB_FILE];
+	if (fromEnv) {
+		return { value: fromEnv, source: { kind: "env", key: ENV_CDB_FILE } };
+	}
+	const fromConfig = options.config?.[ENV_CDB_FILE];
+	if (fromConfig) {
+		return { value: fromConfig, source: { kind: "config", key: ENV_CDB_FILE } };
+	}
+	return {
+		value: defaultCdbPath(options.env ?? {}),
+		source: { kind: "default", key: "default" },
 	};
 }
 

@@ -627,7 +627,7 @@ export const errorCatalog: readonly ErrorCatalogEntry[] = [
 	{
 		code: "settings/unusable-file",
 		summary:
-			"`centrs.env` is a broken symlink or not a regular file, so `settings set`/`reset` cannot edit it. Nothing was written.",
+			"`centrs.env` cannot be read, or is a broken symlink or not a regular file, so it cannot be edited. Nothing was written.",
 	},
 	{
 		code: "settings/unsafe-protocol-blocked",

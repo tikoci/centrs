@@ -53,7 +53,7 @@ import {
 	serializeCentrsError,
 } from "./errors.ts";
 import { parseCommentKv, renderCommentKvToken } from "./resolver/comment-kv.ts";
-import { loadEnvFileDefaults } from "./resolver/config-file.ts";
+import { loadCdbFileDefault } from "./resolver/config-file.ts";
 import { normalizeMac } from "./resolver/mac.ts";
 
 export { MNDP_PORT, MndpCache };
@@ -646,7 +646,7 @@ export interface DiscoverOptions {
 	/** CDB password for `--save` against an encrypted CDB. */
 	cdbPassword?: string;
 	cdbPasswordFile?: string;
-	/** Environment snapshot for CDB resolution. */
+	/** Environment for CDB resolution. A `save` run defaults to `Bun.env`. */
 	env?: Record<string, string | undefined>;
 	/**
 	 * The `centrs.env` tier, for `CENTRS_CDB_FILE`. A `save` run loads it when it
@@ -718,10 +718,10 @@ export async function discover(
 		// A `--save` run checks its CDB key sources before listening, so a
 		// value/file conflict fails fast instead of after the listen window.
 		if (options.save) {
-			options = {
-				...options,
-				config: options.config ?? (await loadEnvFileDefaults(options.env)),
-			};
+			// One environment picks the settings file and the CDB.
+			const env = options.env ?? Bun.env;
+			options = { ...options, env };
+			options.config ??= await loadCdbFileDefault(options.cdbFile, env);
 			resolveDevicesSettings({
 				cdbFile: options.cdbFile,
 				cdbPassword: options.cdbPassword,

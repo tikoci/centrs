@@ -41,6 +41,7 @@ import {
 	handleBtestServerConnection,
 	runBtestClientSession,
 } from "./protocols/btest-session.ts";
+import { loadCdbFileDefault } from "./resolver/config-file.ts";
 import {
 	type ResolvedAuth,
 	redactTargetInput,
@@ -290,6 +291,7 @@ export async function btestClient(
 				match: request.match,
 			},
 			env,
+			await loadCdbFileDefault(request.cdbFile, env),
 		);
 		// btest is L3 to a control port; reuse the REST host-resolution path purely
 		// to derive the host/identity (the resolved port/scheme are unused — the

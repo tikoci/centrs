@@ -155,14 +155,20 @@ to `@next`; `@latest` stays on 0.1.10.
   warnings now read `warning [<code>]: <message>`. `--json` and `--yaml` are
   unchanged, and so is `explain`.
 
-- **`devices` and `discover --save` use the CDB path saved with `centrs settings
-  set cdb-file`** (#746), as `retrieve`, `execute`, `api` and MCP already did.
+- **`devices`, `discover --save` and `btest client` use the CDB path saved with
+  `centrs settings set cdb-file`** (#746), as `retrieve`, `execute`, `api` and MCP already did.
   They used the default CDB, so a record saved with `devices add` was not in the
   file the other commands read. If you have that setting, `devices list` may show
   a different list: your earlier records are in `~/.config/tikoci/winbox.cdb`,
   which `--cdb-file` still opens. The `__default__` summary in `settings print`
-  follows the setting too. **Library:** `loadCdb`, `initCdb` and `encryptCdb`
-  still read `centrs.env` only when you pass it as `config`.
+  follows the setting too, and is left out with a warning, not an error, when
+  that CDB cannot be read. An empty value counts as unset everywhere.
+  **Library:** `loadCdb`, `initCdb` and `encryptCdb` still read `centrs.env` only
+  when you pass it as `config`. `discover({ save: true })` without `env` uses the
+  process environment, and `createCentrsMcpServer()` without a config reads
+  `centrs.env`.
+- A `centrs.env` that is there but cannot be read is `settings/unusable-file`.
+  Commands reported it as an invalid command.
 - **A read no longer creates the default CDB** (#690). With no file at
   `~/.config/tikoci/winbox.cdb`, `devices list`, target resolution and every
   other read see an empty CDB and write nothing; before, they created an empty
