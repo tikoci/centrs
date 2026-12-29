@@ -981,16 +981,15 @@ the unknown machine's inner error is `quickchr/machine-not-found`. Exit code 2
 ## CMR clients through a controller (#450)
 
 `test/integration/execute-cmr.test.ts` runs these on a two-CHR CMR lab
-(`test/integration/cmr-lab.ts`): `$CTL` is a 7.26beta5 controller with the
+(`test/integration/cmr-lab.ts`): `$CTL` is a 7.26rc4 controller with the
 `cmr` package, paired with one client over a socket link. Examples CMR1–CMR7
 and CMR10–CMR18 run over **both** `--via native-api` and `--via rest-api` to
 the controller, with validation on. The same test first asserts the device
 behaviour the design depends on (CMR-D1–D9 in the test file).
 
-`CENTRS_CMR_VERSION` selects another build for triage. Where RouterOS changed, the
-expectation below names its side of the split; each split is a `CMR_*_SINCE`
-constant in `test/integration/chr.ts` (#527). The earlier outcomes record
-beta1; the beta3/beta4 changes apply to the default beta5 lab.
+`CENTRS_CMR_VERSION` selects another build, from 7.26rc2 up. What differed on
+the betas is in quickchr's
+[`FINDINGS.md`](https://github.com/tikoci/quickchr/blob/main/examples/cmr/FINDINGS.md).
 
 ### CMR0. A router without CMR
 
@@ -998,8 +997,8 @@ beta1; the beta3/beta4 changes apply to the default beta5 lab.
 centrs execute <router> --cmr --labels all -- ':put x'
 ```
 
-On RouterOS older than 7.26beta1 this is `routeros/version-unsupported` with
-`context.capability` `cmr-controller` and the running version. On 7.26beta1 or
+On RouterOS older than 7.26rc2 this is `routeros/version-unsupported` with
+`context.capability` `cmr-controller` and the running version. On 7.26rc2 or
 later without the `cmr` package it is `cmr/not-a-controller` with the version.
 Nothing is dispatched. `test/integration/execute.test.ts` runs this on the
 channel's CHR and expects the code its version calls for.
@@ -1105,18 +1104,14 @@ The target is `cmr/outcome-unknown` with `dispatched` 1. `<marker>` is not in
 the client's log when the call returns, and appears afterwards: cancelling
 the controller call did not stop the client script.
 
-### CMR11. A command needing a policy CMR scripts lack
+### CMR11. A statement a CMR script may not run
 
 ```bash
-centrs execute --quickchr $CTL --cmr --labels <client> --yes -- '/user/add name=<user> group=read password=<x>'
+centrs execute --quickchr $CTL --cmr --labels <client> --yes -- '/export file=<name>'
 ```
 
 Validation passes on the client (`:parse` accepts it), then the client refuses
-it when it runs: the target is `cmr/policy-denied`, and `<user>` does not exist
-on the client afterwards.
-
-From 7.26beta4 CMR scripts may add a user: the target is `ok` and `<user>`
-exists.
+it when it runs: the target is `cmr/policy-denied`, and no file is written.
 
 ### CMR12. A multi-line command
 
@@ -1129,16 +1124,24 @@ The target is `ok` and `data.ret` holds both lines.
 ### CMR11b. A refused statement after others have run
 
 ```bash
-centrs execute --quickchr $CTL --cmr --labels <client> --yes -- $':put before\n/system/note/set note="<m>-before"\n/user/add name=<user> group=read password=<x>\n/system/note/set note="<m>-after"'
+centrs execute --quickchr $CTL --cmr --labels <client> --yes -- $':put before\n/system/note/set note="<m>-before"\n/export file=<name>\n/system/note/set note="<m>-after"'
 ```
 
 The target is `cmr/policy-denied`, and its `context.output` starts with
 `before` followed by the `not enough permissions (9)` line. The client's note
 is `<m>-before`: the statement before the refused one ran and stays, and the
-script stopped at the refused one. `<user>` does not exist.
+script stopped at the refused one.
 
-From 7.26beta4 nothing is refused: the target is `ok` with `data.ret`
-`before`, the note is `<m>-after`, and `<user>` exists.
+### CMR11c. A script is not held to the login's policies
+
+With a controller login that has only `read,write,test,reboot,api,rest-api`:
+
+```bash
+centrs execute 127.0.0.1 --port $API --username $FLEET --password $PW --cmr --labels <client> --yes -- '/user/add name=<user> group=read password=<x>'
+```
+
+The target is `ok` and `<user>` exists on the client, although the login has no
+`policy` policy.
 
 ### CMR14. `--cmr` pointed at a client
 
@@ -1146,28 +1149,22 @@ From 7.26beta4 nothing is refused: the target is `ok` with `data.ret`
 centrs execute --quickchr <client> --cmr --labels all -- ':put x'
 ```
 
-`cmr/not-a-controller`: the client runs 7.26beta1 but has no `cmr` package.
+`cmr/not-a-controller`: the client runs the same build but has no `cmr` package.
 `context.controllerIdentity` names the controller it is paired to.
 
-### CMR15. A controller login without `write` or `reboot`
+### CMR15. A controller login without all four policies
 
-The controller has a group with `read,test,api,rest-api,!write,!reboot,!sensitive,!policy`
-and a user `$READER` in it. That login cannot write on the controller
-directly, but:
+The controller has four users, each with `api,rest-api` and one of
+`read,test`; `read,test,reboot`; `read,write,reboot`; `read,write,test`:
 
 ```bash
+centrs execute 127.0.0.1 --port $API --username $READER --password $PW --cmr --labels <client> -- ':put x'
 centrs execute 127.0.0.1 --port $API --username $READER --password $PW --cmr --labels <client> --yes -- '/system/note/set note="<marker>"'
 ```
 
-The target is `ok`, the client's note reads `<marker>`, and the envelope warns
-`cmr/caller-policy-not-enforced` with `context.missing` `["write", "reboot"]`:
-CMR ran the script with `read,write,test,reboot` (#456). The same write as the
-lab's admin login has no such warning.
-
-From 7.26beta3 RouterOS refuses `run-script` to a login without both `write`
-and `reboot`. The call throws `cmr/selection-incomplete` with
-`routeros/permission-denied` causes, nothing is dispatched, and the note is
-unchanged.
+Each is an outer `routeros/permission-denied` with `context.requiredPolicies`
+`["read", "write", "test", "reboot"]` and the login's name. Nothing is
+dispatched, and the note is unchanged.
 
 ### CMR13. The dashboard behind a relative menu change
 
@@ -1199,37 +1196,33 @@ Nothing reboots.
 centrs execute --quickchr $CTL --yes -- '/cmr/vlan/add vlan-ids=4001 disabled=yes comment=<marker>'
 ```
 
-`ok: true` with the warning `cmr/rule-selects-every-device`: the rule has no
-`labels` and no `port-labels`. It is added disabled, so nothing is
-provisioned. Removing it by its `.id` warns the same way, read from the rule:
+The rule has no `labels` and no `port-labels`, so the result warns
+`cmr/rule-selects-every-device`. RouterOS requires `port-labels` and refuses
+it: `ok: false` with `missing =port-labels=` (`routeros/api-trap` over
+native-api, `routeros/request-failed` over rest-api), and no rule is added.
+
+The same add with `port-labels=<marker>` is `ok` without the warning. Removing
+that rule by its `.id` reads the rule:
 
 ```bash
 centrs execute --quickchr $CTL --yes -- '/cmr/vlan/remove numbers=<id>'
 ```
 
-From 7.26beta4 RouterOS requires `port-labels`: the add is `ok: false` with
-`missing =port-labels=` (`routeros/api-trap` over native-api,
-`routeros/request-failed` over rest-api), still with the warning, and no rule
-is added. The same add with `port-labels=<marker>` is `ok` without the
-warning, and its removal reads the rule's `port-labels`:
-`cmr/selection-includes-controller`, not `cmr/rule-selects-every-device`.
+It warns `cmr/selection-includes-controller`, not
+`cmr/rule-selects-every-device`.
 
-### CMR18. `run-script` called directly by a login without `write` or `reboot`
+### CMR18. Fleet commands called directly by a login without all four policies
 
-With CMR15's restricted login:
+With each of CMR15's logins:
 
 ```bash
 centrs execute 127.0.0.1 --port $API --username $READER --password $PW --yes -- '/cmr/device/run-script labels=<client> script=":put centrs-cmr18"'
+centrs execute 127.0.0.1 --port $API --username $READER --password $PW --yes -- '/cmr/device/reboot labels=<client>'
 ```
 
-`ok: true`, with the warnings `cmr/caller-policy-not-enforced`
-(`context.missing` `["write", "reboot"]`) and
-`cmr/client-script-not-validated`. The same command as the lab's admin login
-has neither the policy warning nor `cmr/selection-includes-controller`.
-
-From 7.26beta3 the restricted login's call is `ok: false`,
-`routeros/permission-denied` (`not enough permissions (9)`), with the same two
-warnings.
+Both are `ok: false`, `routeros/permission-denied` (`not enough permissions
+(9)`), and the client stays up. The `run-script` as the lab's admin login is
+`ok` with the single warning `cmr/client-script-not-validated`.
 
 ## Per-service CDB ports (#618)
 

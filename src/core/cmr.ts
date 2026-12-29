@@ -4,7 +4,6 @@
  */
 
 import { CentrsError } from "../errors.ts";
-import type { ProtocolAdapter } from "../protocols/adapter.ts";
 import type { Warning } from "./envelope.ts";
 
 /** The controller command that runs a script on CMR clients. */
@@ -104,79 +103,40 @@ export function cmrScriptWarnings(script: string): Warning[] {
 		: [];
 }
 
-/** The policies CMR gives every `run-script` script on a client (manual; 7.26beta1). */
-export const CMR_SCRIPT_POLICIES = ["read", "write", "test", "reboot"] as const;
-
-/** The controller login's own group and its granted policies. */
-export interface CmrCallerPolicy {
-	username: string;
-	group: string;
-	/** Granted policy names; `!name` entries are dropped. */
-	policy: readonly string[];
-}
+/**
+ * The policies a controller login needs for any CMR fleet command. RouterOS
+ * refuses `run-script`, `reboot`, `upgrade`, `pair` and `/cmr/upgrade/trigger`
+ * with `not enough permissions (9)` when the login lacks one of them, for a
+ * script that only reads too (7.26rc4 CHR, #527). They do not limit what the
+ * script may do on a client: it is not held to the login's policies.
+ */
+export const CMR_FLEET_POLICIES = ["read", "write", "test", "reboot"] as const;
 
 /**
- * Read the session user's group policy on the controller, or `undefined` when
- * it cannot be read (a RADIUS login has no `/user` row). Grounded on
- * 7.26beta1 over REST and native API: a login with only `read` and `api`
- * (`!sensitive !policy` too) can read its own `/user` row and `/user/group`.
+ * `execute --cmr` with a login that may not run fleet commands. The refusal is
+ * RouterOS's own answer, so no version or policy is guessed here. It normally
+ * answers the preflight, and then nothing ran on any client. A login that lost
+ * a policy after that is refused per `member`, which was not sent the command.
  */
-export async function readCmrCallerPolicy(
-	adapter: Pick<ProtocolAdapter, "apiRequest">,
-	username: string,
-): Promise<CmrCallerPolicy | undefined> {
-	const first = async (path: string, name: string) => {
-		const result = await adapter.apiRequest({
-			verb: "print",
-			path,
-			query: [`name=${name}`],
-		});
-		return Array.isArray(result.data)
-			? (result.data[0] as Record<string, string> | undefined)
-			: undefined;
-	};
-	try {
-		const group = (await first("/user", username))?.["group"];
-		if (!group) return undefined;
-		const policy = (await first("/user/group", group))?.["policy"];
-		if (policy === undefined) return undefined;
-		return {
-			username,
-			group,
-			policy: policy
-				.split(",")
-				.map((name) => name.trim())
-				.filter((name) => name.length > 0 && !name.startsWith("!")),
-		};
-	} catch {
-		return undefined;
-	}
-}
-
-/**
- * #456: RouterOS does not hold a CMR fleet command to the caller's policy. On
- * 7.26beta1 `run-script` needs only `read` + `api` on the controller login,
- * yet the script runs on each client (the controller's own row included) with
- * {@link CMR_SCRIPT_POLICIES}. A "reader" login wrote and rebooted clients
- * through it. Warn when the login lacks a policy the command will run with,
- * so a caller does not take the login for the limit; centrs' own write gate
- * is the only one. MikroTik says 7.26beta2 refuses this for a `read` group
- * (forum topic 273582, post 139); not yet checked on a beta2 build.
- */
-export function cmrCallerPolicyWarning(
-	caller: CmrCallerPolicy,
-	runsWith: readonly string[],
-): Warning | undefined {
-	const missing = runsWith.filter((name) => !caller.policy.includes(name));
-	if (missing.length === 0) return undefined;
-	return {
-		code: "cmr/caller-policy-not-enforced",
-		message: `The controller login \`${caller.username}\` (group \`${caller.group}\`) lacks ${missing.join(", ")}, but CMR runs this on the clients with ${runsWith.join(", ")}. RouterOS 7.26beta1 does not check the caller's policy here, so the login does not limit what a CMR command can change (MikroTik says 7.26beta2 will).`,
+export function cmrLoginRefused(
+	cause: CentrsError,
+	username: string | undefined,
+	member?: { id: string; identity: string },
+): CentrsError {
+	const needed = CMR_FLEET_POLICIES.map((name) => `\`${name}\``).join(", ");
+	return new CentrsError({
+		code: "routeros/permission-denied",
+		summary: `The controller refused \`${CMR_RUN_SCRIPT_PATH}\` to ${username ? `the login \`${username}\`` : "this login"}: \`not enough permissions (9)\`. ${member ? `The command was not sent to ${member.identity}.` : "Nothing was run on any client."}`,
+		remediation: `CMR needs all of ${needed} on the controller login's group (\`/user/group\`), for a read as well as a write. Use a login that has them, or grant them knowing that such a login has close to full control of every client it can select. Retrying will not help.`,
 		context: {
-			username: caller.username,
-			group: caller.group,
-			missing,
-			runsWith: [...runsWith],
+			...cause.context,
+			path: CMR_RUN_SCRIPT_PATH,
+			requiredPolicies: [...CMR_FLEET_POLICIES],
+			...(username ? { username } : {}),
+			...(member
+				? { id: member.id, identity: member.identity, dispatched: false }
+				: {}),
 		},
-	};
+		cause,
+	});
 }

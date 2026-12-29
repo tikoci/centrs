@@ -7,11 +7,7 @@ import {
 	test,
 } from "bun:test";
 import { apiEnvelope, resolveApiRequest } from "../../src/api.ts";
-import {
-	type CmrCallerPolicy,
-	ilInvokesCmrDashboard,
-	readCmrCallerPolicy,
-} from "../../src/core/cmr.ts";
+import { ilInvokesCmrDashboard } from "../../src/core/cmr.ts";
 import { expandFanoutTarget, fanoutExitCode } from "../../src/core/fanout.ts";
 import { routerOsStringLiteral } from "../../src/core/routeros-string.ts";
 import { CentrsError } from "../../src/errors.ts";
@@ -35,7 +31,7 @@ import { HERMETIC_ENV } from "./hermetic-env.ts";
  * `execute --cmr` (#450) against an injected controller. The device behaviour
  * the fake reproduces (one row per single-device call, `no devices selected`
  * for a non-member, `...(+N B)` clipping, timeouts that leave the script
- * running) is grounded on 7.26beta1 and re-asserted live in
+ * running) was grounded on 7.26beta1 and is re-asserted live, on the lab's build, in
  * `test/integration/execute-cmr.test.ts`.
  */
 
@@ -267,124 +263,75 @@ describe("execute --cmr: selection and binding", () => {
 		expect(f.dispatch).toEqual([]);
 	});
 
-	describe("a login whose policy RouterOS does not enforce (#456)", () => {
-		const READER: CmrCallerPolicy = {
-			username: "agent",
-			group: "reader",
-			policy: ["read", "test", "api", "rest-api"],
-		};
-		const withPolicy = (
-			policy: () => Promise<CmrCallerPolicy | undefined>,
-		): { f: Fake; reads: () => number } => {
-			const f = fake({ inventory: [[C1]] });
-			let reads = 0;
-			f.controller.callerPolicy = () => {
-				reads += 1;
-				return policy();
+	for (const command of [":put x", '/system/note/set note="x"']) {
+		test(`a login RouterOS refuses run-script is routeros/permission-denied, not an incomplete selection: ${command} (#527)`, async () => {
+			const refused: CmrScriptOutcome = {
+				selected: true,
+				sent: true,
+				error: new CentrsError({
+					code: "routeros/permission-denied",
+					summary: "x",
+					context: { detail: "not enough permissions (9)" },
+				}),
 			};
-			return { f, reads: () => reads };
-		};
-		const WRITE = '/system/note/set note="x"';
-
-		test("a write names the policies the login lacks", async () => {
-			const { f, reads } = withPolicy(async () => READER);
-			const envelope = await runFake(f, { command: WRITE, yes: true });
-			expect(reads()).toBe(1);
-			expect(envelope.data.targets[0]?.ok).toBe(true);
-			const warning = envelope.warnings.find(
-				(w) => w.code === "cmr/caller-policy-not-enforced",
-			);
-			expect(warning?.context).toEqual({
-				username: "agent",
-				group: "reader",
-				missing: ["write", "reboot"],
-				runsWith: ["read", "write", "test", "reboot"],
+			const f = fake({
+				inventory: [[CTL, C1]],
+				preflight: { "*1": refused, "*2": refused },
 			});
-		});
-
-		test("the confirmation error carries it before anything runs", async () => {
-			const { f } = withPolicy(async () => READER);
-			const error = await runFake(f, { command: WRITE }).catch(
-				(e: unknown) => e,
+			const error = await rejection(
+				runFake(f, { command, yes: true, username: "agent" }),
 			);
 			expect(error).toMatchObject({
-				code: "usage/confirmation-required",
-				context: { callerPolicy: { missing: ["write", "reboot"] } },
+				code: "routeros/permission-denied",
+				context: {
+					detail: "not enough permissions (9)",
+					path: "/cmr/device/run-script",
+					requiredPolicies: ["read", "write", "test", "reboot"],
+					username: "agent",
+				},
 			});
-			expect((error as CentrsError).summary).toContain("lacks write, reboot");
-			expect(f.dispatch).toEqual([]);
-			// The CLI's outer envelope keeps the warning itself, not only its context.
-			const envelope = buildExecuteCmrErrorEnvelope(
-				{ targetInput: "192.0.2.1", via: "native-api" },
-				error,
-			);
-			expect(envelope.warnings.map((w) => w.code)).toEqual([
-				"cmr/caller-policy-not-enforced",
-			]);
+			expect(error.remediation).toContain("for a read as well as a write");
 			expect(
 				buildExecuteCmrErrorEnvelope(
 					{ targetInput: "192.0.2.1", via: "https" },
 					error,
 				).meta.via,
 			).toBe("rest-api");
+			expect(f.dispatch).toEqual([]);
 		});
+	}
 
-		test("a login with every script policy gets no warning", async () => {
-			const { f } = withPolicy(async () => ({
-				...READER,
-				policy: ["read", "write", "test", "reboot", "api"],
-			}));
-			const envelope = await runFake(f, { command: WRITE, yes: true });
-			expect(envelope.warnings.map((w) => w.code)).not.toContain(
-				"cmr/caller-policy-not-enforced",
-			);
-		});
-
-		test("a read never reads the policy", async () => {
-			const { f, reads } = withPolicy(async () => READER);
-			const envelope = await runFake(f);
-			expect(reads()).toBe(0);
-			expect(envelope.data.targets[0]?.ok).toBe(true);
-		});
-
-		test("the policy read: own row, then its group, `!name` entries dropped", async () => {
-			const asked: string[] = [];
-			const adapter = {
-				apiRequest: async (request: {
-					path: string;
-					query?: readonly string[];
-				}) => {
-					asked.push(`${request.path}?${request.query?.join("&")}`);
-					return {
-						data:
-							request.path === "/user"
-								? [{ name: "agent", group: "reader" }]
-								: [{ name: "reader", policy: "read,test,api,!write,!reboot" }],
-					};
+	test("a login refused only at dispatch is a definite refusal for that member, not an unknown outcome", async () => {
+		const f = fake({
+			inventory: [[CTL, C1]],
+			dispatch: {
+				"*2": {
+					selected: true,
+					sent: true,
+					error: new CentrsError({
+						code: "routeros/permission-denied",
+						summary: "x",
+						context: { detail: "not enough permissions (9)" },
+					}),
 				},
-			} as unknown as Parameters<typeof readCmrCallerPolicy>[0];
-			expect(await readCmrCallerPolicy(adapter, "agent")).toEqual({
-				username: "agent",
-				group: "reader",
-				policy: ["read", "test", "api"],
-			});
-			expect(asked).toEqual(["/user?name=agent", "/user/group?name=reader"]);
-			const none = {
-				apiRequest: async () => ({ data: [] }),
-			} as unknown as Parameters<typeof readCmrCallerPolicy>[0];
-			expect(await readCmrCallerPolicy(none, "radius-user")).toBeUndefined();
+			},
 		});
-
-		test("an unreadable policy only loses the warning", async () => {
-			const { f } = withPolicy(async () => {
-				throw new Error("no permission");
-			});
-			const envelope = await runFake(f, { command: WRITE, yes: true });
-			expect(envelope.data.targets[0]?.ok).toBe(true);
-			expect(envelope.warnings.map((w) => w.code)).not.toContain(
-				"cmr/caller-policy-not-enforced",
-			);
+		const envelope = await runFake(f, {
+			command: '/system/note/set note="x"',
+			yes: true,
+			username: "agent",
 		});
+		expect(codes(envelope)).toEqual(["ok", "routeros/permission-denied"]);
+		expect(envelope.meta.operation?.cmr.dispatched).toBe(1);
+		const target = envelope.data.targets[1];
+		expect(target).toMatchObject({
+			error: {
+				context: { username: "agent", identity: "c1", dispatched: false },
+			},
+		});
+		expect(target?.ok === false && target.error.summary).toContain(
+			"was not sent to c1",
+		);
 	});
 
 	// The two ways a missing `/cmr/device` arrives (7.24.5 CHR, no `cmr` package).
@@ -420,28 +367,26 @@ describe("execute --cmr: selection and binding", () => {
 		return f;
 	};
 
-	for (const version of ["7.25", "7.25beta3", "7.24.5 (stable)"]) {
+	for (const version of ["7.25", "7.24.5 (stable)", "7.26beta5", "7.26rc1"]) {
 		test(`RouterOS ${version} is named as too old for CMR, not a missing package`, async () => {
 			const error = await rejection(runFake(withAbsence({ version })));
 			expect(error.code).toBe("routeros/version-unsupported");
 			expect(error.summary).toContain(`RouterOS ${version}`);
-			expect(error.summary).toContain("7.26beta1");
+			expect(error.summary).toContain("7.26rc2");
 			expect(error.context).toMatchObject({
 				capability: "cmr-controller",
 				version,
 				versionSource: "live",
-				supported: [{ min: "7.26beta1" }],
+				supported: [{ min: "7.26rc2" }],
 			});
 		});
 	}
 
-	test("a 7.26beta1 router without the package is named as such", async () => {
-		const error = await rejection(
-			runFake(withAbsence({ version: "7.26beta1" })),
-		);
+	test("a 7.26 router without the package is named as such", async () => {
+		const error = await rejection(runFake(withAbsence({ version: "7.26rc4" })));
 		expect(error.code).toBe("cmr/not-a-controller");
 		expect(error.summary).toContain("`cmr` package is not installed");
-		expect(error.context).toMatchObject({ version: "7.26beta1" });
+		expect(error.context).toMatchObject({ version: "7.26rc4" });
 	});
 
 	test("a CMR client names its controller", async () => {
@@ -856,16 +801,14 @@ describe("execute --cmr: dispatch outcomes", () => {
 	}
 
 	test("a policy refusal after earlier output is cmr/policy-denied and keeps that output", async () => {
-		// 7.26beta1, reported in the #454 review: the earlier statements ran.
-		const output =
-			"before\r\nnot enough permissions (9) (/user/add; line 3)\r\n";
+		// 7.26rc2 and rc4 (CMR11b): the earlier statements ran.
+		const output = "before\r\nnot enough permissions (9) (:export; line 3)\r\n";
 		const f = fake({
 			inventory: [[C1]],
 			dispatch: { "*2": row("failed", output) },
 		});
 		const envelope = await runFake(f, {
-			command:
-				':put before\n/system/note/set note="x"\n/user/add name=u group=read',
+			command: ':put before\n/system/note/set note="x"\n/export file=x',
 			yes: true,
 		});
 		const target = envelope.data.targets[0];
@@ -874,8 +817,51 @@ describe("execute --cmr: dispatch outcomes", () => {
 			error: { code: "cmr/policy-denied", context: { output } },
 		});
 		expect(target?.ok === false && target.error.summary).toContain(
-			"`not enough permissions (9) (/user/add; line 3)`",
+			"`not enough permissions (9) (:export; line 3)`",
 		);
+	});
+
+	test("only the last line of a failed client script picks the code", async () => {
+		const output =
+			"not enough permissions (9) on an earlier check\r\nno such item (4) (/ip/address/set; line 2)\r\n";
+		const f = fake({
+			inventory: [[C1]],
+			dispatch: { "*2": row("failed", output) },
+		});
+		const target = (await runFake(f)).data.targets[0];
+		expect(target).toMatchObject({
+			ok: false,
+			error: {
+				code: "routeros/no-such-item",
+				context: { detail: output.trim() },
+			},
+		});
+	});
+
+	test("a controller error that only mentions permissions does not claim nothing was sent", async () => {
+		const f = fake({
+			inventory: [[C1]],
+			dispatch: {
+				"*2": {
+					selected: true,
+					sent: true,
+					error: new CentrsError({
+						code: "routeros/permission-denied",
+						summary: "x",
+						context: {
+							detail:
+								"invalid value for script: expected string, got not enough permissions",
+						},
+					}),
+				},
+			},
+		});
+		const target = (await runFake(f)).data.targets[0];
+		expect(target).toMatchObject({
+			ok: false,
+			error: { code: "cmr/outcome-unknown" },
+		});
+		expect(JSON.stringify(target)).not.toContain('"dispatched":false');
 	});
 
 	test("a write is dispatched exactly once even when the call is lost (no retry)", async () => {

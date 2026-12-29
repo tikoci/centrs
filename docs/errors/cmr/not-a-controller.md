@@ -3,8 +3,8 @@
 `execute --cmr` was pointed at a router that does not answer `/cmr/device`, so
 it is not a CMR controller.
 
-centrs then reads the target's version. RouterOS older than 7.26beta1, where
-CMR does not exist, is reported as `routeros/version-unsupported` instead. This
+centrs then reads the target's version. RouterOS older than 7.26rc2, the
+first build centrs supports CMR on, is reported as `routeros/version-unsupported` instead. This
 error means the version has CMR (or could not be read), and `context.version`
 says which.
 

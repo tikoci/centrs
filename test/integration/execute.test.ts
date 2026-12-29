@@ -6,7 +6,7 @@ import { executeCmr } from "../../src/execute-cmr.ts";
 import { retrieve } from "../../src/retrieve.ts";
 import { retrieveWait } from "../../src/retrieve-wait.ts";
 import {
-	CMR_SINCE,
+	CMR_LAB_FLOOR,
 	EXECUTE_AS_STRING_TRAPS_AT_SCRIPT_END_SINCE,
 	exampleIds,
 	isChrIntegrationEnabled,
@@ -671,7 +671,7 @@ describeFast("execute against CHR", () => {
 				() => undefined,
 				(error: CentrsError) => error,
 			);
-			const cmrCapable = routerOsAtLeast(chr.state.version, CMR_SINCE);
+			const cmrCapable = routerOsAtLeast(chr.state.version, CMR_LAB_FLOOR);
 			expect(noCmr?.code).toBe(
 				cmrCapable ? "cmr/not-a-controller" : "routeros/version-unsupported",
 			);

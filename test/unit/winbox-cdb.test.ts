@@ -48,6 +48,33 @@ const encryptedSamples = [
 	},
 ] as const;
 
+// Encrypted by WinBox itself, so these check centrs against an independent
+// writer. The first predates centrs' own encryption. The second was written by
+// `centrs devices`, then edited and saved in WinBox 4.5 on macOS (#262). All
+// credentials are fake.
+const winBoxEncryptedSamples = [
+	{
+		encrypted: "encrypted-min-with-one-normal-one-romon.cdb",
+		password: "123",
+		targets: ["192.168.74.1", "EE:C2:EA:F1:F6:87"],
+	},
+	{
+		encrypted: "encrypted-saved-by-winbox-4.5-test-one.cdb",
+		password: "test-one",
+		targets: [
+			"192.0.2.10",
+			"192.0.2.10",
+			"192.0.2.11:18291",
+			"edge1.example.net",
+			"[2001:db8::5]",
+			"AA:BB:CC:00:11:22",
+			"192.0.2.12",
+			"__default__",
+			"192.0.2.99",
+		],
+	},
+] as const;
+
 describe("WinBox CDB", () => {
 	test("parses the minimal open file", () => {
 		const file = parseFixture("min.cdb");
@@ -457,6 +484,73 @@ describe("WinBox CDB", () => {
 			).toEqual(encrypted);
 		});
 	}
+
+	for (const sample of winBoxEncryptedSamples) {
+		test(`reads and reproduces ${sample.encrypted}, saved by WinBox`, () => {
+			const encrypted = readFixture(sample.encrypted);
+			const file = parseWinBoxCdb(decryptWinBoxCdb(encrypted, sample.password));
+			if (file.mode !== "open") {
+				throw new Error(`Expected ${sample.encrypted} to decrypt as open.`);
+			}
+			expect(decodeWinBoxCdbEntries(file).map((entry) => entry.target)).toEqual(
+				[...sample.targets],
+			);
+			const salt = encrypted.slice(4, 4 + WINBOX_CDB_ENCRYPTED_SALT_LENGTH);
+			expect(
+				encryptWinBoxCdb(encodeOpenWinBoxCdb(file.records), sample.password, {
+					salt,
+				}),
+			).toEqual(encrypted);
+			expect(() => decryptWinBoxCdb(encrypted, "wrong")).toThrow(
+				WinBoxCdbWrongPasswordError,
+			);
+		});
+	}
+
+	// The open copy of this list was committed with it, before centrs could
+	// encrypt, so neither side of the comparison comes from centrs.
+	test("matches the open copy of a WinBox-encrypted file byte for byte", () => {
+		const encrypted = readFixture(
+			"encrypted-min-with-one-normal-one-romon.cdb",
+		);
+		const open = readFixture(
+			"romon-mac-saved-with-no-password-enabled-with-winbox-proxy-using-claude-saved.cdb",
+		);
+		const salt = encrypted.slice(4, 4 + WINBOX_CDB_ENCRYPTED_SALT_LENGTH);
+		expect(decryptWinBoxCdb(encrypted, "123")).toEqual(open);
+		expect(encryptWinBoxCdb(open, "123", { salt })).toEqual(encrypted);
+	});
+
+	test("keeps centrs entries and WinBox edits after a WinBox 4.5 save", () => {
+		const file = parseWinBoxCdb(
+			decryptWinBoxCdb(
+				readFixture("encrypted-saved-by-winbox-4.5-test-one.cdb"),
+				"test-one",
+			),
+		);
+		if (file.mode !== "open") {
+			throw new Error("Expected the WinBox 4.5 sample to decrypt as open.");
+		}
+		const entries = decodeWinBoxCdbEntries(file);
+		const find = (target: string) =>
+			entries.find((entry) => entry.target === target);
+		expect(find("[2001:db8::5]")).toMatchObject({
+			user: "admin",
+			password: "pw-v6",
+			group: "v6",
+			savedPassword: true,
+		});
+		expect(find("192.0.2.12")).toMatchObject({
+			comment: "edited in winbox",
+			commentMirror: "edited in winbox",
+			savedPassword: false,
+		});
+		expect(find("192.0.2.99")).toMatchObject({
+			user: "wb",
+			password: "wb-pass",
+			savedPassword: true,
+		});
+	});
 });
 
 const OPEN_MAGIC = Uint8Array.from([0x0d, 0xf0, 0x1d, 0xc0]);

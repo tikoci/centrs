@@ -385,7 +385,7 @@ run and stays silent, including one fed by a lone substitution
 ## CMR clients through their controller (`--cmr`)
 
 `execute <controller> --cmr --labels <expr> -- '<command>'` runs one command on
-the CMR clients (RouterOS 7.26beta1+) that a RouterOS label expression selects
+the CMR clients (RouterOS 7.26rc2+) that a RouterOS label expression selects
 on the controller (#450). The `<controller>` is an ordinary single target: a
 positional or CDB identity, one `--quickchr`, or `--host`. It is resolved and
 authenticated as usual, and **only the controller's credentials are used**. A
@@ -398,9 +398,9 @@ client directly.
 The other surfaces that touch CMR, and the builds it is checked on, are in
 [`components/cmr/README.md`](../../components/cmr/README.md).
 
-CMR is beta-only: it first shipped in 7.26beta1, and the controller also needs
-the optional `cmr` package. When the target has no `/cmr/device`, centrs reads
-its version to say why. A router older than 7.26beta1 is
+CMR first shipped in 7.26, and the controller also needs the optional `cmr`
+package. centrs supports it from 7.26rc2; the 7.26 betas are not supported. When the target has no `/cmr/device`, centrs reads
+its version to say why. A router older than 7.26rc2 is
 `routeros/version-unsupported` (`capability: cmr-controller`). A newer one
 without the package is `cmr/not-a-controller`, which also names the controller
 when the target is itself a CMR client.
@@ -419,7 +419,7 @@ when the target is itself a CMR client.
   identity selects it only while the controller's `/cmr auto-labels` includes
   `identity` (the default `all` does). On 7.26beta1, after `auto-labels=version`
   a client's row still *showed* its identity label but no longer matched it.
-- **One `run-script` call per device.** On 7.26beta1, `run-script` result rows
+- **One `run-script` call per device.** `run-script` result rows
   carry no device id, and their `device` key (`identity@address`) changed
   *during* a call when a client dropped. So centrs never matches rows to
   devices by name. Every controller call selects exactly one `/cmr/device` row
@@ -444,11 +444,9 @@ when the target is itself a CMR client.
   (`cmr/membership-changed`); a replacement row is never adopted, even when it
   matches the labels. If that per-member read fails, the member is not sent the
   command and its error says so (`context.dispatched: false`). The per-member
-  read is host-side, not atomic with the call: on 7.26beta1 a client script
-  cannot check its own key (`/cmr/client get local-id` reads `*****` inside
-  `run-script`) and `numbers=` does not take `ids`. From beta4, `local-id` is visible
-  inside the script (CMR-D7), but centrs still uses host-side binding; this
-  is not an atomic client-side key check. After dispatch, a sent result is reported
+  read is host-side, not atomic with the call, because `numbers=` does not take
+  `ids`. A client script could read its own `local-id` (CMR-D7), but centrs
+  does not use that as a check. After dispatch, a sent result is reported
   as `cmr/outcome-unknown` if the key changed during the call, or if the
   inventory cannot be re-read (cancelled or unreadable) to confirm which client
   answered. A CMR `skipped` stays `cmr/client-disconnected`, because nothing was
@@ -456,23 +454,20 @@ when the target is itself a CMR client.
 - **Write gate:** one `--yes`/TTY confirmation, naming how many clients will run
   it, how many were excluded, and through which controller. Clients that failed
   validation are never sent the command.
-- **The controller login is not the limit (#456).** On 7.26beta1, RouterOS
-  does not check the caller's policy against a CMR script. `run-script`
-  needed only `read` + `api` on the controller login, and
-  `/cmr/device/reboot` only `read` + `test` + `api`. A login refused a direct
-  write (`not enough permissions (9)`) still wrote to clients and to the
-  controller's own row through `run-script`, and rebooted a client through
-  both. So a "reader" login on a 7.26beta1 controller is not read-only, and
-  centrs' write gate (and `mcp=ro` on MCP) is the only gate. MikroTik
-  [says](https://forum.mikrotik.com/t/7-26beta-development-is-released/273582/139) 7.26beta2 refuses this for a `read` group; #527 now carries
-  direct beta3–beta5 evidence that `run-script` needs both `write` and
-  `reboot`. beta2 was never published, so beta3 is the first build that has
-  it; MikroTik places the change in beta2. For a write,
-  centrs reads the login's own `/user` row and `/user/group` once (both are
-  readable with just `read` + `api`). When the login lacks `write`, `test` or
-  `reboot`, the result and the confirmation error carry
-  `cmr/caller-policy-not-enforced` naming what it lacks. A failed read only
-  loses the warning.
+- **The controller login needs `read`, `write`, `test` and `reboot`**, all
+  four, for a read as well as a write. RouterOS refuses `run-script` to any
+  other login, and centrs reports that as `routeros/permission-denied` with
+  `context.requiredPolicies` (#527, CMR15). The preflight normally gets that
+  answer, and then nothing is dispatched. If the login loses a policy after the
+  preflight, only the refused clients are not sent the command: the others may
+  have run it, so check every member's result before a retry. A read-only
+  controller login cannot use `--cmr`. centrs takes this from
+  RouterOS's answer and does not read the login's group itself.
+- **A login that has them is close to full control of every client it
+  selects.** A script is not held to the login's policies: one without
+  `policy` or `sensitive` added a user on a client (CMR11c), and quickchr's
+  study also read a secret in plaintext and saved an unencrypted backup
+  ([FINDINGS.md → run-script and policy](https://github.com/tikoci/quickchr/blob/main/examples/cmr/FINDINGS.md#run-script-and-policy)).
 - **Dispatch:** one call per validated member, sending the input unchanged with
   `timeout=` set from `--timeout` (capped at 55 s, under CMR's ~60 s per-call
   ceiling). Every call pins `strategy=parallel fail-policy=continue
@@ -488,26 +483,12 @@ when the target is itself a CMR client.
   that error says the command already ran (`context.dispatched: true`). A `failed` runtime
   error maps through the usual `routeros/*` table. `skipped` →
   `cmr/client-disconnected`.
-- **What a client script may do:** On 7.26beta1, CMR runs it with only the `read`, `write`,
-  `test` and `reboot` policies and no user session. A command that needs
-  another policy (`/user add`, `/tool sniffer`) passes `:parse` on the client
-  and is refused when it runs: `cmr/policy-denied`. The script stops at that
-  statement, but statements before it already ran and are not rolled back;
-  their output is in `context.output`. On 7.26beta1 sensitive
-  values read back as `*` or empty. Multi-line commands run every line (the
-  manual says single-line; 7.26beta1 ran both LF and CRLF scripts in full), and
-  `/export` works. From beta4, `/user/add` succeeds and `local-id` is
-  visible inside the script (CMR11, CMR11b, CMR-D7). On 7.26beta5, quickchr's
-  policy study measured more: from a controller login with only
-  `read,write,reboot,test,api,rest-api`, a script added a `group=full` user and
-  a user group, printed a PPP secret in plaintext and saved an unencrypted
-  backup, and `/tool/sniffer/start` returned success (whether the sniffer ran
-  was not read back); only `/export file=` was refused
-  ([FINDINGS.md → run-script and policy](https://github.com/tikoci/quickchr/blob/9bce9f237a1815cb5ae25cfde71b29cd45272073/examples/cmr/FINDINGS.md#run-script-and-policy)).
-  So a `write`+`reboot` controller login is close to full control of every
-  client it selects, whatever else its group lacks.
-  `cmr/policy-denied` still describes an actual runtime permission refusal,
-  not a promise that any of these fail.
+- **What a client script may not do:** RouterOS decides that on the client,
+  when the statement runs, so `:parse` accepts it first. `/export file=` is the
+  only one known to be refused: `cmr/policy-denied`. The script stops there,
+  but statements before it already ran and are not rolled back; their output is
+  in `context.output` (CMR11, CMR11b). `/export` without `file=` works, and
+  multi-line commands run every line (the manual says single-line).
 - **Unknown outcomes:** a CMR timeout (`timed out (6)`, `std failure: timeout
   (13)`), a local deadline, a cancellation, or a lost call after sending all
   give `cmr/outcome-unknown`. A cancellation before anything is sent, including
@@ -524,8 +505,8 @@ when the target is itself a CMR client.
   `execute <controller> --cmr` adds addresses. That only works when the client
   can also be reached directly; otherwise re-run a read through `--cmr`.
 - **Not on MCP** until delegated authorization is designed (#449). That design
-  must not assume RouterOS refuses a fleet write for a `!write` login (see
-  above). `retrieve --cmr` is deferred: `docs/MATRIX.md` → CMR across
+  must not take RouterOS policy for a per-client limit (see above).
+  `retrieve --cmr` is deferred: `docs/MATRIX.md` → CMR across
   surfaces.
 
 `/cmr/device/dashboard` is an interactive console view, refused as
@@ -580,17 +561,14 @@ exactly as typed.
   - `cmr/empty-selection`: by the controller's inventory now, nothing is
     selected. RouterOS refuses this for a `/cmr/device` command; it accepts
     a rule whose labels match nothing.
-  - `cmr/caller-policy-not-enforced` for `run-script` and `reboot`, as for
-    `--cmr` above (#456).
 - **Not resolved:** an abbreviated selector argument (`lab=all`),
   `--via ssh` or `mac-telnet`, `/cmr/upgrade/job/run-next` (a job's devices
   are not in the inventory), and a failed read. The gate still names the
   fleet command and says why its reach is unknown, for example `would reach
   the CMR devices it selects through controller ctl (not resolved: an upgrade
   job's devices are not in the inventory)`, and `error.context.cmr` has
-  `unresolved` instead of the counts. A failed read never blocks the command,
-  and after a transport or login failure the policy read is skipped. Two
-  cases are not recognized as fleet commands at all and keep the plain
+  `unresolved` instead of the counts. A failed read never blocks the command.
+  Two cases are not recognized as fleet commands at all and keep the plain
   wording: script-shaped input (a positional id or `[find …]`) and CDB fan-out
   to several controllers, which has its own gate.
 

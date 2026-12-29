@@ -137,7 +137,7 @@ READMEs. Cell states are the same as the grid's.
 | Component | Kind | State | Contract and evidence |
 | --------- | ---- | ----- | --------------------- |
 | explain / offline baseline | analysis | `verified` | `commands/explain/README.md` → Offline baseline acceptance; offline examples in `test/unit/explain.test.ts`, focused `test/unit/explain-*` suites, and CHR captures under `test/fixtures/explain/`. The token partition is scored against device `highlight` by `test/unit/explain-highlight-agreement.test.ts` and `test/fixtures/explain/highlight-agreement.json`. The public entry is `@tikoci/centrs/explain`; its dependency boundary and executed browser-consumer proof are gated by `test/unit/explain-browser-entry.test.ts` (`bun run explain:browser-consumer`). #322's fixed-size 16× depth guard and deterministic structural-work guards close the bounded-execution criterion. Closed history: #90 (correctness, token agreement #264/#263, consumer verification, bounded execution #322). Follow-on work: [Explain for agents](#explain-for-agents). |
-| cmr | target source | `CHR-passed` (7.26beta5) | `components/cmr/README.md`: the surfaces that touch CMR, `test/integration/execute-cmr.test.ts`, and what is known per beta. The suite also passes on 7.26beta3–beta5 under `CENTRS_CMR_VERSION`, with version splits in `test/integration/chr.ts`; the lab defaults to 7.26beta5 (#527). |
+| cmr | target source | `CHR-passed` (7.26rc4) | `components/cmr/README.md`: the surfaces that touch CMR, `test/integration/execute-cmr.test.ts`, and the supported builds (7.26rc2 and later; the betas are not supported, #527). |
 | native-api | transport | grid | Used by `retrieve`, `api`, `execute`, and `transfer`; wire facts in `src/protocols/native-api.ts`. |
 | ssh / sftp | transport | grid | Used by `transfer`, `execute`, and `terminal`; facts in `src/protocols/ssh.ts`, `src/protocols/sftp.ts`, and `src/terminal.ts`. |
 | mac-telnet | transport | grid | Used by `execute` and `terminal`; facts in `src/protocols/mac-telnet.ts`, `src/protocols/mac-telnet-console.ts`, `src/protocols/mtwei.ts`, and `src/protocols/adapter.ts`. |
@@ -181,8 +181,8 @@ maintainer adds it here.
    back to the next available transport and reports each hop; a pinned `--via`
    still never falls back. Ports are stored per service, not as one `port=`.
    Issues: #588, #620, #621, #622, #131. Done: the default and its fallback
-   (#588). Left: per-service env and config port keys (#620), the legacy
-   `port=` tip (#621).
+   (#588), per-service env and config port keys (#620), the legacy `port=`
+   tip (#621) and `via` aliases (#131). #622 was closed as not planned.
    [Protocol selection](CONSTITUTION.md#protocol-selection) changes in the
    same PR.
 2. **[Devices and onboarding](#devices-and-onboarding).** Port discovery
