@@ -48,7 +48,7 @@ import {
 	stat,
 	unlink,
 } from "node:fs/promises";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import { CentrsError } from "../errors.ts";
 import { mkdirPrivate } from "./private-dir.ts";
 import { BrokenSymlinkError, resolveSymlinkTarget } from "./symlink-target.ts";
@@ -161,11 +161,15 @@ export async function listWinBoxCdbBackups(
 			return [];
 		}
 		// The CDB is gone, which is when its backups matter: look where the link
-		// says it was. `ENOENT` rules out a loop, so a chain of links ends.
-		const dir = await realpath(dirname(path)).catch(() => undefined);
+		// says it was. `ENOENT` rules out a loop, so a chain of links ends. The
+		// path is joined as text: normalizing `a/../b` is wrong when `a` is a link.
+		const next = isAbsolute(error.linkTarget)
+			? error.linkTarget
+			: `${dirname(path)}/${error.linkTarget}`;
+		const dir = await realpath(dirname(next)).catch(() => undefined);
 		return dir === undefined
 			? []
-			: listWinBoxCdbBackups(resolve(dir, error.linkTarget));
+			: listWinBoxCdbBackups(join(dir, basename(next)));
 	}
 	const dir = dirname(target);
 	const prefix = backupPrefix(target);
@@ -374,7 +378,7 @@ async function writeUnlocked(
 			// created after the revision check, possibly with plaintext over an
 			// encrypted file. A collision becomes `cdb/conflict`, and a retrying
 			// caller reloads the new file and its encryption (#697 review).
-			if (await publishNew(tempPath, target, options.platform)) {
+			if (await publishNew(tempPath, target, path, options.platform)) {
 				// Linked: drop the temp name, which holds the same bytes,
 				// credentials included. A failure here must not report the write
 				// as failed (a caller would retry a committed write), but Windows
@@ -489,6 +493,7 @@ async function renameReplacing(
 async function publishNew(
 	tempPath: string,
 	target: string,
+	shownPath: string,
 	platform: NodeJS.Platform | undefined,
 ): Promise<boolean> {
 	try {
@@ -496,7 +501,7 @@ async function publishNew(
 		return true;
 	} catch (error) {
 		if (errorCode(error) === "EEXIST") {
-			await refuseExisting(target, error);
+			await refuseExisting(target, shownPath, error);
 		}
 		if (!isHardLinkUnsupported(error)) {
 			throw error;
@@ -506,6 +511,7 @@ async function publishNew(
 		if (await entryExists(target)) {
 			await refuseExisting(
 				target,
+				shownPath,
 				Object.assign(
 					new Error(`EEXIST: file already exists, rename -> '${target}'`),
 					{ code: "EEXIST" },
@@ -521,8 +527,12 @@ async function publishNew(
  * is `cdb/conflict`; anything else that is not a readable file (a dangling
  * symlink, say) throws `cause`, the EEXIST that found it.
  */
-async function refuseExisting(target: string, cause: unknown): Promise<never> {
-	await assertWinBoxCdbRevision(target, WINBOX_CDB_ABSENT_REVISION);
+async function refuseExisting(
+	target: string,
+	shownPath: string,
+	cause: unknown,
+): Promise<never> {
+	await assertWinBoxCdbRevision(target, WINBOX_CDB_ABSENT_REVISION, shownPath);
 	throw cause;
 }
 
