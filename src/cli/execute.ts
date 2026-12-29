@@ -73,7 +73,7 @@ export const executeCommand: CliCommandMetadata = {
 		{
 			flag: "--cmr",
 			description:
-				"Run on CMR clients through their controller: the <target> is the controller (RouterOS 7.26beta1+, `cmr` package). Needs `--labels`; native-api or rest-api only.",
+				"Run on CMR clients through their controller: the <target> is the controller (RouterOS 7.26rc2+, `cmr` package). Needs `--labels`; native-api or rest-api only.",
 		},
 		{
 			flag: "--labels",

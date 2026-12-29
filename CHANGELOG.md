@@ -55,6 +55,15 @@ to `@next`; `@latest` stays on 0.1.10.
 
 ### Changed
 
+- **`execute --cmr` supports RouterOS 7.26rc2 and later**, no longer the 7.26
+  betas (#527). RouterOS now wants `read`, `write`, `test` and `reboot` on the
+  controller login for any CMR fleet command, reads included. A login without
+  them gets `routeros/permission-denied` naming the four, where it used to get
+  `cmr/selection-incomplete` and advice to raise `--timeout`. The
+  `cmr/caller-policy-not-enforced` warning, which said RouterOS does not check
+  this, is retired, with the library's `CmrCallerPolicy` type and
+  `CmrController.callerPolicy`. `cmr/policy-denied` no longer lists `/user/add`
+  as refused: a CMR script can run it.
 - **native-api is the default transport of `retrieve` and `api`**, as it was of
   `execute`, and all three fall back to rest-api (#588). The fallback happens
   only when the API service never answered: refused, unreachable, no connection

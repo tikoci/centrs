@@ -33,12 +33,6 @@
  */
 
 import type { ProtocolAdapter } from "../protocols/adapter.ts";
-import {
-	CMR_SCRIPT_POLICIES,
-	type CmrCallerPolicy,
-	cmrCallerPolicyWarning,
-	readCmrCallerPolicy,
-} from "./cmr.ts";
 import type { Warning } from "./envelope.ts";
 
 type FleetKind = "device" | "rule" | "trigger" | "job";
@@ -65,17 +59,6 @@ const FLEET_COMMANDS: readonly FleetEntry[] = [
 	{ menu: ["cmr", "wifi"], verbs: RULE_VERBS, kind: "rule" },
 	{ menu: ["cmr", "wifi", "radio"], verbs: RULE_VERBS, kind: "rule" },
 ];
-
-/**
- * The policies a fleet command runs with on the clients, where #456 measured
- * that RouterOS does not check them against the controller login (7.26beta1):
- * `run-script` needs only `read` + `api`, `reboot` only `read` + `test` +
- * `api`. Other fleet commands were not measured, so they carry no warning.
- */
-const RUNS_WITH: Readonly<Record<string, readonly string[]>> = {
-	"/cmr/device/run-script": CMR_SCRIPT_POLICIES,
-	"/cmr/device/reboot": ["reboot"],
-};
 
 /** WiFi band labels select radios, not devices (manual: `+2ghz`, `+5ghz`, `+6ghz`). */
 const BAND_LABEL = /^\+[256]ghz$/;
@@ -445,42 +428,28 @@ export function cmrFleetReadable(via: string): boolean {
 }
 
 /**
- * Read a fleet command's scope (and, for `run-script`/`reboot`, the caller's
- * policy) on the controller. Best effort: a failed read leaves the scope
- * unresolved and the gate as strict as before.
+ * Read a fleet command's scope on the controller. Best effort: a failed read
+ * leaves the scope unresolved and the gate as strict as before. Whether the
+ * login may run the command is RouterOS's to answer (`CMR_FLEET_POLICIES`).
  */
 export async function readCmrFleet(
 	command: CmrFleetCommand,
 	adapter: Pick<ProtocolAdapter, "apiRequest">,
-	username: string | undefined,
 ): Promise<CmrFleetRead> {
 	const read = async (menu: string) => {
 		const result = await adapter.apiRequest({ verb: "print", path: menu });
 		return Array.isArray(result.data) ? (result.data as Row[]) : [];
 	};
 	let scope: CmrFleetScope;
-	let unreachable = false;
 	try {
 		scope = await resolveCmrFleetScope(command, read);
 	} catch (error) {
 		const code =
 			error instanceof Error && "code" in error ? String(error.code) : "error";
-		// The policy read would wait out the same dead controller (or login).
-		unreachable = code.startsWith("transport/") || code.startsWith("auth/");
 		scope = {
 			command: command.command,
 			unresolved: `the controller read failed (${code})`,
 		};
 	}
-	const warnings = cmrFleetWarnings(scope);
-	const runsWith = RUNS_WITH[command.command];
-	if (runsWith !== undefined && username && !unreachable) {
-		const caller: CmrCallerPolicy | undefined = await readCmrCallerPolicy(
-			adapter,
-			username,
-		);
-		const warning = caller && cmrCallerPolicyWarning(caller, runsWith);
-		if (warning) warnings.push(warning);
-	}
-	return { scope, warnings };
+	return { scope, warnings: cmrFleetWarnings(scope) };
 }

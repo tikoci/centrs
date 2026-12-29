@@ -198,9 +198,9 @@ prompt) → otherwise `usage/confirmation-required`. Consequences:
 - Streaming does **not** imply read-only: an async-but-mutating command like
   `/system/license/renew --stream` still confirms.
 - A controller's CMR fleet commands (`/cmr/device/{run-script,reboot,upgrade,pair}`,
-  `/cmr/upgrade/trigger`, `/cmr/upgrade/job/run-next`) are writes whatever
-  RouterOS policy the login has: on 7.26beta1 `run-script` needs only `read` +
-  `api` on the controller (#456).
+  `/cmr/upgrade/trigger`, `/cmr/upgrade/job/run-next`) are writes, whatever the
+  script does. RouterOS also wants `read`, `write`, `test` and `reboot` on the
+  controller login (#527).
   Before the gate, `api` reads the controller's `/cmr/device` inventory and
   names the devices the request reaches, the controller's own row included,
   with the same warnings as plain `execute`. Where the reach cannot be

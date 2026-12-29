@@ -44,6 +44,7 @@ import {
 	MNDP_TTL_TLV_SINCE,
 	recordIntegrationEvidence,
 	routerOsAtLeast,
+	routerOsDurationSeconds,
 	startIntegrationChr,
 } from "./chr.ts";
 import { startMndpL2Bridge } from "./mndp-l2-bridge.ts";
@@ -86,21 +87,6 @@ async function waitForQuiet(
 		}
 	}
 	return true;
-}
-
-/** Seconds in a RouterOS duration such as `30s`, `10m` or `1h30m`. */
-function routerOsDurationSeconds(text: string): number | undefined {
-	const match =
-		/^(?:(\d+)w)?(?:(\d+)d)?(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$/.exec(text);
-	if (!match || text === "") return undefined;
-	const [, w, d, h, m, sec] = match.map((part) => Number(part ?? 0));
-	return (
-		(w ?? 0) * 604_800 +
-		(d ?? 0) * 86_400 +
-		(h ?? 0) * 3_600 +
-		(m ?? 0) * 60 +
-		(sec ?? 0)
-	);
 }
 
 function asRecord(value: unknown): Record<string, string> {
