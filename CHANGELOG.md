@@ -485,8 +485,10 @@ to `@next`; `@latest` stays on 0.1.10.
 - `btest server` reports a client that asks for parallel TCP connections, which
   RouterOS does by default, as `transport/capability-unsupported` and names
   `connection-count=1` (#653). It used to list a zero-byte session.
-- btest UDP sends in batches of up to 4 datagrams and slows to about 20 packets
-  a second when the peer reports nothing received. The client summary adds
+- btest UDP without a speed cap sends in batches of up to 4 datagrams. With or
+  without a cap, it slows to about 20 packets a second, or the cap if that is
+  lower, when the peer reports nothing received or sends no report for two
+  intervals. The JSON and YAML summary of a UDP client that transmits adds
   `data.peerRxBytes`, what the peer confirmed (#652, #172).
 - `explain` reports exact UTF-8 byte spans for brackets after non-ASCII text or
   a BOM, not the whole statement (#693).
@@ -538,7 +540,8 @@ to `@next`; `@latest` stays on 0.1.10.
   ([#714](https://github.com/tikoci/centrs/issues/714)). It is slow on deeply
   nested braces, and one valid script is a false `fail`
   ([#715](https://github.com/tikoci/centrs/issues/715)). The `--yes` gate of
-  `execute` does not use this result.
+  `execute` does not use this result, but its offline validation runs the same
+  analyzer, so a false `fail` stops `execute` before it connects.
 
 ## 0.1.10 — 2026-11-05
 

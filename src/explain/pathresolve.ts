@@ -537,7 +537,7 @@ export function rangeForResolution(
 
 /** The canonical path of one statement in source order (Q4). */
 export interface StatementResolution {
-	/** Source ownership from traversal, independent of potentially widened spans. */
+	/** Source ownership from traversal, not inferred from spans. */
 	ownership?: {
 		/** Index of the statement whose scope body contains this statement. */
 		parent: number;

@@ -14,4 +14,5 @@ callers that pass `concurrency` *(code)*.
 ## Fix
 
 Pass a positive integer, for example `--concurrency 4`, or leave it out. The
-default is 4, or 8 when every target uses REST.
+default is 8 for `transfer`, for a pinned `--via` or `CENTRS_VIA` other than
+native-api, and when every target starts on REST. Otherwise it is 4.

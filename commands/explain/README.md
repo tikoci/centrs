@@ -13,7 +13,7 @@ Status: offline baseline `verified`; live probes over `rest-api` and `native-api
 `CHR-passed`. **`centrs explain '<input>'` runs without a router or CDB**, and
 `centrs explain <router> '<input>'` adds read-only device evidence.
 [`docs/MATRIX.md`](../../docs/MATRIX.md#components) tracks these separately;
-[#90](https://github.com/tikoci/centrs/issues/90) indexes the remaining tasks.
+what remains is in its [Explain for agents](../../docs/MATRIX.md#explain-for-agents) theme.
 The spec is ratified on the [phase-0 grounding lab](#phase-0-ratification-185).
 Load-bearing rules — envelope, errors, settings precedence, identity,
 validation, protocol selection — live in
@@ -1510,8 +1510,9 @@ one implementation — design A is the tolerant token list truncated at its firs
 | argument tokens | 16,652 | 20,481 | 31,310 |
 | missing-separator runs found | 0 | 0 | 0 |
 
-A further 58 statements sit outside every column because their bytes are not
-addressable (normalized, or a span widened to the enclosing statement); the
+This was measured before #719 made nested spans exact. A further 58 statements
+sat outside every column because their bytes were not addressable (normalized,
+or a span widened to the enclosing statement); the
 sweep counts them rather than dropping them silently, since `explain.ts` refuses
 those too and lexing them here would measure a reading the product does not
 offer.

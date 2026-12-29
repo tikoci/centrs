@@ -1778,7 +1778,7 @@ export function explainCommand(
 		ev: EV.blocks,
 	}));
 	// Link the existing outer-block inventory in UTF-16 source coordinates.
-	// Q4's traversal supplies parentage even when Unicode widened descendant spans.
+	// Q4's traversal supplies parentage even when a non-ASCII parent changes offsets.
 	const sourceOffset = (byte: number): number =>
 		coordinates.ascii
 			? byte
@@ -2200,7 +2200,7 @@ function argumentsOf(
 		return {
 			arguments: {
 				read: false,
-				why: "this statement's bytes are not addressable: its text was normalized (non-ASCII), or its span was widened to the enclosing statement",
+				why: "this statement's bytes are not addressable: its text was normalized (non-ASCII)",
 			},
 		};
 	const lexed = lexArguments(

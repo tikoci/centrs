@@ -184,8 +184,10 @@ Remove the key from the `.env`, or pass it as a flag (`--password-file`).
   `centrs_devices` can also add/set/remove CDB records in-band, and
   `centrs_discover` can save MNDP neighbors, with `confirm: true`. The allowlist
   and the write policy are *the same CDB data* you already manage — see
-  `commands/mcp/`. Each call dials the CDB snapshot it was authorized against;
-  see the [security policy](SECURITY.md#device-access-and-cdb-integrity).
+  `commands/mcp/`. Builds with #722 dial the CDB snapshot each call was
+  authorized against. Published builds through `0.2.0-next.33`, `0.1.10`
+  included, can still read the CDB again; see the
+  [security policy](SECURITY.md#device-access-and-cdb-integrity).
 
 `devices` owns CDB mutations, including those requested through MCP or
 `discover --save`. Record mutations use a cross-process lock, a loaded-revision check,

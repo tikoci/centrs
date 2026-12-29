@@ -12,7 +12,7 @@ install without it works for every non-quickchr path and only fails here.
 
 ## Fix
 
-- Install the package: `bun add @tikoci/quickchr` (0.5.4 or later).
+- Install the package: `bun add '@tikoci/quickchr@>=0.5.4 <1'`.
 - Or bypass quickchr entirely and target the device directly with `--host`
   (plus `--username`/`--password`/`--ssh-key` or a CDB record).
 

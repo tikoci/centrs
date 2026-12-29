@@ -5,7 +5,7 @@ Each numbered example is an executable spec. btest is a peer protocol (no router
 matrix's honest grounding split (`docs/MATRIX.md` → Components, the `btest` rows):
 
 - **Gated `CHR-passed` (server cell): CHR client → centrs server** — examples
-  **1–3** are the asserted set. `@tikoci/quickchr` boots a CHR; its
+  **1–3** and **5** are the asserted set. `@tikoci/quickchr` boots a CHR; its
   `/tool/bandwidth-test` dials the host at the SLIRP gateway `$GW` (`10.0.2.2`)
   where the centrs server listens on `--bind 0.0.0.0`. No hostfwd (guest→host).
   Gated UDP coverage is **transmit** (guest-originated, so SLIRP NATs it cleanly);
@@ -13,11 +13,10 @@ matrix's honest grounding split (`docs/MATRIX.md` → Components, the `btest` ro
   questions). `test/integration/btest.test.ts` drives the CHR side with
   centrs's already-`CHR-passed` `execute`/REST path and cross-checks throughput /
   loss / direction against the CHR's own `/tool/bandwidth-test` status output
-  (CHR 7.23.1, `bun run test:integration`). Examples **4** (wrong-credentials) and
-  **5** (multi-connection TCP) are **designed but not yet gated** — the auth-reject
-  path is covered by the loopback unit test, and example 5 is the **server's**
-  refusal of parallel TCP joins (#653; the **client** fan-out is example 11) — so
-  they are not part of the asserted run.
+  (CHR 7.23.1, `bun run test:integration`). The same suite gates example **5**,
+  the **server's** refusal of parallel TCP joins (#653; the **client** fan-out is
+  example 11). Example **4** (wrong-credentials) is **designed but not yet
+  gated**: the loopback unit test covers the auth-reject path.
 - **Gated `CHR-passed` (client cell): centrs client → CHR bandwidth-server** —
   examples **6** (TCP receive) and **8** (EC-SRP5 client role + wrong-password
   reject) are *also* asserted directly against a real RouterOS
@@ -128,15 +127,16 @@ an authentication failure.
 
 ### 5. Multi-connection TCP is refused (server)
 
-> *Not gated on CHR.* The server does not accept parallel TCP joins. The
-> **client** fan-out (example 11) is separate, and is implemented and gated.
+> Gated on CHR. The server does not accept parallel TCP joins. The **client**
+> fan-out (example 11) is separate, and is also implemented and gated.
 
 ```bash
 centrs btest server --authenticate=false --bind 0.0.0.0 --duration 20s --format json
 ```
 
-CHR runs `/tool/bandwidth-test $GW protocol=tcp direction=transmit
-connection-count=4 duration=10s`. The server opens no data session and reports a
+CHR runs `/tool/bandwidth-test $GW protocol=tcp direction=receive duration=5s`,
+which asks for RouterOS's default of 20 connections. CHR ends with `test
+unsupported`. The server opens no data session and reports a
 `transport/capability-unsupported` session warning that names
 `connection-count=1` (#653).
 

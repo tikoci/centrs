@@ -13,9 +13,10 @@ RouterOS write and in-band CDB registration through `centrs_devices add`.
 `src/mcp.ts` is the runtime barrel (`@tikoci/centrs/mcp`); `docs/MATRIX.md` is
 the authoritative status.
 
-Each device call authorizes and dials from one CDB snapshot; a concurrent CDB
-edit takes effect on the next call. See the
-[security policy](../../SECURITY.md#device-access-and-cdb-integrity).
+In builds with #722, each device call authorizes and dials from one CDB
+snapshot; a concurrent CDB edit takes effect on the next call. Published builds
+through `0.2.0-next.33`, `0.1.10` included, can still read the CDB again. See
+the [security policy](../../SECURITY.md#device-access-and-cdb-integrity).
 
 Run it:
 

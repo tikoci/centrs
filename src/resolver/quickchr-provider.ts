@@ -126,7 +126,7 @@ function malformedDescriptor(
 	return new CentrsError({
 		code: "quickchr/unsupported",
 		summary: `quickchr described machine "${name}" with a descriptor centrs cannot use: ${detail}.`,
-		remediation: `Upgrade to a \`${QUICKCHR_MODULE}\` release that emits descriptor v${SUPPORTED_DESCRIPTOR_VERSION} (0.4.5+); check the machine with \`quickchr inspect ${name}\`.`,
+		remediation: `Upgrade to a \`${QUICKCHR_MODULE}\` release that emits descriptor v${SUPPORTED_DESCRIPTOR_VERSION} (0.5.4+); check the machine with \`quickchr inspect ${name}\`.`,
 		context: { module: QUICKCHR_MODULE, machine: name, ...extra?.context },
 		cause: extra?.cause,
 	});
@@ -285,7 +285,7 @@ export async function resolveQuickchrTarget(
 		throw new CentrsError({
 			code: "quickchr/unsupported",
 			summary: `The installed \`${QUICKCHR_MODULE}\` does not expose the \`QuickCHR.get()\` descriptor API centrs needs.`,
-			remediation: `Upgrade to a \`${QUICKCHR_MODULE}\` release that ships descriptor v${SUPPORTED_DESCRIPTOR_VERSION} (0.4.5+).`,
+			remediation: `Upgrade to a \`${QUICKCHR_MODULE}\` release that ships descriptor v${SUPPORTED_DESCRIPTOR_VERSION} (0.5.4+).`,
 			context: { module: QUICKCHR_MODULE },
 		});
 	}

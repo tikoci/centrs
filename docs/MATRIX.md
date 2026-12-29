@@ -184,13 +184,14 @@ maintainer adds it here.
    file in #612 PR 1, and a stopgap hermetic integration tier in #679 (#654).
    Left: #612 PR 2 (cross-file CHR reuse), designed for the nightly.
 
-**Also in 0.2.0**, after the track and in no fixed order. None of these holds up
-an `@next` preview, and each still gets its issues when it is picked up:
+**Also in 0.2.0**, in any order once the maintainer selects a slice. None of
+these holds up an `@next` preview, and a slice without an issue gets one when it
+is picked up:
 [Workspace and local state](#workspace-and-local-state),
 [Explain for agents](#explain-for-agents),
 [Surface contracts](#surface-contracts),
 [Docs and onboarding](#docs-and-onboarding),
-[CI, release and review](#ci-release-and-review),
+the rest of [CI, release and review](#ci-release-and-review) beyond step 2,
 [SNMP and OIDs](#snmp-and-oids) (#748) and
 SFTP password login from [Transfer methods](#transfer-methods) (#750).
 [Provisioning](#provisioning) is not in 0.2.0: the maintainer reviews its lean
