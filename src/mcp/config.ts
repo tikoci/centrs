@@ -8,7 +8,7 @@
  * default.
  */
 
-import { chooseCdbFile } from "../devices.ts";
+import { assertCdbFileFlag, chooseCdbFile } from "../devices.ts";
 import { loadEnvFileDefaultsSync } from "../resolver/config-file.ts";
 import {
 	CDB_PASSWORD_SECRET,
@@ -83,6 +83,7 @@ export function resolveMcpConfig(
 ): CentrsMcpConfig {
 	const env = args.env ?? Bun.env;
 	const config = args.config ?? {};
+	assertCdbFileFlag(args.cdbFile);
 	const cdbFile = chooseCdbFile({ cdbFile: args.cdbFile, env, config });
 	const allowAdhocTargets =
 		args.allowAdhocTargets ??

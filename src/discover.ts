@@ -39,6 +39,7 @@ import type { WinBoxCdbEntry } from "./data/winbox-cdb.ts";
 import type { WriteWinBoxCdbOptions } from "./data/winbox-cdb-write.ts";
 import {
 	addDevice,
+	assertCdbFileFlag,
 	type DevicesWarning,
 	type LoadCdbOptions,
 	type LoadedCdb,
@@ -721,6 +722,7 @@ export async function discover(
 			// One environment picks the settings file and the CDB.
 			const env = options.env ?? Bun.env;
 			options = { ...options, env };
+			assertCdbFileFlag(options.cdbFile);
 			options.config ??= await loadCdbFileDefault(options.cdbFile, env);
 			resolveDevicesSettings({
 				cdbFile: options.cdbFile,

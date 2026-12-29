@@ -11,7 +11,7 @@ import { asCentrsError, formatCentrsErrorText } from "../errors.ts";
 import { describeCentrs } from "../index.ts";
 import { resolveMcpConfig } from "../mcp/config.ts";
 import { runMcpStdio } from "../mcp/server.ts";
-import { loadEnvFileDefaults } from "../resolver/index.ts";
+import { loadCdbFileDefault } from "../resolver/config-file.ts";
 import {
 	type CliCommandMetadata,
 	expandEqualsArgs,
@@ -127,7 +127,7 @@ export async function runMcpCli(args: readonly string[]): Promise<number> {
 			cdbPassword: parsed.cdbPassword,
 			cdbPasswordFile: parsed.cdbPasswordFile,
 			allowAdhocTargets: parsed.allowAdhocTargets,
-			config: await loadEnvFileDefaults(),
+			config: await loadCdbFileDefault(parsed.cdbFile, Bun.env),
 		});
 		await runMcpStdio(config);
 		return 0;

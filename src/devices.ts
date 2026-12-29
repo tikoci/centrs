@@ -255,6 +255,21 @@ export function resolveDevicesSettings(
 }
 
 /**
+ * Refuse an empty `--cdb-file` before anything treats it as a file that is not
+ * there: a script's unset variable must not look like an empty CDB.
+ */
+export function assertCdbFileFlag(cdbFile: string | undefined): void {
+	if (cdbFile !== "") return;
+	throw new CentrsError({
+		code: "cdb/not-found",
+		summary: "The --cdb-file path is empty.",
+		remediation:
+			"Pass a path, or leave the flag out to use CENTRS_CDB_FILE, the `cdb-file` setting or the default CDB.",
+		context: { cdbFile },
+	});
+}
+
+/**
  * The one rule for which CDB a command uses (#746): the flag, then
  * `CENTRS_CDB_FILE` in the environment, then in `centrs.env` (`config`), then
  * the default path. An empty environment or `centrs.env` value counts as unset.
@@ -362,6 +377,7 @@ export interface InitCdbOptions extends LoadCdbOptions {
 export async function initCdb(
 	options: InitCdbOptions,
 ): Promise<CentrsSuccessEnvelope<DevicesInitData, DevicesOperationMeta>> {
+	assertCdbFileFlag(options.cdbFile);
 	const resolved = resolveDevicesSettings(options);
 	const settings = options.encrypt
 		? requireEncryptionPassword(resolved)
@@ -601,6 +617,7 @@ function cdbPasswordNotNeeded(settings: DevicesSettings): DevicesWarning {
 }
 
 export async function loadCdb(options: LoadCdbOptions): Promise<LoadedCdb> {
+	assertCdbFileFlag(options.cdbFile);
 	let settings = resolveDevicesSettings(options);
 	const warnings: DevicesWarning[] = [];
 

@@ -6,7 +6,9 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { chmod } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { initCdb, loadCdb } from "../../src/index.ts";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { addDevice, initCdb, loadCdb } from "../../src/index.ts";
 import { resolveCdb } from "../../src/resolver/cdb.ts";
 import { loadEnvFileDefaults } from "../../src/resolver/config-file.ts";
 import { home, removeHomes, targets } from "../unit/cdb-setting-home.ts";
@@ -113,6 +115,45 @@ describe("devices and the cdb-file setting (#746)", () => {
 			expect(JSON.parse(needed.stderr || needed.stdout).error.code).toBe(
 				"settings/unusable-file",
 			);
+		},
+	);
+
+	test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+		"centrs mcp starts without centrs.env when the CDB is named",
+		async () => {
+			const { env, other } = await home();
+			await addDevice({
+				cdb: await loadCdb({ cdbFile: other, env }),
+				target: "192.0.2.9",
+				user: "x",
+			});
+			await chmod(join(env.HOME, ".config/tikoci/centrs.env"), 0o000);
+			const list = async (vars: Record<string, string>, args: string[]) => {
+				const client = new Client({ name: "test", version: "0" });
+				try {
+					await client.connect(
+						new StdioClientTransport({
+							command: process.execPath,
+							args: ["--no-env-file", CLI, "mcp", ...args],
+							env: { PATH: process.env["PATH"] ?? "", ...env, ...vars },
+							stderr: "ignore",
+						}),
+					);
+					const reply = await client.callTool({
+						name: "centrs_devices",
+						arguments: { op: "list" },
+					});
+					return JSON.stringify(reply.content);
+				} finally {
+					await client.close();
+				}
+			};
+			const [byFlag, byEnv] = await Promise.all([
+				list({}, ["--cdb-file", other]),
+				list({ CENTRS_CDB_FILE: other }, []),
+			]);
+			expect(byFlag).toContain("192.0.2.9");
+			expect(byEnv).toContain("192.0.2.9");
 		},
 	);
 

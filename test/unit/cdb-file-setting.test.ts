@@ -15,6 +15,7 @@ import { discover } from "../../src/discover.ts";
 import { addDevice, encryptCdb, initCdb, loadCdb } from "../../src/index.ts";
 import { resolveMcpConfig } from "../../src/mcp/config.ts";
 import { createCentrsMcpServer } from "../../src/mcp/server.ts";
+import { resolveCdb } from "../../src/resolver/cdb.ts";
 import {
 	loadEnvFileDefaults,
 	loadEnvFileDefaultsSync,
@@ -204,6 +205,49 @@ describe("the cdb-file setting picks the CDB everywhere (#746)", () => {
 		await expect(settingsPrint({ env, cdbFile: other })).rejects.toMatchObject({
 			code: "cdb/password-required",
 		});
+	});
+
+	test("an empty path does not count as a chosen CDB", async () => {
+		const { env, other } = await home();
+		await addDevice({
+			cdb: await loadCdb({ cdbFile: other, env }),
+			target: "__default__",
+			user: "saved",
+		});
+		// An empty variable: the report names the CDB the summary came from.
+		const printed = await settingsPrint({
+			env: { ...env, CENTRS_CDB_FILE: "" },
+		});
+		expect(printed.data["cdb-file"]).toMatchObject({
+			value: other,
+			source: { kind: "config" },
+		});
+		expect(printed.data.defaultDevice).toMatchObject({ user: "saved" });
+
+		// An empty setting and no default CDB: a name is dialed, not looked up.
+		await settingsSet({ attr: "cdb-file", value: "", env });
+		const config = await loadEnvFileDefaults(env);
+		for (const [vars, tier] of [
+			[env, config],
+			[{ ...env, CENTRS_CDB_FILE: "" }, {}],
+		] as const) {
+			expect(
+				await resolveCdb({ targetInput: "router.example" }, vars, tier),
+			).toBeUndefined();
+		}
+	});
+
+	test("an empty flag is refused, not read as a missing CDB", async () => {
+		const { env } = await home();
+		const refused = { code: "cdb/not-found", context: { cdbFile: "" } };
+		for (const attempt of [
+			() => settingsPrint({ env, cdbFile: "" }),
+			() => initCdb({ env, cdbFile: "" }),
+			() => loadCdb({ env, cdbFile: "" }),
+			async () => resolveMcpConfig({ env, cdbFile: "" }),
+		]) {
+			await expect(attempt()).rejects.toMatchObject(refused);
+		}
 	});
 
 	// Root reads any file, and Windows has no such modes.

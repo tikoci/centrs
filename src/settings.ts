@@ -33,7 +33,11 @@ import {
 	resolveSymlinkTarget,
 } from "./data/symlink-target.ts";
 import { closeAfter, setModeIfAllowed } from "./data/winbox-cdb-lock.ts";
-import { loadCdb, resolveDevicesSettings } from "./devices.ts";
+import {
+	assertCdbFileFlag,
+	loadCdb,
+	resolveDevicesSettings,
+} from "./devices.ts";
 import {
 	CentrsError,
 	formatCentrsErrorText,
@@ -140,6 +144,8 @@ export interface SettingsKeyDef {
 	commentKvKey?: string;
 	/** Only true for `format`: the built-in default genuinely varies by command. */
 	hasPerCommandDefault?: boolean;
+	/** Commands skip an empty value and take the next source, so reports do too. */
+	emptyIsUnset?: boolean;
 	/** Parse + validate raw input. Throws a `settings/invalid-*` CentrsError on bad input. */
 	parse: (raw: string, envKey: string) => ParsedSetting;
 	/** A one-line reminder to surface as a warning when `set` accepts this value. */
@@ -224,6 +230,7 @@ export const settingsManagedKeys: readonly SettingsKeyDef[] = [
 	{
 		attr: "cdb-file",
 		envKey: "CENTRS_CDB_FILE",
+		emptyIsUnset: true,
 		parse: parsePassthroughString,
 	},
 	{
@@ -686,14 +693,14 @@ function resolvePrintEntry(
 	env: Record<string, string | undefined>,
 	config: Record<string, string>,
 ): SettingsKeyEntry {
-	const envValue = env[def.envKey];
+	const envValue = valueIn(env, def);
 	if (envValue !== undefined) {
 		return buildPrintEntryTolerant(def, envValue, {
 			kind: "env",
 			key: def.envKey,
 		});
 	}
-	const configValue = config[def.envKey];
+	const configValue = valueIn(config, def);
 	if (configValue !== undefined) {
 		return buildPrintEntryTolerant(def, configValue, {
 			kind: "config",
@@ -708,6 +715,15 @@ function resolvePrintEntry(
 		};
 	}
 	return { value: null, source: { kind: "default", key: def.attr } };
+}
+
+/** The value `def` has in one source, or `undefined` when it is not set there. */
+function valueIn(
+	source: Record<string, string | undefined>,
+	def: SettingsKeyDef,
+): string | undefined {
+	const value = source[def.envKey];
+	return def.emptyIsUnset && value === "" ? undefined : value;
 }
 
 function buildPrintEntryTolerant(
@@ -791,6 +807,7 @@ async function probeDefaultDevice(
 	config: Record<string, string>,
 	warnings: Warning[],
 ): Promise<SettingsDefaultDeviceSummary> {
+	assertCdbFileFlag(args.cdbFile);
 	const settings = resolveDevicesSettings({
 		cdbFile: args.cdbFile,
 		cdbPassword: args.cdbPassword,
@@ -908,14 +925,14 @@ function resolveGetEntry(
 	env: Record<string, string | undefined>,
 	config: Record<string, string>,
 ): SettingsKeyEntry {
-	const envValue = env[def.envKey];
+	const envValue = valueIn(env, def);
 	if (envValue !== undefined) {
 		return {
 			value: def.parse(envValue, def.envKey).value,
 			source: { kind: "env", key: def.envKey },
 		};
 	}
-	const configValue = config[def.envKey];
+	const configValue = valueIn(config, def);
 	if (configValue !== undefined) {
 		return {
 			value: def.parse(configValue, def.envKey).value,
