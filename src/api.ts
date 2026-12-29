@@ -80,6 +80,7 @@ import {
 	type ProtocolApiRequest,
 	type ProtocolApiResult,
 	type ProtocolStreamReply,
+	parseVia,
 	plannedProtocols,
 	type RouterOsProtocol,
 } from "./protocols/index.ts";
@@ -175,7 +176,7 @@ export interface ApiRequest {
 	cdbPasswordFile?: string;
 	/**
 	 * `--match` selector for a `<router>` several CDB records share
-	 * (`user=<name>`, `target=<addr>`, or a record type): the same selector
+	 * (`user=<name>` or `target=<addr>`): the same selector
 	 * `devices show --match` takes. Single-target only (#583).
 	 */
 	match?: string;
@@ -1776,11 +1777,7 @@ export function buildApiErrorEnvelope(
 	env: Record<string, string | undefined> = Bun.env,
 ): ApiErrorEnvelope {
 	const centrsError = asApiError(error);
-	const requestedVia = plannedProtocols.includes(
-		request.via as RouterOsProtocol,
-	)
-		? (request.via as RouterOsProtocol)
-		: null;
+	const requestedVia = parseVia(request.via)?.protocol ?? null;
 	// Preserve the caller's raw method on the error path rather than fabricating a
 	// valid GET/print: an invalid `-X` should report what was actually asked.
 	const parsedMethod = tryParseApiMethod(request.method);

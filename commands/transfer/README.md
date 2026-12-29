@@ -126,15 +126,19 @@ it to a method (#591):
 | CDB / `--via` transport name | Transfer method |
 | --- | --- |
 | `ssh` | `sftp` |
-| `rest-api` (also `--via rest`) | `rest` |
-| `native-api` (also `--via native`) | `native` |
+| `rest-api` (also `--via rest`, `http`, `https`) | `rest` |
+| `native-api` (also `--via native`, `api`, `api-ssl`) | `native` |
 | `mac-telnet`, `romon`, `winbox-terminal`, `snmp`, `mndp`, `btest` | none — `settings/invalid-via` |
+
+`transfer` reads `CENTRS_TRANSFER_VIA`, not `CENTRS_VIA`, and `--via rest` does
+not infer HTTPS from `--port 443`: use `--via https` or an `https://` target.
 
 `--via ssh` (and `CENTRS_TRANSFER_VIA=ssh`) is accepted as an alias of
 `sftp`. A record whose `via=` cannot carry files fails `settings/invalid-via`
 naming the record, rather than being ignored; pass `--via sftp|rest|native`
-for that transfer. A record `via=` holds a transport id: method names
-(`sftp`, `rest`, `ftp`) and unknown values are rejected when the record is
+for that transfer. A record `via=` holds a transport id or one of its
+[aliases](../../docs/CONSTITUTION.md#protocol-selection): other method names
+(`sftp`, `native`, `ftp`) and unknown values are rejected when the record is
 read (`cdb/invalid-option` warning) and leave the method on auto. A record
 preference is a setting, not an auto hop: a `via=rest-api` record uploading
 more than 60 KB fails `transport/unsupported-operation` like a pinned

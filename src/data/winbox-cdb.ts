@@ -12,8 +12,13 @@ export const WINBOX_CDB_RC4_DROP_BYTES = 0x300;
 
 export const WINBOX_CDB_SAVED_PASSWORD_FLAG = 0x0100;
 
+/**
+ * String-field tags (marker 0x00). Tag 1 is the target; the numeric field that
+ * shares tag 1 under marker 0xfe is the row id (M2 key 0xfe0001), not a record
+ * type: WinBox 4.5 can renumber it when it saves (#734).
+ */
 export const winBoxCdbFieldTag = {
-	recordType: 1,
+	target: 1,
 	user: 2,
 	password: 3,
 	comment: 4,
@@ -22,14 +27,6 @@ export const winBoxCdbFieldTag = {
 	commentMirror: 9,
 	romonAgent: 11,
 	profile: 12,
-} as const;
-
-export const winBoxCdbRecordType = {
-	macTarget: 2,
-	ipAdmin: 5,
-	ipUser: 6,
-	romonNeighbor: 7,
-	romonTarget: 8,
 } as const;
 
 export type WinBoxCdbFieldValue =
@@ -76,7 +73,7 @@ export class WinBoxCdbWrongPasswordError extends Error {
 
 /** What class of structural fault produced a {@link WinBoxCdbParseError}. */
 export type WinBoxCdbParseErrorKind =
-	"underflow" | "unsupported-magic" | "record-magic" | "record-type-missing";
+	"underflow" | "unsupported-magic" | "record-magic" | "row-id-missing";
 
 export interface WinBoxCdbParseErrorInit {
 	kind: WinBoxCdbParseErrorKind;
@@ -155,7 +152,11 @@ export interface WinBoxCdbEncryptedAnalysis {
 export type WinBoxCdbFile = OpenWinBoxCdbFile | EncryptedWinBoxCdbFile;
 
 export interface WinBoxCdbEntry {
-	recordType: number;
+	/**
+	 * WinBox's row number. It says nothing about the record, may repeat, and
+	 * changes when WinBox saves, so never select or label a record by it.
+	 */
+	rowId: number;
 	target: string;
 	user: string;
 	password: string;
@@ -171,7 +172,8 @@ export interface WinBoxCdbEntry {
 }
 
 export interface BuildWinBoxCdbEntryInput {
-	recordType: number;
+	/** Row number, 0 to 0xffffffff. Use {@link nextWinBoxCdbRowId} for a new record. */
+	rowId: number;
 	target: string;
 	user?: string;
 	password?: string;
@@ -513,21 +515,17 @@ export function decodeWinBoxCdbEntries(
 }
 
 export function decodeWinBoxCdbEntry(record: WinBoxCdbRecord): WinBoxCdbEntry {
-	const typeField = firstNumericField(
-		record.fields,
-		winBoxCdbFieldTag.recordType,
-		0x09,
-	);
-	if (typeField === undefined) {
+	const rowId = rowIdField(record.fields);
+	if (rowId === undefined) {
 		throw new WinBoxCdbParseError(
-			"WinBox CDB record is missing its record-type field.",
-			{ kind: "record-type-missing", structure: "record-type" },
+			"WinBox CDB record is missing its row-id field.",
+			{ kind: "row-id-missing", structure: "row-id" },
 		);
 	}
 
 	return {
-		recordType: typeField,
-		target: lastStringField(record.fields, winBoxCdbFieldTag.recordType),
+		rowId,
+		target: lastStringField(record.fields, winBoxCdbFieldTag.target),
 		user: firstStringField(record.fields, winBoxCdbFieldTag.user),
 		password: firstStringField(record.fields, winBoxCdbFieldTag.password),
 		session: firstStringField(record.fields, winBoxCdbFieldTag.session),
@@ -563,7 +561,7 @@ export function buildWinBoxCdbEntryRecord(
 		});
 
 	const valueByTag = new Map<number, string>([
-		[winBoxCdbFieldTag.recordType, input.target],
+		[winBoxCdbFieldTag.target, input.target],
 		[winBoxCdbFieldTag.user, input.user ?? ""],
 		[winBoxCdbFieldTag.password, input.password ?? ""],
 		[winBoxCdbFieldTag.session, input.session ?? ""],
@@ -576,10 +574,11 @@ export function buildWinBoxCdbEntryRecord(
 
 	const fields: WinBoxCdbField[] = [
 		{
-			tag: winBoxCdbFieldTag.recordType,
+			tag: winBoxCdbFieldTag.target,
 			marker: 0xfe,
-			tcode: 0x09,
-			value: input.recordType,
+			// M2 integers: 0x09 is one byte, 0x08 is 32 bits.
+			tcode: input.rowId > 0xff ? 0x08 : 0x09,
+			value: input.rowId,
 		},
 	];
 
@@ -602,6 +601,20 @@ export function buildWinBoxCdbEntryRecord(
 		flags,
 		fields,
 	};
+}
+
+/**
+ * The lowest row number, from 1, that no record in `entries` uses. Filling gaps
+ * keeps the ids centrs adds to one byte, all that centrs before 0.2.0 can read,
+ * for the first 255 rows. WinBox can write wider ids in a file of any size.
+ */
+export function nextWinBoxCdbRowId(
+	entries: readonly Pick<WinBoxCdbEntry, "rowId">[],
+): number {
+	const used = new Set(entries.map((entry) => entry.rowId));
+	let id = 1;
+	while (used.has(id)) id += 1;
+	return id;
 }
 
 export function encodeOpenWinBoxCdb(
@@ -718,15 +731,13 @@ function lastStringField(
 	return "";
 }
 
-function firstNumericField(
-	fields: readonly WinBoxCdbField[],
-	tag: number,
-	tcode: number,
-): number | undefined {
+/** The row id: tag 1 under marker 0xfe, one byte or 32 bits wide. */
+function rowIdField(fields: readonly WinBoxCdbField[]): number | undefined {
 	for (const field of fields) {
 		if (
-			field.tag === tag &&
-			field.tcode === tcode &&
+			field.tag === winBoxCdbFieldTag.target &&
+			field.marker === 0xfe &&
+			(field.tcode === 0x09 || field.tcode === 0x08) &&
 			typeof field.value === "number"
 		) {
 			return field.value;
@@ -753,12 +764,12 @@ function canonicalFieldOrder(input: {
 			winBoxCdbFieldTag.password,
 			winBoxCdbFieldTag.session,
 			winBoxCdbFieldTag.user,
-			winBoxCdbFieldTag.recordType,
+			winBoxCdbFieldTag.target,
 		];
 	}
 
 	return [
-		winBoxCdbFieldTag.recordType,
+		winBoxCdbFieldTag.target,
 		winBoxCdbFieldTag.user,
 		winBoxCdbFieldTag.password,
 		winBoxCdbFieldTag.session,

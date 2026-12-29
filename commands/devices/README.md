@@ -78,17 +78,19 @@ or a MAC. On MCP every target must still be registered
 ### Ambiguity
 
 Because identity is `(target, user)`, one address legitimately maps to several
-records — the same host saved under two users, or `ipAdmin` + `ipUser` for one
-host. That is not an error in itself; it only becomes ambiguous when `<router>`
+records — the same host saved under two users. That is not an error in itself; it only becomes ambiguous when `<router>`
 alone cannot pick one (the caller named an address that several records share,
 or a duplicated `identity=`):
 
 - **TTY:** centrs prompts interactively, listing the matches and asking which
   to use.
 - **Non-TTY:** centrs errors with `identity/ambiguous`. The error envelope
-  lists all matching entries (by `cdbRecordIndex`, `target`, `user`, and
-  `recordType`). The caller pins the choice with `--match` by `user`
-  (`--match user=admin`), by record-type (`--match ipUser`), or by exact target.
+  lists all matching entries (by `cdbRecordIndex`, `target`, and
+  `user`). The caller pins the choice with `--match user=<name>` or
+  `--match target=<addr>`, which must leave exactly one record: `target=` does
+  not separate two users on one address. Records that share both target and
+  user need a lookup key of their own (`identity=`, `mac=` or `ip=`) as
+  `<router>`; without one, only WinBox can tell them apart.
   `--match` takes the same selector on `devices show`/`set`/`remove` and on
   every command that resolves a `<router>` from the CDB: `retrieve`,
   `execute`, `api`, `transfer`, `terminal` and `btest client` (#583). It is a
@@ -120,7 +122,7 @@ resolver settings.
 | `identity`      | lookup   | Device `/system/identity`; a resolvable handle. May repeat across records. |
 | `mac`           | lookup   | A MAC, when `target` is not the MAC.                                    |
 | `ip`            | lookup   | An IP, when `target` is not the IP.                                     |
-| `via`           | override | Transport for this device (`rest-api`, `native-api`, `ssh`, …). A pin: it never falls back. |
+| `via`           | override | Transport for this device (`rest-api`, `native-api`, `ssh`, …, or an alias; `https` and `api-ssl` also require TLS). A pin: it never falls back. |
 | `validate`      | override | `true` / `false`. `false` is the escape hatch; CLI overrides.           |
 | `timeout`       | override | Default request timeout in ms. Per-transport caps still apply.          |
 | `port`          | override | Legacy all-transport port (REST, native API, SSH, MAC-Telnet delivery). Prefer the per-service keys below. With no `via`, 80/443 mean rest-api and any other number native-api, with no fallback. Omitted when equal to the protocol default. |
@@ -395,7 +397,6 @@ centrs devices discover [--timeout 15s] [--group G]      # designed, not impleme
 centrs devices add <target> [--user U] [--password P|--password-stdin] [--group G]
                              [--profile P|--profile-none|--profile-own]
                              [--session S] [--comment "text k=v"]
-                             [--record-type ipAdmin|ipUser|macTarget|...]
                              [--gps lat,lon[,altitude[,altitude-type]]]
                              [--lat D] [--lon D] [--altitude M] [--altitude-type MSL|AGL]
                              [--show-password]
@@ -445,7 +446,7 @@ is no `update`.
   (and `centrs.env`'s) directory that did not exist is created `0700`
   whatever the umask: 0000 under RouterOS `/container/shell`, or one that
   clears owner bits. An existing directory keeps its mode.
-- `list` (alias `print`) shows resolved targets, their record type, group, and
+- `list` (alias `print`) shows resolved targets, their group, and
   a one-line provenance summary. Each row carries the `identity=`/`mac=`/`ip=`
   lookup keys it resolves by (when set), so one call maps names to records. No
   network IO. `--where attr=value`
@@ -473,7 +474,8 @@ is no `update`.
   (`--user`, `--password`, `--group`, `--profile[-none|-own]`, `--session`);
   comment lookup/override keys change via `k=v` positionals. The positional
   target and optional `--match` select the record. Against a missing target
-  it errors `cdb/not-found-target`. Writing
+  it errors `cdb/not-found-target`; a `--user` that another record for the
+  target already has is `cdb/already-exists`. Writing
   a first-class field name as a `k=v` positional (e.g. `user=x`) stays refused
   with `cdb/reserved-key` — the flag is the only path. Unknown comment keys warn
   (`cdb/unknown-option`), or error under `--strict`. Deleting an unknown key
@@ -738,6 +740,24 @@ not one landing between the check and the rename, and it cannot stop a running
 WinBox from later saving its in-memory address list over the file. This matters
 only when WinBox is pointed at the same file centrs uses. Close WinBox before
 mutating that file with centrs.
+
+### Row numbers
+
+Each record carries a number that centrs called a record type (`ipAdmin`,
+`macTarget`, …) before 0.2.0. It is WinBox's row id, M2 key `0xfe0001`, and
+WinBox 4.5 can renumber a file when it saves it (#734). The numbers need not
+start at 1: three files saved one after another held 1 to 257, 257 to 558, and
+558 to 561 in a file of four rows. So:
+
+- Nothing selects or labels a record by it. An address is a MAC, IP or name by
+  its own form.
+- `set` and `add --force` keep a record's number; `add` takes the lowest number
+  the file does not use.
+- It is one byte up to 255 and 32 bits above that. centrs before 0.2.0 cannot
+  read a file that holds a 32-bit number, and a small file can hold one, so
+  upgrade every centrs that reads a CDB WinBox saves.
+- Files that centrs wrote before 0.2.0 repeat numbers; WinBox 4.5 opens them and
+  renumbers them on save.
 
 ### Unknown CDB fields
 

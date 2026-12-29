@@ -138,10 +138,10 @@ export function sshUserHost(config: SshConnectionConfig): string {
 /**
  * Map a host-`ssh` connect/auth failure (non-zero exit) to a CentrsError. Mirrors
  * the connect-level cases in {@link ./sftp.ts}'s `mapError` — both clients face
- * the same OpenSSH stderr. RouterOS *command* failures do not land here: an
- * error the channel reports with exit 0 is classified from stdout by the execute
- * orchestrator's `routerOsFailureFromResult`, and a nonzero remote exit (not
- * 255) is `SshExecClient`'s `remoteExitError` (#576).
+ * the same OpenSSH stderr. RouterOS *command* failures do not land here: a
+ * nonzero remote exit (not 255), or an error RouterOS reports with exit 0
+ * ({@link endsWithRouterOsError}), is `SshExecClient`'s `remoteExitError`
+ * (#576, #741).
  */
 export function mapSshConnectError(
 	stderr: string,
@@ -301,6 +301,24 @@ export function cleanConsoleOutput(stdout: string): string {
 	return lines.join("\n");
 }
 
+/**
+ * Whether raw SSH stdout shows that RouterOS ended the command with an error.
+ * The exit status alone cannot say: before 7.26beta3, RouterOS sometimes sends
+ * exit 0 for a failed script, when it is the first to use some menus since boot
+ * or after they sat idle (#741).
+ *
+ * RouterOS ends its closing error line with a bare LF, and everything a command
+ * prints with CRLF. On CHR 7.26rc4, whose exit status is reliable, the bare LF
+ * and a nonzero exit went together in all 394 commands tried, so this restores
+ * the status RouterOS should have sent. That includes a top-level `:return
+ * <value>`, which RouterOS always ends with exit 1. The text is not checked: a
+ * verbose `/import` fails with no location, and a printed log line can carry
+ * one.
+ */
+export function endsWithRouterOsError(stdout: string): boolean {
+	return stdout.endsWith("\n") && !stdout.endsWith("\r\n");
+}
+
 export interface SshExecResult {
 	exitCode: number;
 	stdout: string;
@@ -402,7 +420,8 @@ export class SshExecClient {
 	/**
 	 * Run one command; returns cleaned stdout. Throws on a connect/auth failure,
 	 * on a timeout (keeping any output captured before it, #592), and when
-	 * RouterOS ends the command with a nonzero exit (#576).
+	 * RouterOS ends the command with a nonzero exit (#576) or, for the requested
+	 * command, with an error and exit 0 (#741).
 	 */
 	async exec(command: string, options: SshExecOptions = {}): Promise<string> {
 		const ran = await this.run(this.argv(command), this.config.timeoutMs);
@@ -449,6 +468,10 @@ export class SshExecClient {
 			}
 			// A remote exit status is RouterOS's answer, so the command ran.
 			if (!reached) options.onSent?.();
+			throw this.remoteExitError(command, result);
+		}
+		// Only the requested command: the `:parse` gate reads its own output.
+		if (options.onSent && endsWithRouterOsError(result.stdout)) {
 			throw this.remoteExitError(command, result);
 		}
 		return cleanConsoleOutput(result.stdout);
@@ -532,7 +555,8 @@ export class SshExecClient {
 	}
 
 	/**
-	 * RouterOS ran the command and ended it with a nonzero exit. Its diagnostic
+	 * RouterOS ran the command and ended it with an error, normally with a
+	 * nonzero exit (see {@link endsWithRouterOsError} for exit 0). Its diagnostic
 	 * is on stdout (CHR 7.25.1 / 7.24.6: `bad command name print (line 1
 	 * column 1)`); a recognized one keeps its specific `routeros/*` code.
 	 */
@@ -567,11 +591,15 @@ export class SshExecClient {
 		const lineNote = multiStatement
 			? " RouterOS stops a script at the failing statement, so the statements (and loop iterations) before it have already run; check their effect before running the script again."
 			: "";
+		const ended =
+			result.exitCode === 0
+				? "RouterOS stopped the SSH command with an error, but sent exit 0"
+				: `RouterOS ended the SSH command with exit ${result.exitCode}`;
 		return new CentrsError({
 			code: "routeros/command-failed",
 			summary: output
-				? `RouterOS ended the SSH command with exit ${result.exitCode}: ${output.split("\n")[0]}`
-				: `RouterOS ended the SSH command with exit ${result.exitCode} and printed no diagnostic.`,
+				? `${ended}: ${output.split("\n").at(-1)}`
+				: `${ended} and printed no diagnostic.`,
 			remediation: `The command reached the router and RouterOS refused it; its output is in \`context.output\`.${lineNote}`,
 			context,
 			causeData: output || stderr || `exit ${result.exitCode}`,

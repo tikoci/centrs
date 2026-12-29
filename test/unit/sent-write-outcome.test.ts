@@ -71,6 +71,77 @@ describe("a write that failed after it was sent says its outcome is unknown (#44
 		expect(warned(refused)).toBe(false);
 	});
 
+	test("execute: a TLS failure over REST cannot prove the write was not sent (#131)", async () => {
+		// Bun reports this same EPROTO when TLS breaks after the request went out.
+		const write = await executeEnvelope(
+			{
+				...common,
+				via: "https",
+				port: server.port,
+				command: '/system/note/set note="x"',
+			},
+			ENV,
+		);
+		expect(!write.ok && write.error.code).toBe(
+			"transport/tls-handshake-failed",
+		);
+		expect(warned(write)).toBe(true);
+	});
+
+	test("execute: a redirect is refused, not followed, and the write warns (#131)", async () => {
+		const reached: string[] = [];
+		const next = Bun.serve({
+			hostname: "127.0.0.1",
+			port: 0,
+			fetch: () => {
+				reached.push("next");
+				return new Response("{}");
+			},
+		});
+		const redirecting = Bun.serve({
+			hostname: "127.0.0.1",
+			port: 0,
+			fetch: () => {
+				reached.push("first");
+				// A body that never ends must not turn this into a timeout.
+				return new Response(
+					new ReadableStream({
+						start: (c) => c.enqueue(new Uint8Array([120])),
+					}),
+					{
+						status: 307,
+						headers: { Location: `http://127.0.0.1:${next.port}/?token=x` },
+					},
+				);
+			},
+		});
+		try {
+			const write = await executeEnvelope(
+				{
+					...common,
+					port: redirecting.port,
+					command: '/system/note/set note="x"',
+				},
+				ENV,
+			);
+			expect(write).toMatchObject({
+				ok: false,
+				error: {
+					code: "transport/redirect-refused",
+					context: {
+						status: 307,
+						location: `http://127.0.0.1:${next.port}`,
+					},
+				},
+			});
+			expect(warned(write)).toBe(true);
+			expect(reached).toEqual(["first"]);
+		} finally {
+			next.stop(true);
+			redirecting.stop(true);
+		}
+	});
+
 	test("api: a sent PUT warns; a sent GET does not", async () => {
 		const patch = await apiEnvelope(
 			{

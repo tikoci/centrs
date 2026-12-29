@@ -356,6 +356,13 @@ describe("resolveTerminalRequest transport gate", () => {
 		).rejects.toMatchObject({ code: "transport/capability-unsupported" });
 	});
 
+	test("an alias gets the capability error of its transport (#131)", async () => {
+		for (const via of ["https", "www", "api", "api-ssl"])
+			await expect(
+				resolveTerminalRequest({ targetInput: MAC, via }, noEnv),
+			).rejects.toMatchObject({ code: "transport/capability-unsupported" });
+	});
+
 	test("an unknown transport is rejected", async () => {
 		await expect(
 			resolveTerminalRequest({ targetInput: MAC, via: "winbox" }, noEnv),

@@ -20,7 +20,6 @@ import {
 	type LoadedCdb,
 	listDevices,
 	listGroups,
-	recordTypeFromName,
 	removeDevice,
 	retryOnCdbConflict,
 	setDevice,
@@ -171,7 +170,7 @@ export const validateInputShape = {
 		.string()
 		.optional()
 		.describe(
-			"Pin the transport (rest-api, native-api, ssh). Defaults to the CDB record's `via=`, else native-api with rest-api as fallback.",
+			"Pin the transport (rest-api, native-api, ssh; `https` or `api-ssl` also require TLS). Defaults to the CDB record's `via=`, else native-api with rest-api as fallback.",
 		),
 	timeout: z
 		.union([z.string(), z.number()])
@@ -250,7 +249,7 @@ export const retrieveInputShape = {
 		.string()
 		.optional()
 		.describe(
-			"Pin the transport; by default the CDB record's `via=`, else native-api with rest-api as fallback.",
+			"Pin the transport (`https` or `api-ssl` also require TLS); by default the CDB record's `via=`, else native-api with rest-api as fallback.",
 		),
 	timeout: z
 		.union([z.string(), z.number()])
@@ -341,7 +340,7 @@ export const executeInputShape = {
 		.string()
 		.optional()
 		.describe(
-			"Pin the transport; by default the CDB record's `via=`, else native-api with rest-api as fallback.",
+			"Pin the transport (`https` or `api-ssl` also require TLS); by default the CDB record's `via=`, else native-api with rest-api as fallback.",
 		),
 	timeout: z
 		.union([z.string(), z.number()])
@@ -394,7 +393,7 @@ export async function handleExecute(
 
 // --- centrs_devices ----------------------------------------------------------
 
-export const devicesInputShape = {
+const devicesInputShape = {
 	op: z
 		.enum(["list", "show", "groups", "add", "edit", "set", "remove"])
 		.describe(
@@ -441,10 +440,6 @@ export const devicesInputShape = {
 		.describe(
 			"CDB base comment for op=add; op=set edits the comment via updates.",
 		),
-	recordType: z
-		.string()
-		.optional()
-		.describe("CDB record type for op=add, e.g. ipAdmin or macTarget."),
 	savedPassword: z
 		.boolean()
 		.optional()
@@ -498,8 +493,19 @@ export const devicesInputShape = {
 		.describe("Required true for CDB-mutating ops add/set/remove."),
 } as const;
 
-const devicesSchema = z.object(devicesInputShape);
-export type DevicesArgs = z.infer<typeof devicesSchema>;
+/**
+ * Strict, because this tool writes the CDB: an argument it does not know is
+ * refused, not dropped from a write that then succeeds without it.
+ */
+export const devicesInputSchema = z.strictObject(devicesInputShape, {
+	error: (issue) => {
+		if (issue.code !== "unrecognized_keys") return undefined;
+		return issue.keys.includes("recordType")
+			? "`recordType` was removed in centrs 0.2.0: it set WinBox's row number, not a type. Drop it and call again."
+			: `Unknown argument: ${issue.keys.join(", ")}. Nothing was changed; check the tool's input schema.`;
+	},
+});
+export type DevicesArgs = z.infer<typeof devicesInputSchema>;
 
 function requireDevicesTarget(
 	args: DevicesArgs,
@@ -563,23 +569,6 @@ function parseMcpWhereClauses(
 			});
 		}
 		return { key: clause.slice(0, eq), value: clause.slice(eq + 1) };
-	});
-}
-
-function resolveRecordType(recordType: string | undefined): number | undefined {
-	if (recordType === undefined) {
-		return undefined;
-	}
-	const resolved = recordTypeFromName(recordType);
-	if (resolved !== undefined) {
-		return resolved;
-	}
-	throw new CentrsError({
-		code: "input/invalid-command",
-		summary: `Unknown CDB recordType "${recordType}".`,
-		remediation:
-			"Use a WinBox CDB record type name such as ipAdmin, ipUser, or macTarget.",
-		context: { recordType },
 	});
 }
 
@@ -652,7 +641,6 @@ export async function handleDevices(
 						addDevice({
 							cdb: snapshot,
 							target,
-							recordType: resolveRecordType(args.recordType),
 							user: args.user,
 							password: args.password,
 							group: args.group,

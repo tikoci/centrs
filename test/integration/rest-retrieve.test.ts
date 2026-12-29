@@ -6,7 +6,6 @@ import { runCli } from "../../src/cli.ts";
 import {
 	buildWinBoxCdbEntryRecord,
 	encodeOpenWinBoxCdb,
-	winBoxCdbRecordType,
 } from "../../src/data/winbox-cdb.ts";
 import { encryptCdb } from "../../src/devices.ts";
 import {
@@ -190,7 +189,7 @@ async function writeRetrieveCdb(
 	const cdbPath = join(tempDir, "winbox.cdb");
 	const bytes = encodeOpenWinBoxCdb([
 		buildWinBoxCdbEntryRecord({
-			recordType: winBoxCdbRecordType.ipAdmin,
+			rowId: 1,
 			target,
 			user: username,
 			password,

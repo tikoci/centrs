@@ -20,7 +20,7 @@ changed, and no router was contacted.
 ## Fix
 
 - Read `context.matches`, or run `centrs devices list`, to see each record's
-  user and record type, and pass a `--match` that exists.
+  target and user, and pass a `--match` that exists.
 - To dial an unsaved address, drop `--match`.
 
 ## Related

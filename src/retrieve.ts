@@ -39,7 +39,7 @@ import {
 import type { ProtocolAdapter } from "./protocols/adapter.ts";
 import {
 	getProtocolPlan,
-	plannedProtocols,
+	parseVia,
 	type RouterOsProtocol,
 } from "./protocols/index.ts";
 import {
@@ -114,7 +114,7 @@ export interface RetrieveRequest {
 	cdbPasswordFile?: string;
 	/**
 	 * `--match` selector for a `<router>` several CDB records share
-	 * (`user=<name>`, `target=<addr>`, or a record type): the same selector
+	 * (`user=<name>` or `target=<addr>`): the same selector
 	 * `devices show --match` takes. Single-target only (#583).
 	 */
 	match?: string;
@@ -595,11 +595,7 @@ export function buildRetrieveErrorEnvelope(
 					cause: error,
 				});
 
-	const requestedVia = plannedProtocols.includes(
-		request.via as RouterOsProtocol,
-	)
-		? (request.via as RouterOsProtocol)
-		: null;
+	const requestedVia = parseVia(request.via)?.protocol ?? null;
 
 	return {
 		ok: false,

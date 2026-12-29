@@ -59,7 +59,7 @@ import {
 	resolveExecuteRequest,
 	runResolvedExecute,
 } from "./execute.ts";
-import { plannedProtocols, type RouterOsProtocol } from "./protocols/index.ts";
+import { parseVia, type RouterOsProtocol } from "./protocols/index.ts";
 import {
 	assertNoMatchInFanout,
 	emptyWriteSelectionError,
@@ -404,11 +404,7 @@ export function buildExecuteFanoutErrorEnvelope(
 						"Re-run with `--format json` to capture the structured error details.",
 					cause: error,
 				});
-	const requestedVia = plannedProtocols.includes(
-		request.via as RouterOsProtocol,
-	)
-		? (request.via as RouterOsProtocol)
-		: null;
+	const requestedVia = parseVia(request.via)?.protocol ?? null;
 	return {
 		ok: false,
 		error: serializeCentrsError(centrsError),

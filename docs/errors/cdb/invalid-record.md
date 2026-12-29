@@ -20,7 +20,6 @@ this code mostly reaches MCP and library callers.
 - An empty or whitespace-only `target` *(code)*.
 - A non-string `user`, `password`, `group`, `profile`, `session` or
   `comment`, or a non-boolean `savedPassword` *(code)*.
-- A `recordType` that is not a non-negative integer *(code)*.
 
 ## Fix
 

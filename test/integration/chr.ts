@@ -208,6 +208,15 @@ export const TOBOOL_STRING_COERCED_SINCE = "7.22";
 export const EXECUTE_AS_STRING_TRAPS_AT_SCRIPT_END_SINCE = "7.25beta1";
 
 /**
+ * From this version a failed SSH command always ends with a nonzero exit.
+ * Before it, RouterOS sometimes sends exit 0 when the script is the first to
+ * use some menus since boot (#741). Measured on both sides: 7.26beta1 sends
+ * exit 0 and 7.26beta3 does not, and the 7.26beta3 changelog lists the fix
+ * (`ssh - fix a failed command returning a successful exit status`).
+ */
+export const SSH_FAILED_EXIT_STATUS_SINCE = "7.26beta3";
+
+/**
  * Where the highlighter starts the error run for
  * `/interface/print .proplist={name;comment}` (#296).
  *   - new: first `error` byte is the `{` (offset 27)

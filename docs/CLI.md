@@ -39,7 +39,7 @@ Usage: centrs retrieve <target> <routeros-path> [flags] | centrs retrieve <targe
 
 | Flag | Value | Description |
 | ---- | ----- | ----------- |
-| `--via` | `<protocol>` | Pin the transport, with no fallback. Default native-api, falling back to rest-api when the API service cannot be reached (never under `--follow`); an `http(s)://` target or port 80/443 means rest-api, and any other given port native-api with no fallback. |
+| `--via` | `<protocol>` | Pin the transport, with no fallback. `rest`, `http` (`www`), `https` (`www-ssl`), `api` and `api-ssl` are aliases; `http`, `https` and `api-ssl` also pin TLS off or on. Default native-api, falling back to rest-api when the API service cannot be reached (never under `--follow`); an `http(s)://` target or port 80/443 means rest-api, and any other given port native-api with no fallback. |
 | `--group` | `<name>` | Fan out across every CDB record in the group (repeatable; de-duped by record index). |
 | `--where` | `<attr>`=`<value>` | Device-class selector over CDB facts + core fields (repeatable, AND-combined). |
 | `--near` | `<lat>`,`<lon>`,`<radius>` | Geo selector: devices whose GPS is within radius (m/km/mi/ft; bare number = km). Lat-first. |
@@ -73,7 +73,7 @@ Usage: centrs retrieve <target> <routeros-path> [flags] | centrs retrieve <targe
 | `--cdb-file` | `<path>` | Read target credentials from a WinBox CDB file. |
 | `--cdb-password` | `<password>` | Decrypt an encrypted WinBox CDB file. |
 | `--cdb-password-file` | `<path>` | Read the CDB password from a file (one trailing newline ignored), e.g. a container secret under /run/secrets. Read on each CDB load; falls back to `CENTRS_CDB_PASSWORD_FILE`. Conflicts with `--cdb-password`. |
-| `--match` | &lt;user=name\|target=addr\|record-type&gt; | Pick one of several CDB records saved for `<router>` (as `devices show --match`); single target only. |
+| `--match` | &lt;user=name\|target=addr&gt; | Pick one of several CDB records saved for `<router>` (as `devices show --match`); single target only. |
 | `--resolve` | &lt;none\|arp&gt; | Resolve a MAC-address target to an IP via the host ARP cache (default none). |
 | `--validate / --no-validate` |  | Enable or disable inspect-backed preflight validation. |
 | `--verbose` |  | Show resolved setting sources in text output, on stderr. |
@@ -88,7 +88,7 @@ Usage: centrs execute <target> <command> [flags] | centrs execute <target...> --
 
 | Flag | Value | Description |
 | ---- | ----- | ----------- |
-| `--via` | &lt;native-api\|rest-api\|ssh\|mac-telnet&gt; | Pin the transport, with no fallback. Default native-api, falling back to rest-api when the API service cannot be reached (never with `--cmr`); an `http(s)://` target or port 80/443 means rest-api, any other given port native-api with no fallback, and a bare MAC target mac-telnet. |
+| `--via` | `<protocol>` | Pin the transport (native-api, rest-api, ssh or mac-telnet), with no fallback. `rest`, `http` (`www`), `https` (`www-ssl`), `api` and `api-ssl` are aliases; `http`, `https` and `api-ssl` also pin TLS off or on. Default native-api, falling back to rest-api when the API service cannot be reached (never with `--cmr`); an `http(s)://` target or port 80/443 means rest-api, any other given port native-api with no fallback, and a bare MAC target mac-telnet. |
 | `--group` | `<name>` | Fan out across every CDB record in the group (repeatable; de-duped by record index). |
 | `--where` | `<attr>`=`<value>` | Device-class selector over CDB facts + core fields (repeatable, AND-combined). |
 | `--near` | `<lat>`,`<lon>`,`<radius>` | Geo selector: devices whose GPS is within radius (m/km/mi/ft; bare number = km). Lat-first. |
@@ -109,7 +109,7 @@ Usage: centrs execute <target> <command> [flags] | centrs execute <target...> --
 | `--cdb-file` | `<path>` | Read target credentials from a WinBox CDB file. |
 | `--cdb-password` | `<password>` | Decrypt an encrypted WinBox CDB file. |
 | `--cdb-password-file` | `<path>` | Read the CDB password from a file (one trailing newline ignored), e.g. a container secret under /run/secrets. Read on each CDB load; falls back to `CENTRS_CDB_PASSWORD_FILE`. Conflicts with `--cdb-password`. |
-| `--match` | &lt;user=name\|target=addr\|record-type&gt; | Pick one of several CDB records saved for `<router>` (as `devices show --match`); single target only. |
+| `--match` | &lt;user=name\|target=addr&gt; | Pick one of several CDB records saved for `<router>` (as `devices show --match`); single target only. |
 | `--resolve` | &lt;none\|arp&gt; | Resolve a MAC-address target to an IP via the host ARP cache (default none). |
 | `--timeout` | `<duration>` | Per-request timeout (for REST, max 60s). |
 | `--validate / --no-validate` |  | Run offline analysis, then RouterOS :parse, plus `/console/inspect` for structured commands over native API/REST (default true; `--validate=false` disables both stages). |
@@ -142,7 +142,7 @@ Usage: centrs api <router> <endpoint> [flags] | centrs api --host <host|url> <en
 | `--stream` |  | Stream the command's native replies (`!re` rows and `!empty`) as NDJSON: a `started` line, a line per reply, then a summary envelope. Never changes the command: a GET streams one print. To follow changes, request `<menu>/listen`, which implies it. |
 | `--count` | `<n>` | Stop a `--stream` after N `!re` rows; `!empty` replies do not count (not the device count= argument). |
 | `--duration` | `<dur>` | Stop a `--stream` after this wall-clock window (e.g. `5s`). |
-| `--via` | &lt;rest-api\|native-api&gt; | Pin the transport, with no fallback. Default native-api, falling back to rest-api when the API service cannot be reached (never with `--stream` or `/listen`); an `http(s)://` target or port 80/443 means rest-api, and any other given port native-api with no fallback. |
+| `--via` | `<protocol>` | Pin the transport (native-api or rest-api), with no fallback. `rest`, `http` (`www`), `https` (`www-ssl`), `api` and `api-ssl` are aliases; `http`, `https` and `api-ssl` also pin TLS off or on. Default native-api, falling back to rest-api when the API service cannot be reached (never with `--stream` or `/listen`); an `http(s)://` target or port 80/443 means rest-api, and any other given port native-api with no fallback. |
 | `--group` | `<name>` | Fan out across every CDB record in the group (repeatable; de-duped by record index). |
 | `--where` | `<attr>`=`<value>` | Device-class selector over CDB facts + core fields (repeatable, AND-combined). |
 | `--near` | `<lat>`,`<lon>`,`<radius>` | Geo selector: devices whose GPS is within radius (m/km/mi/ft; bare number = km). Lat-first. |
@@ -160,7 +160,7 @@ Usage: centrs api <router> <endpoint> [flags] | centrs api --host <host|url> <en
 | `--cdb-file` | `<path>` | Read target credentials from a WinBox CDB file. |
 | `--cdb-password` | `<password>` | Decrypt an encrypted WinBox CDB file. |
 | `--cdb-password-file` | `<path>` | Read the CDB password from a file (one trailing newline ignored), e.g. a container secret under /run/secrets. Read on each CDB load; falls back to `CENTRS_CDB_PASSWORD_FILE`. Conflicts with `--cdb-password`. |
-| `--match` | &lt;user=name\|target=addr\|record-type&gt; | Pick one of several CDB records saved for `<router>` (as `devices show --match`); single target only. |
+| `--match` | &lt;user=name\|target=addr&gt; | Pick one of several CDB records saved for `<router>` (as `devices show --match`); single target only. |
 | `--resolve` | &lt;none\|arp&gt; | Resolve a MAC-address target to an IP via the host ARP cache (default none). |
 | `--timeout` | `<duration>` | Per-request timeout (for REST, max 60s). |
 | `--validate / --no-validate` |  | Validate structured requests with `/console/inspect`; `/execute` scripts run offline analysis, then RouterOS :parse (default true; `--validate=false` disables both stages). |
@@ -178,7 +178,7 @@ Usage: centrs transfer <router>|--host <host> upload <local> [remote] | download
 
 | Flag | Value | Description |
 | ---- | ----- | ----------- |
-| `--via` | `<method>` | Pin the method: rest, native, or sftp (large transfers; `ssh` is an alias); scp/fetch/ftp are not built yet. Auto picks the cheapest by size/direction, after a CDB record's `via=` (ssh→sftp). |
+| `--via` | `<method>` | Pin the method: rest, native, or sftp (large transfers; `ssh` is an alias); `http`/`https` are rest and `api`/`api-ssl` native, with TLS off or on (`api` leaves it to the target); scp/fetch/ftp are not built yet. Auto picks the cheapest by size/direction, after a CDB record's `via=` (ssh→sftp). |
 | `--ssh-key` | `<path>` | sftp only: explicit private-key path. Falls back to CENTRS_SSH_KEY / the ssh-agent. |
 | `--insecure` |  | Accept a self-signed TLS cert (https/api-ssl) or a new SSH host key. Default verifies. |
 | `--force / --overwrite` |  | Skip the existing-destination check on the device for `upload`/`mkdir`/`copy` (`upload` then overwrites). Default refuses an existing target. `download` always replaces the local file. |
@@ -208,7 +208,7 @@ Usage: centrs transfer <router>|--host <host> upload <local> [remote] | download
 | `--cdb-file` | `<path>` | Read target credentials from a WinBox CDB file. |
 | `--cdb-password` | `<password>` | Decrypt an encrypted WinBox CDB file. |
 | `--cdb-password-file` | `<path>` | Read the CDB password from a file (one trailing newline ignored), e.g. a container secret under /run/secrets. Read on each CDB load; falls back to `CENTRS_CDB_PASSWORD_FILE`. Conflicts with `--cdb-password`. |
-| `--match` | &lt;user=name\|target=addr\|record-type&gt; | Pick one of several CDB records saved for `<router>` (as `devices show --match`); single target only. |
+| `--match` | &lt;user=name\|target=addr&gt; | Pick one of several CDB records saved for `<router>` (as `devices show --match`); single target only. |
 | `--validate / --no-validate` |  | Enable or disable the existence-probe preflight. |
 | `--verbose` |  | Show the resolved transport in text output, on stderr. |
 
@@ -235,7 +235,7 @@ Usage: centrs terminal <router> [flags] | centrs terminal --host <host> [flags] 
 | `--cdb-file` | `<path>` | Read target credentials from a WinBox CDB file. |
 | `--cdb-password` | `<password>` | Decrypt an encrypted WinBox CDB file. |
 | `--cdb-password-file` | `<path>` | Read the CDB password from a file (one trailing newline ignored), e.g. a container secret under /run/secrets. Read on each CDB load; falls back to `CENTRS_CDB_PASSWORD_FILE`. Conflicts with `--cdb-password`. |
-| `--match` | &lt;user=name\|target=addr\|record-type&gt; | Pick one of several CDB records saved for `<router>` (as `devices show --match`); single target only. |
+| `--match` | &lt;user=name\|target=addr&gt; | Pick one of several CDB records saved for `<router>` (as `devices show --match`); single target only. |
 | `--resolve` | &lt;none\|arp&gt; | `--via ssh` only: turn a MAC target into an IP. CDB-first; `arp` opts into the host ARP cache (default none). The mac-telnet default ignores it. |
 | `--format` | &lt;text\|json\|yaml&gt; | Error-envelope format on failure. --json / --yaml shortcuts. |
 | `--json` |  | Shortcut for --format json. |
@@ -252,7 +252,7 @@ Usage: centrs explain [<router>] '<input>' [flags]
 
 | Flag | Value | Description |
 | ---- | ----- | ----------- |
-| `--via` | &lt;rest-api\|native-api&gt; | Pin the transport, with no fallback. Default native-api, falling back to rest-api when the API service cannot be reached (never with `--stream` or `/listen`); an `http(s)://` target or port 80/443 means rest-api, and any other given port native-api with no fallback. |
+| `--via` | `<protocol>` | Pin the transport (native-api or rest-api), with no fallback. `rest`, `http` (`www`), `https` (`www-ssl`), `api` and `api-ssl` are aliases; `http`, `https` and `api-ssl` also pin TLS off or on. Default native-api, falling back to rest-api when the API service cannot be reached (never with `--stream` or `/listen`); an `http(s)://` target or port 80/443 means rest-api, and any other given port native-api with no fallback. |
 | `--host` | &lt;host\|url&gt; | Host or base URL to dial. With no `<router>` it is the target (no CDB lookup); with one it overrides the resolved host. |
 | `--port` | `<port>` | Override the resolved management port. |
 | `--username / --user / -u` | `<name>` | RouterOS username. Falls back to `CENTRS_USERNAME`. |
@@ -301,7 +301,7 @@ Usage: centrs devices <init|encrypt|list|show|groups|add|edit|set|remove> [args]
 | `--bbox` | `<south>`,`<west>`,`<north>`,`<east>` | `list` only — GPS filter: devices inside the lat-first bounding box. |
 | `--members` |  | `groups` only — expand each group's membership. |
 | `--explain` |  | `show` only — include the raw `WinBoxCdbRecord` in `data.record` (its password field reads `<redacted>` unless `--show-password`). |
-| `--match` | &lt;user=…\|target=…\|record-type&gt; | `show`,`set`,`remove` — disambiguate when `<router>` matches several records: `user=<name>`, `target=<addr>`, or a record-type token. |
+| `--match` | &lt;user=…\|target=…&gt; | `show`,`set`,`remove` — disambiguate when `<router>` matches several records: `user=<name>` or `target=<addr>`. |
 | `--user` | `<name>` | `add`,`set` — first-class CDB user field. |
 | `--password` | `<secret>` | `add`,`set` — first-class CDB password field. |
 | `--password-stdin` |  | `add`,`set` — read the record password from stdin (one trailing newline stripped) so it never rides argv. Conflicts with `--password`. |
@@ -311,7 +311,6 @@ Usage: centrs devices <init|encrypt|list|show|groups|add|edit|set|remove> [args]
 | `--profile-own` |  | `add`,`set` — write the WinBox `<own>` profile sentinel. |
 | `--session` | `<name>` | `add`,`set` — first-class CDB session field. |
 | `--comment` | `<text>` | `add` only — base free-form comment (may include kv-soup). |
-| `--record-type` | &lt;macTarget\|ipAdmin\|ipUser\|romonNeighbor\|romonTarget&gt; | `add` only — record type (default `ipAdmin`). |
 | `--lat / --latitude` | `<deg>` | `add`,`set` — latitude in decimal degrees (-90..90); a comment-kv fact, paired with --lon. |
 | `--lon / --lng / --longitude / --long` | `<deg>` | `add`,`set` — longitude in decimal degrees (-180..180); a comment-kv fact, paired with --lat. |
 | `--altitude / --alt / --ele / --elevation` | `<meters>` | `add`,`set` — altitude in meters (may be negative); a comment-kv fact. |
@@ -408,7 +407,7 @@ Usage: centrs btest <client <router>|server> [flags]
 | `--cdb-file` | `<path>` | (client) Read target credentials from a WinBox CDB file. |
 | `--cdb-password` | `<password>` | (client) Decrypt an encrypted WinBox CDB file. |
 | `--cdb-password-file` | `<path>` | Read the CDB password from a file (one trailing newline ignored), e.g. a container secret under /run/secrets. Read on each CDB load; falls back to `CENTRS_CDB_PASSWORD_FILE`. Conflicts with `--cdb-password`. |
-| `--match` | &lt;user=name\|target=addr\|record-type&gt; | (client) Pick one of several CDB records saved for `<router>` (as `devices show --match`); `btest server` rejects it. |
+| `--match` | &lt;user=name\|target=addr&gt; | (client) Pick one of several CDB records saved for `<router>` (as `devices show --match`); `btest server` rejects it. |
 | `--format` | &lt;text\|csv\|json\|yaml&gt; | Output format. Default text. |
 | `--csv` |  | Shortcut for `--format csv`. |
 

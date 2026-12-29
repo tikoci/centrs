@@ -29,6 +29,7 @@ import {
 	runResolvedTransfer,
 } from "../../src/transfer.ts";
 import { HERMETIC_ENV } from "./hermetic-env.ts";
+import { cdbEnv } from "./transport-fakes.ts";
 
 // ── fetch mock (drives the REST adapter end-to-end, no CHR) ──────────────────
 
@@ -168,6 +169,53 @@ describe("selectTransferMethod", () => {
 		expect(
 			selectTransferMethod(baseRequest({ via: "ssh" }), "upload", 10, {}),
 		).toMatchObject({ method: "sftp", protocol: "ssh" });
+	});
+
+	test("the transport aliases carry their TLS choice (#131)", () => {
+		for (const [via, method, tls] of [
+			["rest", "rest", undefined],
+			["http", "rest", false],
+			["www", "rest", false],
+			["https", "rest", true],
+			["www-ssl", "rest", true],
+			["native", "native", undefined],
+			["api", "native", undefined],
+			["api-ssl", "native", true],
+		] as const) {
+			const selected = selectTransferMethod(
+				baseRequest({ via }),
+				"download",
+				undefined,
+				{},
+			);
+			expect([via, selected.method, selected.tls]).toEqual([via, method, tls]);
+		}
+	});
+
+	test("a record's via=https stays encrypted (#131)", async () => {
+		const env = await cdbEnv([{ target: "192.0.2.7", comment: "via=https" }]);
+		for (const via of [undefined, "rest", "auto"]) {
+			const resolved = await resolveTransferRequest(
+				{ targetInput: "192.0.2.7", verb: "list", via },
+				env,
+			);
+			expect(resolved.target.baseUrl).toStartWith("https://192.0.2.7");
+		}
+		const native = await cdbEnv([
+			{ target: "192.0.2.8", comment: "via=api-ssl" },
+		]);
+		for (const [via, url] of [
+			["rest", "https://192.0.2.8:443"],
+			["auto", "https://192.0.2.8:443"],
+			["native", "api-ssl://192.0.2.8:8729"],
+			["http", "http://192.0.2.8:80"],
+		] as const) {
+			const resolved = await resolveTransferRequest(
+				{ targetInput: "192.0.2.8", verb: "list", via },
+				native,
+			);
+			expect(resolved.target.baseUrl).toStartWith(url);
+		}
 	});
 
 	describe("a CDB record's via= preference (#591)", () => {

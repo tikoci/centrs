@@ -26,6 +26,8 @@ import {
 	isChrIntegrationEnabled,
 	readEnv,
 	recordIntegrationEvidence,
+	routerOsAtLeast,
+	SSH_FAILED_EXIT_STATUS_SINCE,
 	splitQuickChrAuth,
 	startIntegrationChr,
 	VALIDATION_REJECT_CODES,
@@ -41,6 +43,18 @@ function asRecordArray(value: unknown): Record<string, string>[] {
 }
 function retOf(data: unknown): string {
 	return asRecord(data)["ret"] ?? "";
+}
+
+/**
+ * RouterOS before 7.26beta3 sometimes sends exit 0 for a failed script (#741),
+ * so there the status may be either. The error itself is always required.
+ */
+function expectFailedExit(
+	context: Record<string, unknown> | undefined,
+	version: string,
+): void {
+	const reliable = routerOsAtLeast(version, SSH_FAILED_EXIT_STATUS_SINCE);
+	expect(reliable ? [1] : [0, 1]).toContain(context?.["exitCode"] as number);
 }
 
 function spawnKeygen(path: string) {
@@ -244,9 +258,9 @@ describeFast("execute over ssh (per-command ssh host)", () => {
 			expect(stopped.error.code).toBe("routeros/command-failed");
 			expect(stopped.error.context).toMatchObject({
 				via: "ssh",
-				exitCode: 1,
 				partialRunPossible: true,
 			});
+			expectFailedExit(stopped.error.context, chr.state.version);
 			const stoppedOutput = String(stopped.error.context?.["output"]);
 			expect(stoppedOutput).toContain("before");
 			expect(stoppedOutput).toContain("boom (:error; line 2)");
@@ -279,14 +293,50 @@ describeFast("execute over ssh (per-command ssh host)", () => {
 			if (oneLine.ok) return;
 			expect(oneLine.error.context).toMatchObject({
 				via: "ssh",
-				exitCode: 1,
 				partialRunPossible: true,
 			});
+			expectFailedExit(oneLine.error.context, chr.state.version);
 			expect(oneLine.warnings.map((w) => w.code)).toContain(
 				"transport/write-outcome-unknown",
 			);
 			const s6List = asRecordArray(await chr.rest("/ip/firewall/address-list"));
 			expect(s6List.some((a) => a["address"] === "192.0.2.67")).toBe(true);
+
+			// Before 7.26beta3, a script that fails after reading a menu nobody
+			// used since boot can come back with exit 0 (#741). It is the same
+			// failure either way. `/radius` is untouched until here.
+			const cold = await executeEnvelope({
+				...base,
+				command:
+					"/ip/firewall/address-list/add list=centrs-s6 address=192.0.2.68; :put [:len [/radius/print as-value]]; :error boom",
+				yes: true,
+			});
+			expect(cold.ok, JSON.stringify(cold)).toBe(false);
+			if (cold.ok) return;
+			expect(cold.error.code).toBe("routeros/command-failed");
+			expect(cold.error.context).toMatchObject({
+				via: "ssh",
+				output: "0\nboom (:error; line 1)",
+				partialRunPossible: true,
+			});
+			expectFailedExit(cold.error.context, chr.state.version);
+			console.log(
+				`  [ssh cold-menu failure] exit=${cold.error.context?.["exitCode"]}`,
+			);
+			expect(cold.warnings.map((w) => w.code)).toContain(
+				"transport/write-outcome-unknown",
+			);
+
+			// A caught error that the script prints itself is output, though it
+			// ends with the same location text.
+			const caught = await executeEnvelope({
+				...base,
+				command: ":put before; :onerror e in={ :error inner } do={ :put $e }",
+				yes: true,
+			});
+			expect(caught.ok, JSON.stringify(caught)).toBe(true);
+			if (!caught.ok) return;
+			expect(retOf(caught.data)).toBe("before\ninner (:error; line 1)");
 
 			// A diagnostic RouterOS prints after earlier output is still
 			// recognized: the duplicate add fails at run time, after `:put`.
@@ -321,9 +371,9 @@ describeFast("execute over ssh (per-command ssh host)", () => {
 			if (loop.ok) return;
 			expect(loop.error.context).toMatchObject({
 				via: "ssh",
-				exitCode: 1,
 				partialRunPossible: true,
 			});
+			expectFailedExit(loop.error.context, chr.state.version);
 			expect(loop.warnings.map((w) => w.code)).toContain(
 				"transport/write-outcome-unknown",
 			);

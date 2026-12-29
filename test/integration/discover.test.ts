@@ -32,7 +32,6 @@ import { mndpRefreshPacket } from "../../src/data/mndp.ts";
 import {
 	buildWinBoxCdbEntryRecord,
 	encodeOpenWinBoxCdb,
-	winBoxCdbRecordType,
 } from "../../src/data/winbox-cdb.ts";
 import { loadCdb, showDevice } from "../../src/devices.ts";
 import { discover } from "../../src/discover.ts";
@@ -123,7 +122,7 @@ describeFast("discover over MNDP against CHR (socket-connect L2)", () => {
 			cdbPath,
 			encodeOpenWinBoxCdb([
 				buildWinBoxCdbEntryRecord({
-					recordType: winBoxCdbRecordType.ipAdmin,
+					rowId: 1,
 					target: "198.51.100.1",
 					user: "admin",
 				}),
@@ -305,7 +304,7 @@ describeFast("discover over MNDP against CHR (socket-connect L2)", () => {
 			const shown = showDevice({ cdb, target: match.mac ?? "" });
 			expect(shown.ok).toBe(true);
 			if (!shown.ok) return;
-			expect(shown.data.entry.recordType).toBe(winBoxCdbRecordType.macTarget);
+			expect(shown.data.entry.target).toBe(match.mac ?? "");
 			expect(shown.data.entry.group).toBe("discovered");
 			const kv = parseCommentKv(shown.data.entry.comment);
 			expect(kv.values.source).toBe("mndp");

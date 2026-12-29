@@ -49,7 +49,7 @@ export const errorCatalog: readonly ErrorCatalogEntry[] = [
 	{
 		code: "cdb/already-exists",
 		summary:
-			"devices add refused: a saved device with that target and user already exists. Nothing was written.",
+			"devices add or set --user refused: a saved device with that target and user already exists. Nothing was written.",
 	},
 	{
 		code: "cdb/conflict",
@@ -234,8 +234,7 @@ export const errorCatalog: readonly ErrorCatalogEntry[] = [
 	},
 	{
 		code: "input/invalid-match",
-		summary:
-			"The --match value is not user=, target= or a record type. Nothing was changed.",
+		summary: "The --match value is not user= or target=. Nothing was changed.",
 	},
 	{
 		code: "input/invalid-path",
@@ -726,6 +725,11 @@ export const errorCatalog: readonly ErrorCatalogEntry[] = [
 		summary: "A network request to the device failed.",
 	},
 	{
+		code: "transport/redirect-refused",
+		summary:
+			"The REST port answered with an HTTP redirect, which centrs does not follow.",
+	},
+	{
 		code: "transport/stream-overflow",
 		summary:
 			"More stream replies were waiting unread than the buffer allows, so centrs ended the stream rather than drop any.",
@@ -737,6 +741,11 @@ export const errorCatalog: readonly ErrorCatalogEntry[] = [
 	{
 		code: "transport/tls-certificate",
 		summary: "TLS certificate validation failed for the device.",
+	},
+	{
+		code: "transport/tls-handshake-failed",
+		summary:
+			"The port did not complete a TLS handshake: it serves plaintext, or its service has no certificate.",
 	},
 	{
 		code: "transport/unsupported-operation",

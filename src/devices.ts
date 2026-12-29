@@ -16,6 +16,7 @@ import {
 	decodeWinBoxCdbEntry,
 	decryptWinBoxCdb,
 	type EncryptedWinBoxCdbFile,
+	nextWinBoxCdbRowId,
 	parseWinBoxCdb,
 	type WinBoxCdbEntry,
 	type WinBoxCdbField,
@@ -23,7 +24,6 @@ import {
 	WinBoxCdbWrongPasswordError,
 	winBoxCdbFieldTag,
 	winBoxCdbParseErrorContext,
-	winBoxCdbRecordType,
 } from "./data/winbox-cdb.ts";
 import {
 	WINBOX_CDB_ABSENT_REVISION,
@@ -41,7 +41,7 @@ import {
 	formatCentrsErrorText,
 	serializeCentrsError,
 } from "./errors.ts";
-import { plannedProtocols, type RouterOsProtocol } from "./protocols/index.ts";
+import { parseVia, type RouterOsProtocol } from "./protocols/index.ts";
 import {
 	applyCommentKv,
 	type CommentKvUpdate,
@@ -96,8 +96,6 @@ export interface DevicesWarning {
 
 export interface DevicesListItem {
 	target: string;
-	recordType: number;
-	recordTypeName: string;
 	group: string;
 	user: string;
 	cdbRecordIndex: number;
@@ -138,7 +136,7 @@ export interface DevicesShowItemWithPassword extends DevicesShowItem {
 export interface DevicesGroupSummary {
 	group: string;
 	members: number;
-	memberEntries?: readonly { target: string; recordType: number }[];
+	memberEntries?: readonly { target: string; user: string }[];
 }
 
 export type DevicesCommand =
@@ -759,15 +757,6 @@ function unknownTcodeTags(record: WinBoxCdbRecord): readonly number[] {
 	return tags;
 }
 
-export function recordTypeName(recordType: number): string {
-	for (const [name, value] of Object.entries(winBoxCdbRecordType)) {
-		if (value === recordType) {
-			return name;
-		}
-	}
-	return `unknown(${recordType})`;
-}
-
 /** Reserved CDB target supplying fallback creds (mirrors the resolver constant). */
 const DEFAULT_RECORD_TARGET = "__default__";
 
@@ -900,9 +889,8 @@ export interface ShowDeviceArgs {
 	via?: string;
 	/**
 	 * Disambiguator when `<router>` matches more than one CDB entry. One of:
-	 * `user=<name>`, `target=<addr>`, or a record-type token (a
-	 * `winBoxCdbRecordType` name, e.g. `ipAdmin`/`ipUser`/`macTarget`). It cannot
-	 * select between two entries that share every selectable attribute.
+	 * `user=<name>` or `target=<addr>`. It cannot select between two entries
+	 * that share both.
 	 */
 	match?: string;
 	env?: Record<string, string | undefined>;
@@ -974,15 +962,15 @@ function matchRouter(
 interface RouterMatchSelector {
 	user?: string;
 	target?: string;
-	recordType?: number;
 }
 
 /**
- * Parse a `--match` token into a selector. Forms: `user=<name>`,
- * `target=<addr>`, or a bare {@link winBoxCdbRecordType} name (e.g. `ipUser`).
- * An unrecognized key or bare token throws `input/invalid-match`.
+ * Parse a `--match` token into a selector: `user=<name>` or `target=<addr>`.
+ * Anything else throws `input/invalid-match`, including the record-type tokens
+ * (`ipAdmin`, `macTarget`, …) accepted before 0.2.0, which matched WinBox's row
+ * number and could pick the wrong record (#734).
  */
-function parseMatchSelector(
+export function parseMatchSelector(
 	match: string,
 	contextTarget: string,
 ): RouterMatchSelector {
@@ -999,21 +987,17 @@ function parseMatchSelector(
 		throw new CentrsError({
 			code: "input/invalid-match",
 			summary: `--match key "${key}" is not supported.`,
-			remediation:
-				"Use --match user=<name>, --match target=<addr>, or a record-type token (e.g. ipAdmin / ipUser / macTarget).",
+			remediation: "Use --match user=<name> or --match target=<addr>.",
 			context: { target: contextTarget, match },
 		});
 	}
-	const recordType = recordTypeFromName(match);
-	if (recordType === undefined) {
-		throw new CentrsError({
-			code: "input/invalid-match",
-			summary: `--match "${match}" is not a known record type.`,
-			remediation: `Pass --match user=<name>, --match target=<addr>, or one of ${Object.keys(winBoxCdbRecordType).join(", ")}.`,
-			context: { target: contextTarget, match },
-		});
-	}
-	return { recordType };
+	throw new CentrsError({
+		code: "input/invalid-match",
+		summary: `--match "${match}" is not a selector.`,
+		remediation:
+			"Use --match user=<name> or --match target=<addr>. Record types such as ipAdmin are no longer accepted.",
+		context: { target: contextTarget, match },
+	});
 }
 
 function applyMatchSelector(
@@ -1030,12 +1014,6 @@ function applyMatchSelector(
 		) {
 			return false;
 		}
-		if (
-			selector.recordType !== undefined &&
-			entry.recordType !== selector.recordType
-		) {
-			return false;
-		}
 		return true;
 	});
 }
@@ -1044,13 +1022,11 @@ function describeMatches(matches: readonly EntryMatch[]): {
 	cdbRecordIndex: number;
 	target: string;
 	user: string;
-	recordType: number;
 }[] {
 	return matches.map(({ entry, index }) => ({
 		cdbRecordIndex: index,
 		target: entry.target,
 		user: entry.user,
-		recordType: entry.recordType,
 	}));
 }
 
@@ -1210,8 +1186,6 @@ function entryToListItem(
 	};
 	const item: DevicesListItem = {
 		target: entry.target,
-		recordType: entry.recordType,
-		recordTypeName: recordTypeName(entry.recordType),
 		group: entry.group,
 		user: entry.user,
 		cdbRecordIndex,
@@ -1353,9 +1327,8 @@ function parseProtocolOption(
 	if (value === undefined) {
 		return undefined;
 	}
-	if (plannedProtocols.includes(value as RouterOsProtocol)) {
-		return value as RouterOsProtocol;
-	}
+	const choice = parseVia(value);
+	if (choice !== undefined) return choice.protocol;
 	warnings.push({
 		code: "cdb/invalid-option",
 		message: `Device property "${key}=${value}" is invalid (unknown protocol); it is ignored.`,
@@ -1370,8 +1343,6 @@ function entryToShowItem(
 ): DevicesShowItemWithPassword {
 	const item: DevicesShowItemWithPassword = {
 		target: entry.target,
-		recordType: entry.recordType,
-		recordTypeName: recordTypeName(entry.recordType),
 		group: entry.group,
 		user: entry.user,
 		password: entry.password,
@@ -1422,7 +1393,7 @@ export function listGroups(
 		if (args.withMembers) {
 			summary.memberEntries = members.map(({ entry }) => ({
 				target: entry.target,
-				recordType: entry.recordType,
+				user: entry.user,
 			}));
 		}
 		return summary;
@@ -1509,11 +1480,10 @@ function extraFields(record: WinBoxCdbRecord): readonly WinBoxCdbField[] {
 
 /**
  * Field-tag order to reuse when REWRITING an existing record. The builder's
- * canonicalFieldOrder is shaped for ipAdmin records; reusing it for other record
- * types (mac/romon targets) would reshape their on-disk layout. Deriving the
- * order from the prior record keeps each type's layout intact. The numeric
- * record-type marker (tag=recordType with a non-string value) is dropped because
- * the builder re-emits it unconditionally; rawTail/unknown fields are carried
+ * canonicalFieldOrder is one of several layouts WinBox writes, so reusing it
+ * would reshape other records on disk. Deriving the order from the prior record
+ * keeps its layout intact. The numeric row id (tag 1 with a non-string value) is
+ * dropped because the builder re-emits it unconditionally; rawTail/unknown fields are carried
  * separately via {@link extraFields}. Any tag in `newlySet` that the prior layout
  * lacked is appended so freshly supplied values are still encoded.
  */
@@ -1528,7 +1498,7 @@ function preservedFieldOrder(
 			continue;
 		}
 		if (
-			field.tag === winBoxCdbFieldTag.recordType &&
+			field.tag === winBoxCdbFieldTag.target &&
 			typeof field.value !== "string"
 		) {
 			continue;
@@ -1600,6 +1570,10 @@ function encryptWithFor(cdb: LoadedCdb): { password: string } | undefined {
 	return { password: cdb.settings.cdbPassword.value };
 }
 
+/** `--match` compares target and user, so it cannot separate these records. */
+export const IDENTICAL_RECORDS_REMEDIATION =
+	"These records have the same target and user, so --match cannot tell them apart. If one has its own identity=, mac= or ip= key, pass that as `<router>`; otherwise delete or edit the extra one in WinBox, then re-run.";
+
 function ambiguousTargetError(
 	target: string,
 	matches: readonly EntryMatch[],
@@ -1607,23 +1581,16 @@ function ambiguousTargetError(
 	return new CentrsError({
 		code: "identity/ambiguous",
 		summary: `Target "${target}" matches ${matches.length} CDB entries; refusing to mutate an ambiguous target.`,
-		remediation:
-			"Remove the duplicate entry, or narrow the CDB so a single record owns this target.",
+		remediation: IDENTICAL_RECORDS_REMEDIATION,
 		context: {
 			target,
 			matches: matches.map(({ entry, index }) => ({
 				cdbRecordIndex: index,
 				target: entry.target,
-				recordType: entry.recordType,
+				user: entry.user,
 			})),
 		},
 	});
-}
-
-/** Resolve a record-type name (e.g. `ipAdmin`) to its numeric tag. */
-export function recordTypeFromName(name: string): number | undefined {
-	const value = (winBoxCdbRecordType as Record<string, number>)[name];
-	return typeof value === "number" ? value : undefined;
 }
 
 /** Attempts {@link retryOnCdbConflict} makes before surfacing `cdb/conflict`. */
@@ -1919,7 +1886,6 @@ function validateCommentKvUpdates(
 export interface AddDeviceArgs {
 	cdb: LoadedCdb;
 	target: string;
-	recordType?: number;
 	user?: string;
 	password?: string;
 	group?: string;
@@ -1979,7 +1945,6 @@ export async function addDevice(
 	// it to CDB bytes — a blank target or wrong field type fails here for every
 	// caller (CLI, MCP, direct API), not just the CLI's own guards.
 	const validated = parseDeviceRecord({
-		recordType: args.recordType ?? winBoxCdbRecordType.ipAdmin,
 		target: args.target,
 		user: args.user,
 		password: args.password,
@@ -1990,7 +1955,7 @@ export async function addDevice(
 		savedPassword: args.savedPassword,
 	});
 	const record = buildWinBoxCdbEntryRecord({
-		recordType: validated.recordType,
+		rowId: existing?.entry.rowId ?? nextWinBoxCdbRowId(args.cdb.entries),
 		target: validated.target,
 		user: validated.user,
 		password: validated.password,
@@ -2068,6 +2033,30 @@ export async function setDevice(
 ): Promise<DevicesMutationEnvelope> {
 	const match = requireSingleMatch(args.cdb.entries, args.target, args.match);
 	const prior = match.entry;
+	if (args.user !== undefined && args.user !== prior.user) {
+		// A second record with this (target, user) could not be selected again.
+		const collisions = matchTargetUser(
+			args.cdb.entries,
+			prior.target,
+			args.user,
+		);
+		const taken = collisions[0];
+		if (taken) {
+			throw new CentrsError({
+				code: "cdb/already-exists",
+				summary: `A CDB entry for target "${prior.target}" under user "${args.user}" already exists.`,
+				remediation:
+					collisions.length > 1
+						? IDENTICAL_RECORDS_REMEDIATION
+						: "Edit that entry with `centrs devices set` and --match user=<name>, or remove one of the two first.",
+				context: {
+					target: prior.target,
+					user: args.user,
+					cdbRecordIndex: taken.index,
+				},
+			});
+		}
+	}
 	const warnings: DevicesWarning[] = [...args.cdb.warnings];
 	const updates = validateCommentKvUpdates(
 		args.updates ?? [],
@@ -2096,11 +2085,8 @@ export async function setDevice(
 		prior.savedPassword,
 	);
 	// Validate the merged record (prior fields + this edit) against the canonical
-	// schema. recordType/target are inherited and the schema is lenient about
-	// record types it does not name, so an edit never regresses on an unusual
-	// existing record; it does catch a wrong field type from a non-CLI caller.
+	// schema, to catch a wrong field type from a non-CLI caller.
 	parseDeviceRecord({
-		recordType: prior.recordType,
 		target: prior.target,
 		user: args.user ?? prior.user,
 		password: args.password ?? prior.password,
@@ -2111,7 +2097,7 @@ export async function setDevice(
 		savedPassword,
 	});
 	const record = buildWinBoxCdbEntryRecord({
-		recordType: prior.recordType,
+		rowId: prior.rowId,
 		target: prior.target,
 		user: args.user ?? prior.user,
 		password: args.password ?? prior.password,
@@ -2182,7 +2168,7 @@ export async function removeDevice(
  * Resolve `<router>` to exactly one CDB entry — the shared selection used by
  * `show` and the mutating verbs (`set`/`remove`). Matches by `target` or an
  * `identity=`/`mac=`/`ip=` lookup key, then narrows duplicates with the optional
- * `--match` selector (`user=`/`target=`/record-type). Throws
+ * `--match` selector (`user=`/`target=`). Throws
  * `cdb/not-found-target`, `identity/no-match`, or `identity/ambiguous`.
  */
 function requireSingleMatch(
@@ -2190,6 +2176,9 @@ function requireSingleMatch(
 	router: string,
 	match?: string,
 ): EntryMatch {
+	// Before the lookup, so a bad selector is reported even for an unsaved target.
+	const selector =
+		match === undefined ? undefined : parseMatchSelector(match, router);
 	const matches = matchRouter(entries, router);
 	if (matches.length === 0) {
 		throw new CentrsError({
@@ -2202,26 +2191,32 @@ function requireSingleMatch(
 	}
 
 	let selected = matches;
-	if (match !== undefined) {
-		const selector = parseMatchSelector(match, router);
+	if (selector !== undefined) {
 		selected = applyMatchSelector(matches, selector);
 		if (selected.length === 0) {
 			throw new CentrsError({
 				code: "identity/no-match",
 				summary: `"${router}" has no CDB entry matching --match "${match}".`,
 				remediation:
-					"Run `centrs devices list` to see each candidate's user and record type, then pass a --match that exists.",
+					"Run `centrs devices list` to see each candidate's target and user, then pass a --match that exists.",
 				context: { target: router, match, matches: describeMatches(matches) },
 			});
 		}
 	}
 
 	if (selected.length > 1) {
-		const recordTypeTokens = Object.keys(winBoxCdbRecordType).join(", ");
+		const pairs = new Set(
+			selected.map(({ entry }) =>
+				JSON.stringify([canonicalRouterKey(entry.target), entry.user]),
+			),
+		);
 		throw new CentrsError({
 			code: "identity/ambiguous",
 			summary: `"${router}" matches ${selected.length} CDB entries.`,
-			remediation: `Re-run with --match user=<name>, --match target=<addr>, or --match <record-type> (one of ${recordTypeTokens}) to select among the duplicates, or remove the duplicate CDB entry.`,
+			remediation:
+				pairs.size === 1
+					? IDENTICAL_RECORDS_REMEDIATION
+					: "Re-run with --match user=<name> or --match target=<addr> to select among the duplicates, or remove the duplicate CDB entry.",
 			context: { target: router, matches: describeMatches(selected) },
 		});
 	}
@@ -2426,16 +2421,13 @@ function renderListText(
 		lines.push("(no entries)");
 		return;
 	}
-	lines.push(
-		["INDEX", "TARGET", "IDENTITY", "TYPE", "USER", "GROUP"].join("\t"),
-	);
+	lines.push(["INDEX", "TARGET", "IDENTITY", "USER", "GROUP"].join("\t"));
 	for (const item of items) {
 		lines.push(
 			[
 				String(item.cdbRecordIndex),
 				item.target,
 				item.identity || "-",
-				item.recordTypeName,
 				item.user || "-",
 				item.group || "-",
 			].join("\t"),
@@ -2446,7 +2438,6 @@ function renderListText(
 function renderShowText(lines: string[], data: DevicesShowEnvelopeData): void {
 	const entry = data.entry;
 	lines.push(`target:        ${entry.target}`);
-	lines.push(`record-type:   ${entry.recordTypeName} (${entry.recordType})`);
 	lines.push(`cdb-index:     ${entry.cdbRecordIndex}`);
 	lines.push(`user:          ${entry.user || "-"}`);
 	lines.push(passwordLine(entry));
@@ -2520,9 +2511,7 @@ function renderGroupsText(
 		lines.push(`${item.group}\t${item.members}`);
 		if (item.memberEntries) {
 			for (const member of item.memberEntries) {
-				lines.push(
-					`  - ${member.target} (${recordTypeName(member.recordType)})`,
-				);
+				lines.push(`  - ${member.target} (${member.user || "-"})`);
 			}
 		}
 	}

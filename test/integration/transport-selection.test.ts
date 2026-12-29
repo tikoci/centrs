@@ -20,7 +20,6 @@ import { apiEnvelope } from "../../src/api.ts";
 import {
 	buildWinBoxCdbEntryRecord,
 	encodeOpenWinBoxCdb,
-	winBoxCdbRecordType,
 } from "../../src/data/winbox-cdb.ts";
 import { executeEnvelope } from "../../src/execute.ts";
 import { retrieveEnvelope } from "../../src/retrieve.ts";
@@ -68,7 +67,7 @@ describeFast("transport selection against CHR (#588)", () => {
 			file,
 			encodeOpenWinBoxCdb([
 				buildWinBoxCdbEntryRecord({
-					recordType: winBoxCdbRecordType.ipAdmin,
+					rowId: 1,
 					target: HOST,
 					user: auth.username,
 					password: auth.password,

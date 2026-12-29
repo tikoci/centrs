@@ -19,7 +19,7 @@ import {
 	ERRORS_RESOURCE_URI,
 } from "./resources.ts";
 import {
-	devicesInputShape,
+	devicesInputSchema,
 	discoverInputShape,
 	executeInputShape,
 	explainInputShape,
@@ -161,7 +161,7 @@ export function createCentrsMcpServer(
 			title: "Inspect or mutate the CDB device registry",
 			description:
 				"Read or update the CDB allowlist. op=list/show/groups are read-only; op=add/edit/set/remove write the CDB and require confirm:true.",
-			inputSchema: devicesInputShape,
+			inputSchema: devicesInputSchema,
 			annotations: {
 				readOnlyHint: false,
 				destructiveHint: true,

@@ -493,3 +493,50 @@ describe("transferFanout", () => {
 		expect(target?.meta.target.input).toBe("1.2.3.4");
 	});
 });
+
+test("a redirected REST upload is sent once, not retried (#131)", async () => {
+	const sets: string[] = [];
+	const server = Bun.serve({
+		hostname: "127.0.0.1",
+		port: 0,
+		fetch: async (request) => {
+			if (!request.url.endsWith("/file/set"))
+				return Response.json([{ ".id": "*1", name: "a.txt", type: "file" }]);
+			sets.push(await request.text());
+			return new Response(null, {
+				status: 307,
+				headers: { Location: "/final" },
+			});
+		},
+	});
+	const directory = mkdtempSync(join(tmpdir(), "centrs-redirect-"));
+	try {
+		const local = join(directory, "a.txt");
+		writeFileSync(local, "x");
+		const envelope = await transferFanout(
+			{
+				targetInput: "",
+				verb: "upload",
+				local,
+				remote: "a.txt",
+				via: "http",
+				port: server.port,
+				force: true,
+				yes: true,
+			},
+			selection(),
+			HERMETIC_ENV,
+			{
+				expand: async () => expansionOf([cdbMember("127.0.0.1", 0)]),
+				sleep: async () => {},
+			},
+		);
+		expect(JSON.stringify(envelope.data.targets[0])).toContain(
+			"transport/redirect-refused",
+		);
+		expect(sets).toHaveLength(1);
+	} finally {
+		server.stop(true);
+		rmSync(directory, { recursive: true });
+	}
+});

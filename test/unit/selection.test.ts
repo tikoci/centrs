@@ -6,7 +6,6 @@ import {
 	buildWinBoxCdbEntryRecord,
 	encodeOpenWinBoxCdb,
 	type WinBoxCdbRecord,
-	winBoxCdbRecordType,
 } from "../../src/data/winbox-cdb.ts";
 import { parseRawCommentFacts } from "../../src/resolver/comment-kv.ts";
 import { parseBbox, parseNear } from "../../src/resolver/geo.ts";
@@ -43,7 +42,7 @@ let cdbDir: string;
 beforeAll(async () => {
 	const records: WinBoxCdbRecord[] = ENTRIES.map((entry) =>
 		buildWinBoxCdbEntryRecord({
-			recordType: winBoxCdbRecordType.ipAdmin,
+			rowId: 1,
 			target: entry.target,
 			user: "admin",
 			password: "secret",

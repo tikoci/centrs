@@ -620,6 +620,28 @@ A `via=rest-api` record uploading more than 60 KB with no `--via`:
 remediation names `record:N:via` and suggests `--via sftp`, matching a
 pinned `--via rest`.
 
+## `via` aliases (#131)
+
+### A1. An alias picks the method and its TLS
+
+`$WWW_SSL_PORT` and `$API_SSL_PORT` are CHR host forwards to `www-ssl` and
+`api-ssl`, which have a self-signed certificate.
+
+```bash
+centrs transfer 127.0.0.1 --via https --port $WWW_SSL_PORT --insecure list --username $U --password $P --json
+centrs transfer 127.0.0.1 --via api-ssl --port $API_SSL_PORT --insecure list --username $U --password $P --json
+```
+
+Both `ok: true`, with `meta.via="rest-api"` and `meta.via="native-api"`. Mapped
+to `test/integration/via-aliases.test.ts`, which also runs `rest`, `http`,
+`www`, `www-ssl` and `api`.
+
+### A2. A record's `via=https` stays on HTTPS
+
+A record saved with `via=https` uses HTTPS with no `--via`, with `--via rest`
+and with `--via auto`; `--via http` overrides it. Offline contract, covered by
+`test/unit/transfer.test.ts`.
+
 ## Per-service CDB ports (#618)
 
 ### SP1. REST, native and SFTP uploads use their own service ports

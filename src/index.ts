@@ -194,6 +194,7 @@ export {
 	encryptWinBoxCdb,
 	isWinBoxCdbEncrypted,
 	isWinBoxCdbOpen,
+	nextWinBoxCdbRowId,
 	type OpenWinBoxCdbFile,
 	parseWinBoxCdb,
 	parseWinBoxCdbRecord,
@@ -209,7 +210,6 @@ export {
 	type WinBoxCdbRecord,
 	WinBoxCdbWrongPasswordError,
 	winBoxCdbFieldTag,
-	winBoxCdbRecordType,
 } from "./data/winbox-cdb.ts";
 export {
 	readWinBoxCdbRevision,
@@ -264,8 +264,6 @@ export {
 	listGroups,
 	loadCdb,
 	type RemoveDeviceArgs,
-	recordTypeFromName,
-	recordTypeName,
 	removeDevice,
 	renderDevicesEnvelope,
 	resolveDevicesSettings,

@@ -509,7 +509,22 @@ Rules:
 - **Choosing the transport** (`retrieve`, `api`, `execute`; one implementation,
   `src/transport-selection.ts`). The first that applies wins:
   1. A `via` from any tier (flag or library argument, `CENTRS_VIA`, config, CDB
-     `via=`) is a pin. It never falls back.
+     `via=`) is a pin. It never falls back. Aliases are accepted wherever a
+     `via` is, and results report the protocol id (`src/protocols/index.ts`):
+
+     | Alias | Protocol | TLS |
+     | ----- | -------- | --- |
+     | `rest` | rest-api | by target and port |
+     | `http`, `www` | rest-api | never |
+     | `https`, `www-ssl` | rest-api | always |
+     | `api` | native-api | by port |
+     | `api-ssl` | native-api | always |
+
+     A name that pins TLS also picks that service's port, and a target written
+     with the other scheme is `usage/conflicting-flags`. A CDB record's
+     `via=https` or `via=api-ssl` keeps TLS under `--via rest-api` or
+     `--via native-api`, and under `transfer`'s `auto`; only a name that pins
+     plaintext overrides it.
   2. A native-only operation (`--follow`, `--stream`, `/listen`) is native-api.
   3. `execute` to an unresolved bare MAC is mac-telnet.
   4. An `http(s)://` target is rest-api.
