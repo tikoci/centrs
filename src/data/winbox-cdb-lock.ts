@@ -166,6 +166,8 @@ export async function readWinBoxCdbRevision(
 export async function assertWinBoxCdbRevision(
 	target: string,
 	expected: WinBoxCdbRevision,
+	/** The path to name in the error, when `target` is what a symlink led to. */
+	shownPath: string = target,
 ): Promise<void> {
 	const current = await readWinBoxCdbRevision(target);
 	if (current === expected) {
@@ -173,10 +175,10 @@ export async function assertWinBoxCdbRevision(
 	}
 	throw new CentrsError({
 		code: "cdb/conflict",
-		summary: `The CDB at ${target} changed after it was loaded; this write was refused so the other change is not lost.`,
+		summary: `The CDB at ${shownPath} changed after it was loaded; this write was refused so the other change is not lost.`,
 		remediation:
 			"Reload the CDB and re-apply the change. CLI and MCP add/set/remove and discover --save retry automatically; devices encrypt and direct library mutations do not. If WinBox has this file open, close it first.",
-		context: { cdbFile: target, expectedRevision: expected, current },
+		context: { cdbFile: shownPath, expectedRevision: expected, current },
 	});
 }
 
@@ -199,8 +201,10 @@ export async function withWinBoxCdbLock<T>(
 	target: string,
 	fn: () => Promise<T>,
 	options: WinBoxCdbLockOptions = {},
+	/** The path to name in errors, when `target` is what a symlink led to. */
+	shownPath: string = target,
 ): Promise<T> {
-	const holder = await acquireLock(target, options);
+	const holder = await acquireLock(target, options, shownPath);
 	try {
 		return await fn();
 	} finally {
@@ -212,6 +216,7 @@ export async function withWinBoxCdbLock<T>(
 async function acquireLock(
 	target: string,
 	options: WinBoxCdbLockOptions,
+	shownPath: string,
 ): Promise<WinBoxCdbLockHolder> {
 	const lockPath = winBoxCdbLockPath(target);
 	const timeoutMs = options.timeoutMs ?? WINBOX_CDB_DEFAULT_LOCK_TIMEOUT_MS;
@@ -244,7 +249,7 @@ async function acquireLock(
 			await breakDeadLock(lockPath, current, self, isAlive);
 		}
 		if (performance.now() >= deadline) {
-			throw lockedError(target, lockPath, lastHolder, self, timeoutMs);
+			throw lockedError(shownPath, lockPath, lastHolder, self, timeoutMs);
 		}
 		const jitter = Math.random() * delayMs;
 		await Bun.sleep(

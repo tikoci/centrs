@@ -368,6 +368,8 @@ page:
 - `settings/unknown-key` — `get`/`set` received a token that is not a
   recognized `CENTRS_*`-shaped name at all — e.g. a typo. (Not needed for
   reads via `print --all`, which tags-and-shows rather than rejecting.)
+- `settings/unusable-file` — `set`/`reset` found a broken symlink, or something
+  other than a regular file, at the `centrs.env` path.
 - `settings/consequential-value` — a non-fatal `set` warning (resolves the
   former open question below) for exactly two keys: `insecure=true` and
   `transfer-via=ftp`. `meta.warnings`, not an interactive confirm — a confirm
