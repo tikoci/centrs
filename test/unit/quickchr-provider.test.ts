@@ -394,6 +394,117 @@ describe("quickchrConnection (per-`--via` consumption, #134 Phase 4)", () => {
 		expect(error.remediation).toContain("`--via rest-api`");
 	});
 
+	describe("ssh password login for transfer (#750)", () => {
+		async function keyless(
+			change: (services: Record<string, unknown>) => void = () => {},
+		) {
+			const descriptor = descriptorFor("lab");
+			const services = descriptor.services as Record<string, unknown>;
+			(services["ssh"] as { auth: Record<string, unknown> }).auth = {
+				username: "admin",
+				modes: ["agent-or-config", "password"],
+				batchModes: [],
+				passwordAvailable: true,
+			};
+			change(services);
+			return resolveQuickchrTarget(
+				"lab",
+				moduleWith(() => ({ descriptor: async () => descriptor })),
+			);
+		}
+
+		test("a machine with no key uses its stored password, and no agent key", async () => {
+			const { auth } = quickchrConnection(await keyless(), "ssh", undefined, {
+				passwordLogin: true,
+			});
+			expect(auth).toMatchObject({
+				username: "admin",
+				password: "secret",
+				passwordProvided: true,
+				passwordOnly: true,
+				passwordSource: { kind: "provider" },
+			});
+			expect(auth.sshKey).toBeUndefined();
+		});
+
+		test("a verified key still wins, and no password is resolved", async () => {
+			const { auth } = quickchrConnection(
+				await resolutionFor(),
+				"ssh",
+				undefined,
+				{ passwordLogin: true },
+			);
+			expect(auth.sshKey).toBe("/tmp/quickchr/lab/id_ed25519");
+			expect(auth.passwordProvided).toBe(false);
+		});
+
+		test("execute and terminal are still refused", async () => {
+			const resolution = await keyless();
+			expectThrowCode(
+				() => quickchrConnection(resolution, "ssh"),
+				"quickchr/ssh-auth-unavailable",
+			);
+		});
+
+		test("another user's password is never used", async () => {
+			const resolution = await keyless((services) => {
+				(services["rest-api"] as { auth: { username: string } }).auth.username =
+					"other";
+			});
+			const error = expectThrowCode(
+				() =>
+					quickchrConnection(resolution, "ssh", undefined, {
+						passwordLogin: true,
+					}),
+				"quickchr/ssh-auth-unavailable",
+			);
+			expect(error.message).toContain("carry no password for that SSH user");
+			expect(error.message).not.toContain("does not have");
+		});
+
+		test("a stored password the descriptor does not carry is named as such", async () => {
+			const resolution = await keyless((services) => {
+				(services["rest-api"] as { available: boolean }).available = false;
+				if (services["native-api"]) {
+					(services["native-api"] as { available: boolean }).available = false;
+				}
+			});
+			const error = expectThrowCode(
+				() =>
+					quickchrConnection(resolution, "ssh", undefined, {
+						passwordLogin: true,
+					}),
+				"quickchr/ssh-auth-unavailable",
+			);
+			expect(error.message).toContain("only with a forwarded REST or API");
+			expect(error.message).not.toContain("no stored password");
+		});
+
+		test("an agent-or-config descriptor still offers no agent key", async () => {
+			const agentMode = (services: Record<string, unknown>) => {
+				const ssh = services["ssh"] as { auth: Record<string, unknown> };
+				ssh.auth["batchModes"] = ["agent-or-config"];
+			};
+			const connect = async (
+				change: (services: Record<string, unknown>) => void,
+			) =>
+				quickchrConnection(await keyless(change), "ssh", undefined, {
+					passwordLogin: true,
+				});
+			expect((await connect(agentMode)).auth).toMatchObject({
+				password: "secret",
+				passwordOnly: true,
+			});
+			await expect(
+				connect((services) => {
+					agentMode(services);
+					const ssh = services["ssh"] as { auth: Record<string, unknown> };
+					ssh.auth["passwordAvailable"] = false;
+				}),
+			).rejects.toMatchObject({ code: "quickchr/ssh-auth-unavailable" });
+		});
+	});
+
 	test("ssh private-key batch mode WITHOUT a key path → quickchr/ssh-auth-unavailable (no ambient fallback)", async () => {
 		const descriptor = descriptorFor("lab");
 		const sshAuth = descriptor.services.ssh as {

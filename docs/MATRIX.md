@@ -191,9 +191,8 @@ is picked up:
 [Explain for agents](#explain-for-agents),
 [Surface contracts](#surface-contracts),
 [Docs and onboarding](#docs-and-onboarding),
-the rest of [CI, release and review](#ci-release-and-review) beyond step 2,
-[SNMP and OIDs](#snmp-and-oids) (#748) and
-SFTP password login from [Transfer methods](#transfer-methods) (#750).
+the rest of [CI, release and review](#ci-release-and-review) beyond step 2, and
+[SNMP and OIDs](#snmp-and-oids) (#748).
 [Provisioning](#provisioning) is not in 0.2.0: the maintainer reviews its lean
 first.
 
@@ -390,9 +389,9 @@ that keeps growing is being used as an issue.
 
 - **Question:** moving files where REST or native-api size limits, or missing
   SSH access, get in the way.
-- **Decided, for 0.2.0:** SFTP logs in with the resolved password (#750), for
-  `transfer` only. It changes the rule that batch SSH clients never send one, so
-  the constitution changes with it; `execute --via ssh` stays key-only.
+- **Landed:** SFTP logs in with the resolved password (#750), for `transfer`
+  only; `execute --via ssh` stays key-only. Left: password login from Windows,
+  which needs a helper OpenSSH can run there and a CHR to prove it on.
 - **Lean, after 0.2.0:** `--via fetch` upload next: explicit only, centrs serves
   one HTTP GET and the router runs `/tool/fetch`. That is a new network
   listener, so it also amends the constitution, and it needs a route back to
@@ -400,8 +399,7 @@ that keeps growing is being used as an issue.
   (`/ip/cloud/back-to-home-file`), and a path from uploaded assets to an
   owner-accessible URL. Chunked REST or native-api writes are a dead end for
   binaries (CHR 7.25.3: no append, and joining parts in a script fails).
-- **Ready when:** now for SFTP password login; app-t3code hit the 60 KB cap
-  (tikoci/app-t3code#29).
+- **Ready when:** 0.2.0 is out, for `--via fetch`.
 - **Absorbed:** #147, #548, #594, #595.
 
 ### CI, release and review

@@ -4,6 +4,7 @@ import {
 	cleanConsoleOutput,
 	encodeSshScript,
 	endsWithRouterOsError,
+	isSshLoginRefusal,
 	readExecStderr,
 	SshExecClient,
 	type SshExecResult,
@@ -58,6 +59,27 @@ describe("sshCommonOptions", () => {
 		// `/dev/null` elsewhere (mirrors src/protocols/ssh.ts).
 		const nullSink = process.platform === "win32" ? "NUL" : "/dev/null";
 		expect(opts).toContain(`UserKnownHostsFile=${nullSink}`);
+	});
+});
+
+describe("isSshLoginRefusal", () => {
+	const disconnect = (reason: string) =>
+		`Received disconnect from 192.0.2.10 port 22:${reason}\r\nDisconnected from 192.0.2.10 port 22\r\nConnection closed`.toLowerCase();
+
+	test("RouterOS's disconnect after too many keys, with no text, is a refusal", () => {
+		expect(isSshLoginRefusal(disconnect("14: "))).toBe(true);
+		expect(isSshLoginRefusal(disconnect("11: "))).toBe(false);
+		expect(isSshLoginRefusal(disconnect("2: 14: x"))).toBe(false);
+	});
+
+	test("a jump host's disconnect is not the target's refusal", () => {
+		// OpenSSH 10.6 with nine keys refused by a CHR 7.25.3 jump host.
+		const jump = `${disconnect("14: ")}\nconnection closed by unknown port 65535`;
+		expect(isSshLoginRefusal(jump)).toBe(false);
+		// Behind a proxy, `ssh` does not know the target's address.
+		expect(
+			isSshLoginRefusal("received disconnect from unknown port 65535:14: "),
+		).toBe(true);
 	});
 });
 
@@ -601,6 +623,23 @@ describe("SshExecClient: timeout keeps what it saw (#592)", () => {
 				.exec("/x", { onSent: () => sent++ })
 				.catch(() => {});
 			expect(sent, JSON.stringify(result)).toBe(expected);
+		}
+	});
+
+	test("a disconnect after login is not auth/failed", async () => {
+		const stderr = "Received disconnect from 192.0.2.10 port 22:14: \r\n";
+		for (const [login, code] of [
+			["", "auth/failed"],
+			[`${AUTHENTICATED}\r\n`, "transport/network"],
+		] as const) {
+			const error = (await sequence({
+				exitCode: 255,
+				stdout: "",
+				stderr: `${login}${stderr}`,
+			})
+				.exec("/x")
+				.catch((e) => e)) as CentrsError;
+			expect(error.code).toBe(code);
 		}
 	});
 

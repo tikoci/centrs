@@ -7,16 +7,17 @@ worked.
 
 ## Why it matters
 
-SFTP logs in with an SSH key only, never with the password REST uses (see
-the [`transfer` README](../../../commands/transfer/README.md)). A device with
-only a password fails the SFTP login, where a small upload over REST would
-have worked.
+SFTP uses the router's SSH service, with its own login order: a selected SSH
+key alone, else the SSH agent and OpenSSH configuration, then the password (see
+the [`transfer` README](../../../commands/transfer/README.md#sftp-login)). So
+this upload can fail to log in where a small one over REST would have worked.
 
 ## Fix
 
-Nothing, if SFTP works. Otherwise give the device a key,
-`centrs devices set <router> ssh-key=<path>`, and add the public key to the
-RouterOS user. To make the choice explicit, pass `--via sftp`.
+Nothing, if SFTP works. Otherwise [`auth/failed`](../auth/failed.md) says which
+logins were tried and why a password was not sent. A key always avoids the
+password's limits: `centrs devices set <router> ssh-key=<path>`, with the public
+key added to the RouterOS user. To make the choice explicit, pass `--via sftp`.
 
 ## Related
 

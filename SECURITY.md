@@ -29,6 +29,15 @@ configuration may not: `settings set` refuses the keys and the `centrs.env`
 loader drops them, so a shared or cloned config cannot point centrs at another
 file. `meta.settings` reports the file source, never its contents.
 
+`transfer` over sftp can log in with the resolved password (#750), after the
+SSH agent and OpenSSH configuration are refused. centrs hands it to the host
+`ssh` through an owner-only file and helper in a new temporary directory, both
+removed as soon as the login settles, and answers only the target's own password
+prompt. On a first connection the password goes to a host whose key SSH has just
+trusted (trust-on-first-use); to rule out an impostor there, add the router's
+host key to `known_hosts` first, or use an SSH key. A changed host key fails
+before any password is sent. `execute --via ssh` never sends one.
+
 Bun auto-loads a working-directory `.env` into `process.env`. The CLI and
 `centrs mcp` entries re-launch without it and warn `settings/dotenv-ignored`
 when it names `CENTRS_*` keys (#666). A library caller is not re-launched:

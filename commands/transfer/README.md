@@ -160,6 +160,28 @@ bytes. Every other command stays UTF-8 text.
 > explicit `--via`: `/system/smb` (not enabled by default) and `rose-storage`
 > (`rsync`/`nfs`/`nvme-over-tcp`/`iscsi`, needs `rose-storage.npk`).
 
+### SFTP login
+
+1. A selected SSH key (`--ssh-key`, `CENTRS_SSH_KEY`, CDB `ssh-key=`) is used
+   alone. If the router refuses it, the transfer fails.
+2. Otherwise the SSH agent and `~/.ssh/config` are tried.
+3. If that login is refused and a password was resolved, one more connection logs
+   in with the password only. The rest of the transfer shares that connection,
+   because RouterOS refuses even a correct password after about 10 quick logins.
+   Steps 2 and 3 use two of them, so five transfers in a row worked and the
+   sixth was refused (CHR 7.24.8 + 7.25.3). Use an SSH key for many transfers.
+
+The password goes only to the router's own password prompt, so a `ProxyJump`
+host needs its own key login. `PasswordAuthentication no` in your OpenSSH
+configuration is respected; a `--quickchr` target reads no OpenSSH configuration
+at all, so nothing there can redirect its login. A `--password-file` is read only at step 3. Password
+login needs OpenSSH 8.4 or later and is not available on Windows yet; there, use
+an SSH key. Each case where the password is not sent has its own reason in
+[`auth/failed`](../../docs/errors/auth/failed.md).
+
+On a first connection the router's host key is accepted on trust, and the
+password follows. A changed host key fails before any password is sent.
+
 ### SFTP vs SCP (why sftp is the SSH default)
 
 RouterOS supports both over its SSH server, and MikroTik documents both — their
@@ -215,12 +237,17 @@ duplicate that table. Behavior notes the generated reference cannot carry:
   `~/.ssh/config` is used. A selected key adds `IdentitiesOnly=yes` to exclude
   unrelated agent keys; explicit OpenSSH `IdentityFile` entries still apply.
   See `commands/terminal/README.md`.
+- Over `sftp`, `--password` (or any other password source) is used when no
+  `--ssh-key` is selected and the agent / `~/.ssh/config` login is refused. See
+  *SFTP login*.
 - `--insecure` adds a `transport/insecure-trust` warning (constitution:
   transport trust).
 - `--quickchr` resolves host/port/auth from the live `@tikoci/quickchr`
-  (0.5.4+, optional dependency) descriptor. `--via sftp` additionally
-  requires the descriptor's SSH endpoint to advertise a batch-capable auth
-  mode, else `quickchr/ssh-auth-unavailable` (never a password prompt). A
+  (0.5.4+, optional dependency) descriptor. `--via sftp` uses the verified SSH
+  key the descriptor offers, else the machine's stored password (an empty one
+  included), else fails `quickchr/ssh-auth-unavailable`. It never offers your
+  own keys: not the agent's, and not an `IdentityFile` from your OpenSSH
+  configuration. A
   name quickchr refuses to look up is
   [`quickchr/lookup-failed`](../../docs/errors/quickchr/lookup-failed.md).
 
@@ -358,10 +385,11 @@ envelope carries the resolved `meta.target` (host, port, identity, sources),
 (including `auth.username` / `auth.passwordProvided` — provenance, never the
 secret). This holds for single-target runs and for each fan-out member. A
 failure before resolution (bad shape, unknown target) keeps only
-`meta.target.input`. An sftp `auth/failed` with a resolved password adds
-`tip/sftp-password-not-used`, plus `tip/transfer-password-transport` unless the
+`meta.target.input`. An sftp `auth/failed` names the logins used in
+`error.context.loginsTried`. With a resolved password that was not sent, it adds
+`error.context.passwordNotSent` and `tip/sftp-password-not-used`, plus `tip/transfer-password-transport` unless the
 upload is known to exceed the rest/native write cap — advice only, never a
-fallback across a pinned `--via` (examples S7–S9). Only OpenSSH's pre-login
+fallback across a pinned `--via` (examples S7–S13). Only OpenSSH's pre-login
 refusal is `auth/failed`: a user whose group lacks `write` logs in and gets
 `routeros/command-failed` for upload/mkdir/remove, and one lacking `ftp` gets
 `routeros/session-closed` (SSH disconnect reason 7) — example S9.
@@ -436,10 +464,8 @@ done rule. The first coded pass targets `rest`/`native` (no SSH dependency);
   **by default** a user cannot password-auth over SSH once an SSH key is set for it
   (`/ip/ssh password-authentication=yes-if-no-key`, the default — settable to
   `yes` to allow both; CHR-grounded on 7.23.8 and 7.24.5 by
-  `test/integration/ssh-auth-policy.test.ts`). centrs's batch sftp runs
-  `BatchMode=yes` and never sends a password at all — it authenticates with the
-  selected key or the host OpenSSH configuration/agent — so key auth is the
-  only sftp path regardless of that policy; and `strong-crypto=yes`
+  `test/integration/ssh-auth-policy.test.ts`), so a user with a key must log in
+  with it (see *SFTP login*); and `strong-crypto=yes`
   disables ssh-rsa/SHA1, so the client must offer ed25519 / rsa-sha2-256 (the host
   OpenSSH negotiates this natively). The SSH file path is the SFTP **subsystem**
   (a real file protocol), not exec-driven scp; on-device `copy`

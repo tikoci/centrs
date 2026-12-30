@@ -448,6 +448,14 @@ export interface QuickchrConnection {
 	warnings: readonly { code: string; message: string }[];
 }
 
+export interface QuickchrConnectionOptions {
+	/**
+	 * The command can log in to SSH with a password (`transfer`, #750), so a
+	 * machine with no verified key is usable through its stored login.
+	 */
+	passwordLogin?: boolean;
+}
+
 /**
  * True when the SSH endpoint's advertised auth can actually complete a batch
  * (non-interactive) handoff: `agent-or-config`, or `private-key` **with** a
@@ -456,11 +464,55 @@ export interface QuickchrConnection {
  * an unintended trust widening — so it does not count as usable.
  */
 function hasUsableSshAuth(auth: SshEndpointAuth | undefined): boolean {
-	const batchModes = auth?.batchModes ?? [];
 	return (
-		batchModes.includes("agent-or-config") ||
-		(batchModes.includes("private-key") && auth?.privateKeyPath !== undefined)
+		(auth?.batchModes ?? []).includes("agent-or-config") ||
+		hasVerifiedSshKey(auth)
 	);
+}
+
+function hasVerifiedSshKey(auth: SshEndpointAuth | undefined): boolean {
+	return (
+		(auth?.batchModes ?? []).includes("private-key") &&
+		auth?.privateKeyPath !== undefined
+	);
+}
+
+/**
+ * The machine's stored password for its SSH login. The SSH endpoint only says
+ * that one exists; the value is on the REST and native-API endpoints, and is
+ * the SSH login's only when the user is the same.
+ */
+function storedSshPassword(
+	resolution: QuickchrResolution,
+	auth: SshEndpointAuth,
+): string | undefined {
+	if (auth.passwordAvailable !== true) return undefined;
+	for (const via of ["rest-api", "native-api"] as const) {
+		const service = resolution.services[via];
+		if (
+			service?.available &&
+			service.auth?.username === auth.username &&
+			service.auth.password !== undefined
+		) {
+			return service.auth.password;
+		}
+	}
+	return undefined;
+}
+
+function noStoredPasswordDetail(
+	resolution: QuickchrResolution,
+	auth: SshEndpointAuth | undefined,
+): string {
+	if (auth?.passwordAvailable !== true) {
+		return "has no verified SSH key, and quickchr has no stored password for that SSH user";
+	}
+	const forwarded = (["rest-api", "native-api"] as const).some(
+		(via) => resolution.services[via]?.available,
+	);
+	return forwarded
+		? "has no verified SSH key, and its REST and API services carry no password for that SSH user"
+		: "has no verified SSH key, and quickchr passes on its stored password only with a forwarded REST or API service, which this machine does not have";
 }
 
 function unsupportedVia(
@@ -782,13 +834,14 @@ export function quickchrSshAuthUnavailable(
  * or an endpoint quickchr marked unavailable is `quickchr/unsupported-via`; an
  * SSH endpoint with no batch-capable (non-interactive) auth is
  * `quickchr/ssh-auth-unavailable` — centrs must not password-prompt
- * mid-fan-out. `tls` is the variant a `via` alias pinned; an endpoint of the
+ * mid-fan-out — unless `options.passwordLogin` lets it use the stored password. `tls` is the variant a `via` alias pinned; an endpoint of the
  * other kind is `quickchr/unsupported-via` too.
  */
 export function quickchrConnection(
 	resolution: QuickchrResolution,
 	via: RouterOsProtocol,
 	tls?: boolean,
+	options: QuickchrConnectionOptions = {},
 ): QuickchrConnection {
 	const endpoint = resolution.services[via];
 	if (endpoint === undefined) {
@@ -798,7 +851,7 @@ export function quickchrConnection(
 			"the descriptor does not forward that service (quickchr v1 forwards rest-api/native-api/ssh)",
 		);
 	}
-	const connection = buildConnection(resolution, via, endpoint);
+	const connection = buildConnection(resolution, via, endpoint, options);
 	if (tls !== undefined && via !== "ssh" && endpoint.tls !== tls) {
 		const live =
 			via === "native-api"
@@ -823,6 +876,7 @@ function buildConnection(
 	resolution: QuickchrResolution,
 	via: RouterOsProtocol,
 	endpoint: AnyServiceEndpoint,
+	options: QuickchrConnectionOptions,
 ): QuickchrConnection {
 	if (!isEndpointAvailable(endpoint)) {
 		throw unsupportedVia(
@@ -888,6 +942,31 @@ function buildConnection(
 		// mode with no key path) as batch-incapable rather than crashing on a
 		// field access or letting the SSH client fall back to ambient config.
 		const auth = endpoint.auth as SshEndpointAuth | undefined;
+		if (options.passwordLogin && !hasVerifiedSshKey(auth)) {
+			const password = auth && storedSshPassword(resolution, auth);
+			if (auth && password !== undefined) {
+				return {
+					target,
+					auth: {
+						username: auth.username,
+						usernameSource: { ...source, key: `${source.key}:username` },
+						password,
+						passwordProvided: true,
+						passwordSource: { ...source, key: `${source.key}:password` },
+						// An agent or configured key would widen trust past the descriptor.
+						passwordOnly: true,
+					},
+					insecure,
+					warnings,
+				};
+			}
+			throw quickchrSshAuthUnavailable(
+				resolution,
+				endpoint,
+				auth,
+				noStoredPasswordDetail(resolution, auth),
+			);
+		}
 		if (auth === undefined || !hasUsableSshAuth(auth)) {
 			throw quickchrSshAuthUnavailable(resolution, endpoint, auth);
 		}

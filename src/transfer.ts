@@ -50,7 +50,8 @@ import {
 	type ProtocolExecuteResult,
 } from "./protocols/adapter.ts";
 import { parseVia, type RouterOsProtocol } from "./protocols/index.ts";
-import { SftpClient } from "./protocols/sftp.ts";
+import { passwordNotSentText, SftpClient } from "./protocols/sftp.ts";
+import type { SshPasswordNotSent } from "./protocols/ssh-password.ts";
 import {
 	assertNoQuickchrOverrideConflict,
 	type CdbResolution,
@@ -327,6 +328,16 @@ export function createFileBackend(
 				port: resolved.target.port,
 				username: resolved.auth.username,
 				sshKey: resolved.auth.sshKey,
+				sshKeyOnly: resolved.auth.sshKeySource?.kind === "provider",
+				...(resolved.auth.passwordProvided
+					? {
+							password: {
+								read:
+									resolved.auth.readPassword ?? (() => resolved.auth.password),
+								only: resolved.auth.passwordOnly,
+							},
+						}
+					: {}),
 				insecure: resolved.insecure.value,
 				timeoutMs: resolved.timeoutMs.value,
 			}),
@@ -851,7 +862,8 @@ class SftpFileBackend implements FileBackend {
 	}
 
 	async close(): Promise<void> {
-		// The sftp client is stateless across calls (one batch per op).
+		// Ends a password login's shared connection; other calls keep no state.
+		await this.client.close();
 	}
 }
 
@@ -1002,7 +1014,7 @@ export async function resolveTransferRequest(
 	// A quickchr target is a named-live-provider: host/port/auth come from the
 	// live descriptor, bypassing CDB and the `__default__` ladder. For
 	// `--via sftp`/`scp`, `quickchrConnection` additionally gates on the SSH
-	// endpoint's batch-capable auth modes (typed error, never a password prompt).
+	// endpoint's logins: a verified key, else the machine's stored password.
 	let quickchrResolution: Awaited<
 		ReturnType<typeof resolveQuickchrTarget>
 	> | null = null;
@@ -1056,7 +1068,11 @@ export async function resolveTransferRequest(
 		config,
 	);
 	const connection = quickchrResolution
-		? quickchrConnection(quickchrResolution, protocol, tls)
+		? withAutoSftpReason(via.value === "auto" && method === "sftp", () =>
+				quickchrConnection(quickchrResolution, protocol, tls, {
+					passwordLogin: true,
+				}),
+			)
 		: null;
 	// A quickchr TLS/SSH endpoint is trusted by provenance (self-signed VM cert /
 	// ephemeral host key) — `insecure` is forced with provider provenance and the
@@ -1101,8 +1117,8 @@ export async function resolveTransferRequest(
 					password: request.password,
 					passwordFile: request.passwordFile,
 					sshKey: request.sshKey,
-					// sftp/scp run batch ssh, which sends no password (PR #674).
-					sendsNoPassword: protocol === "ssh",
+					// sftp sends the password only if the key login is refused (#750).
+					deferPasswordFile: protocol === "ssh",
 				},
 				env,
 				cdbResolution,
@@ -1119,7 +1135,7 @@ export async function resolveTransferRequest(
 		warnings.push({
 			code: "transport/auto-method",
 			message:
-				"Large upload (>60 KB) auto-selected sftp; the REST family cannot write past the 60 KB `/file/set` cap.",
+				"Large upload (>60 KB) auto-selected sftp, which logs in over SSH; the REST family cannot write past the 60 KB `/file/set` cap.",
 		});
 	}
 	// A self-signed-accepting run is an anomaly worth surfacing on every
@@ -1155,6 +1171,26 @@ export async function resolveTransferRequest(
 		verbose: request.verbose ?? false,
 		warnings,
 	};
+}
+
+/**
+ * An automatic sftp choice that fails before there is an envelope to carry the
+ * `transport/auto-method` warning says in the error itself why sftp was used.
+ */
+function withAutoSftpReason<T>(automatic: boolean, resolve: () => T): T {
+	try {
+		return resolve();
+	} catch (error) {
+		if (!automatic || !(error instanceof CentrsError)) throw error;
+		throw new CentrsError({
+			code: error.code,
+			summary: error.summary,
+			remediation: `centrs chose sftp because REST/native uploads stop at 60 KB. ${error.remediation ?? ""}`,
+			context: error.context,
+			causeData: error.causeData,
+			cause: error,
+		});
+	}
 }
 
 export type TransferDirection = "upload" | "download";
@@ -1715,10 +1751,10 @@ export function buildTransferErrorEnvelopeFromResolved(
 }
 
 /**
- * Batch sftp never sends a password. When one was resolved anyway, say so —
- * "the API accepted this password" is otherwise read as "SFTP tried it" (#391).
- * The REST/native alternative is advice only (never a fallback) and is left out
- * when the upload is known to exceed their write cap.
+ * When a resolved password was not sent, say so and why: "the API accepted this
+ * password" is otherwise read as "SFTP tried it" (#391). The REST/native
+ * alternative is advice only (never a fallback) and is left out when the upload
+ * is known to exceed their write cap.
  */
 function transferErrorTips(
 	resolved: ResolvedTransferRequest,
@@ -1731,16 +1767,23 @@ function transferErrorTips(
 	) {
 		return [];
 	}
-	const source = resolved.auth.passwordSource
-		? ` (from ${describeSource(toCoreSource(resolved.auth.passwordSource))})`
-		: "";
-	const tips = [
-		buildTip(
-			"tip/sftp-password-not-used",
-			`A password was resolved${source}, but batch SFTP does not send it; it tries SSH keys only.`,
-			"Install the user's public key on the device and select it with --ssh-key, or use a password transport for this transfer.",
-		),
-	];
+	const tips: Tip[] = [];
+	const notSent = error.context?.["passwordNotSent"] as
+		| SshPasswordNotSent
+		| undefined;
+	// An empty password has nothing to send, so there is nothing to explain.
+	if (notSent !== undefined && notSent !== "empty") {
+		const source = resolved.auth.passwordSource
+			? ` (from ${describeSource(toCoreSource(resolved.auth.passwordSource))})`
+			: "";
+		tips.push(
+			buildTip(
+				"tip/sftp-password-not-used",
+				`A password was resolved${source}, but SFTP did not send it.`,
+				passwordNotSentText[notSent],
+			),
+		);
+	}
 	if (!uploadExceedsWriteCap(resolved)) {
 		// An explicit port here is the SSH port; carried over, rest would dial it.
 		const portSource = toCoreSource(resolved.target.portSource);
@@ -1958,7 +2001,7 @@ function restWriteCapError(
 	return new CentrsError({
 		code: "transport/unsupported-operation",
 		summary: `Cannot write ${bytes} bytes to ${remote} over REST/native (60 KB cap).`,
-		remediation: `Pass \`--via sftp\` for this upload; the REST \`/file\` write cap is 60 KB.${pinnedBy}`,
+		remediation: `Pass \`--via sftp\` for this upload; the REST \`/file\` write cap is 60 KB. SFTP needs the router's \`ssh\` service, a user with the \`ssh\` and \`ftp\` policies, and an SSH key or the user's password.${pinnedBy}`,
 		context: {
 			remote,
 			bytes,

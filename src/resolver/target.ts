@@ -99,6 +99,13 @@ export interface ResolvedAuth {
 	password: string;
 	passwordProvided: boolean;
 	passwordSource?: ResolverSettingSource;
+	/**
+	 * Reads a password file on first need; `password` is then `""`. Set only by
+	 * `deferPasswordFile`.
+	 */
+	readPassword?: () => string;
+	/** Log in with the password only; offer no ambient SSH key (provider targets). */
+	passwordOnly?: boolean;
 	/** SSH private-key path for sftp/scp/ssh; path only, never key material. */
 	sshKey?: string;
 	sshKeySource?: ResolverSettingSource;
@@ -627,14 +634,21 @@ export function resolveAuth(
 		sshKey?: string;
 		/**
 		 * The protocol never sends a target password (ssh: batch `execute`
-		 * and sftp/scp run with `BatchMode=yes`; the interactive terminal
-		 * leaves the prompt to OpenSSH). The source is still chosen, so a
+		 * runs with `BatchMode=yes`; the interactive terminal leaves the
+		 * prompt to OpenSSH). The source is still chosen, so a
 		 * conflict is an error and "a password was given but not sent" tips
 		 * can name it, but a password file is not read: one it cannot read,
 		 * such as an image-wide `CENTRS_PASSWORD_FILE`, cannot stop a key or
 		 * agent login (PR #674 review).
 		 */
 		sendsNoPassword?: boolean;
+		/**
+		 * The protocol sends the password only after another login is refused
+		 * (sftp, #750): choose the source now, and read a password file through
+		 * {@link ResolvedAuth.readPassword} when it is needed, so an unreadable
+		 * one cannot stop a key or agent login.
+		 */
+		deferPasswordFile?: boolean;
 	},
 	env: Record<string, string | undefined>,
 	cdb?: CdbResolution,
@@ -680,7 +694,8 @@ export function resolveAuth(
 			: passwordChoice.kind === "file"
 				? {
 						value:
-							credentials.sendsNoPassword === true
+							credentials.sendsNoPassword === true ||
+							credentials.deferPasswordFile === true
 								? ""
 								: readSecretFile(TARGET_PASSWORD_SECRET, passwordChoice),
 						source: {
@@ -756,6 +771,13 @@ export function resolveAuth(
 		password: resolvedPassword?.value ?? "",
 		passwordProvided: resolvedPassword !== undefined,
 		passwordSource: resolvedPassword?.source,
+		...(credentials.deferPasswordFile === true &&
+		passwordChoice?.kind === "file"
+			? {
+					readPassword: () =>
+						readSecretFile(TARGET_PASSWORD_SECRET, passwordChoice),
+				}
+			: {}),
 		sshKey: sshKey?.value,
 		sshKeySource: sshKey?.source,
 	};
