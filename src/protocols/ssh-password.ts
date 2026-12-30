@@ -12,8 +12,10 @@
  * and reads the answer from the helper's stdout. `ssh` hands the same
  * environment to the `ssh` it starts for a `ProxyJump`, which then asks the
  * same helper for the *jump host's* password, and it also uses the helper for
- * key passphrases and host-key questions. So the helper answers one prompt
- * only: the target's own password prompt, computed from `ssh -G`.
+ * key passphrases and host-key questions. So the helper answers one process
+ * and one prompt only: the `ssh` centrs started, asking for the target's
+ * password (computed from `ssh -G`). The prompt alone is not enough: it has no
+ * port, so a jump host on the target's address can ask with the same text.
  *
  * Grounding (CHR 7.25.3, OpenSSH 10.6): the prompt is
  * `<user>@<host>'s password: `, where host is `HostKeyAlias`, else `HostName`,
@@ -65,6 +67,8 @@ export interface SshLoginFacts {
 	prompts: string[];
 	/** The user's OpenSSH configuration permits password login. */
 	passwordAllowed: boolean;
+	/** The client has `ForkAfterAuthentication` (OpenSSH 8.7+). */
+	canFork: boolean;
 }
 
 /** Read the prompt and password setting from `ssh -G` output. */
@@ -88,6 +92,7 @@ export function parseSshLoginFacts(output: string): SshLoginFacts | undefined {
 	return {
 		prompts: [...new Set(prompts)],
 		passwordAllowed: values.get("passwordauthentication") !== "no",
+		canFork: values.has("forkafterauthentication"),
 	};
 }
 
@@ -98,8 +103,9 @@ function cutBytes(text: string, max: number): string {
 /** Shell builtins only, so it needs nothing from the environment. */
 const HELPER = `#!/bin/sh
 dir=\${0%/*}
+IFS= read -r ssh < "$dir/ssh-pid"
 while IFS= read -r want; do
-	if [ "$1" = "$want" ]; then
+	if [ "$PPID" = "$ssh" ] && [ "$1" = "$want" ]; then
 		IFS= read -r password < "$dir/password"
 		: > "$dir/answered"
 		printf '%s\\n' "$password"
@@ -109,6 +115,9 @@ done < "$dir/prompts"
 : > "$dir/refused"
 exit 1
 `;
+
+/** Record the process id, which `exec` keeps, before `ssh` can ask anything. */
+const START_SSH = `printf '%s\\n' "$$" > "$0" && exec "$@"`;
 
 /** A logged-in `ssh` that later runs reach through `controlPath`. */
 export interface SshPasswordConnection {
@@ -153,6 +162,7 @@ export async function openSshPasswordConnection(options: {
 	destination: string;
 	password: string;
 	prompts: readonly string[];
+	canFork: boolean;
 	timeoutMs: number;
 }): Promise<SshPasswordLoginResult> {
 	// mkdtemp creates the directory 0700.
@@ -160,7 +170,7 @@ export async function openSshPasswordConnection(options: {
 	const live: LiveConnection = { dir, kill: () => {} };
 	track(live);
 	const controlPath = join(dir, "s");
-	const secrets = ["password", "prompts", "askpass"].map((name) =>
+	const secrets = ["password", "prompts", "askpass", "ssh-pid"].map((name) =>
 		join(dir, name),
 	);
 	try {
@@ -173,7 +183,8 @@ export async function openSshPasswordConnection(options: {
 				refused: false,
 			};
 		}
-		const [passwordFile, promptsFile, helper] = secrets as [
+		const [passwordFile, promptsFile, helper, pidFile] = secrets as [
+			string,
 			string,
 			string,
 			string,
@@ -185,6 +196,10 @@ export async function openSshPasswordConnection(options: {
 		writeFileSync(helper, HELPER, { mode: 0o700 });
 		const proc = Bun.spawn(
 			[
+				"/bin/sh",
+				"-c",
+				START_SSH,
+				pidFile,
 				options.ssh,
 				"-M",
 				"-N",
@@ -200,6 +215,8 @@ export async function openSshPasswordConnection(options: {
 					"BatchMode=no",
 					"PreferredAuthentications=password",
 					"NumberOfPasswordPrompts=1",
+					// A forked `ssh` would outlive the process centrs stops.
+					...(options.canFork ? ["ForkAfterAuthentication=no"] : []),
 				].flatMap((option) => ["-o", option]),
 				...options.sshOptions,
 				"--",

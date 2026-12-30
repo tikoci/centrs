@@ -9,6 +9,7 @@ import {
 	rmSync,
 	writeFileSync,
 } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { CentrsError } from "../../src/index.ts";
 import {
@@ -47,6 +48,7 @@ describe("password login helpers", () => {
 		expect(parseSshLoginFacts("user admin\nhostname Router.LAN\n")).toEqual({
 			prompts: ["admin@router.lan's password: "],
 			passwordAllowed: true,
+			canFork: false,
 		});
 		expect(
 			parseSshLoginFacts(
@@ -55,9 +57,14 @@ describe("password login helpers", () => {
 					"hostname 192.0.2.1",
 					"hostkeyalias core",
 					"passwordauthentication no",
+					"forkafterauthentication yes",
 				].join("\n"),
 			),
-		).toEqual({ prompts: ["admin@core's password: "], passwordAllowed: false });
+		).toEqual({
+			prompts: ["admin@core's password: "],
+			passwordAllowed: false,
+			canFork: true,
+		});
 		expect(parseSshLoginFacts("nonsense")).toBeUndefined();
 	});
 
@@ -84,9 +91,9 @@ describe.skipIf(process.platform === "win32")("SFTP password login", () => {
 	let savedTmp: string | undefined;
 
 	beforeEach(() => {
-		// A short path: the control socket lives under TMPDIR.
-		fake = mkdtempSync("/tmp/cf-");
-		tmp = mkdtempSync("/tmp/ct-");
+		// Short names: the control socket lives under TMPDIR.
+		fake = mkdtempSync(join(tmpdir(), "cf-"));
+		tmp = mkdtempSync(join(tmpdir(), "ct-"));
 		savedTmp = process.env["TMPDIR"];
 		process.env["TMPDIR"] = tmp;
 		fakeSsh();
@@ -104,7 +111,7 @@ describe.skipIf(process.platform === "win32")("SFTP password login", () => {
 			version?: string;
 			config?: string;
 			prompts?: string[];
-			mode?: "login" | "hang" | "not-offered";
+			mode?: "login" | "hang" | "not-offered" | "jump";
 		} = {},
 	): void {
 		writeFileSync(join(fake, "want"), `${SECRET}\n`);
@@ -132,8 +139,12 @@ if [ '${options.mode ?? "login"}' = not-offered ]; then
 	echo 'admin@192.0.2.10: Permission denied (publickey).' >&2; exit 255
 fi
 while IFS= read -r prompt; do
-	answer=$("$SSH_ASKPASS" "$prompt"; printf x)
-	printf '%s' "\${answer%x}" > "$d/answer"
+	if [ '${options.mode ?? "login"}' = jump ]; then
+		# Another process with the same environment, as ProxyJump's ssh is.
+		sh -c '"$SSH_ASKPASS" "$1" > "$2"; exit 1' sh "$prompt" "$d/answer"
+	else
+		"$SSH_ASKPASS" "$prompt" > "$d/answer"
+	fi
 done < "$d/prompts"
 if cmp -s "$d/answer" "$d/want"; then
 	: > "$4"; exec sleep 30
@@ -261,6 +272,29 @@ exit 255
 		expect(readFileSync(join(fake, "answer"), "utf8")).toBe("");
 	});
 
+	test("a jump host asking with the target's own prompt gets nothing", async () => {
+		fakeSsh({ mode: "jump" });
+		const error = await failure(client().client);
+		expect(error.context?.["passwordNotSent"]).toBe("other-prompt");
+		expect(error.context?.["loginsTried"]).toEqual(["agent-or-config"]);
+		expect(readFileSync(join(fake, "answer"), "utf8")).toBe("");
+	});
+
+	test("a client that can fork is told not to, and an older one is not", async () => {
+		const base = "user admin\nhostname 192.0.2.10\n";
+		for (const [config, expected] of [
+			[`${base}forkafterauthentication yes\n`, true],
+			[base, false],
+		] as const) {
+			fakeSsh({ config });
+			rmSync(join(fake, "argv"), { force: true });
+			const { client: sftp } = client();
+			await sftp.stat("x");
+			await sftp.close();
+			expect(sshArgv().includes("ForkAfterAuthentication=no")).toBe(expected);
+		}
+	});
+
 	test("a selected key is used alone, and the password is not even read", async () => {
 		const { client: sftp, runs } = client({
 			sshKey: "/k",
@@ -378,7 +412,7 @@ exit 255
 		writeFileSync(
 			script,
 			`import { openSshPasswordConnection } from ${JSON.stringify(module)};
-await openSshPasswordConnection({ ssh: ${JSON.stringify(join(fake, "ssh"))}, sshOptions: [], destination: "x", password: "p", prompts: ["q"], timeoutMs: 20000 });`,
+await openSshPasswordConnection({ ssh: ${JSON.stringify(join(fake, "ssh"))}, sshOptions: [], destination: "x", password: "p", prompts: ["q"], canFork: false, timeoutMs: 20000 });`,
 		);
 		const proc = Bun.spawn([process.execPath, script], {
 			env: { ...process.env, TMPDIR: tmp },

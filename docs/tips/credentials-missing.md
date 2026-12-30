@@ -22,8 +22,9 @@ Choose one, from the narrowest to the broadest:
 
 ## By transport
 
-- **SFTP transfers** (`transfer --via sftp`) log in with an SSH key, or with the
-  password when no key works (see the
+- **SFTP transfers** (`transfer --via sftp`) use a selected SSH key alone. With
+  none selected, they try the SSH agent and OpenSSH configuration, then the
+  password (see the
   [`transfer` README](../../commands/transfer/README.md#sftp-login)). Save a key
   path with `devices set <router> ssh-key=<path>`.
 - **MAC-Telnet** needs a user and a password like the IP transports. A user

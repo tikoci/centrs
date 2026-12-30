@@ -147,7 +147,13 @@ describeFast("SFTP password login (#750)", () => {
 		};
 	}
 
-	/** Each case has its own user, so RouterOS's login delay cannot cross over. */
+	/**
+	 * After several password logins in quick succession RouterOS refuses every
+	 * user's correct password. 10 s without a login ended that in each of 4
+	 * trials; 2 s and 5 s did not always (CHR 7.25.3).
+	 */
+	const loginDelayOver = () => Bun.sleep(10_000);
+
 	async function user(name: string): Promise<string[]> {
 		await started.chr.exec(
 			`/user add name=${name} group=full password="${PASSWORD.replace("$", "\\$")}"`,
@@ -296,6 +302,7 @@ describeFast("SFTP password login (#750)", () => {
 
 	test("the password login works with 8 agent keys", async () => {
 		const target = await user("agent750");
+		await loginDelayOver();
 		const socket = join(tmp, "a");
 		agent = Bun.spawn([requireTool("ssh-agent"), "-D", "-a", socket], {
 			stdout: "ignore",
@@ -376,6 +383,58 @@ describeFast("SFTP password login (#750)", () => {
 		expect(run.envelope.error.code).toBe("auth/failed");
 		expect(run.envelope.error.context.passwordNotSent).toBe("other-prompt");
 		expect(run.envelope.error.context.loginsTried).toEqual(["agent-or-config"]);
+
+		// The prompt has no port, so this jump host asks with the target's exact
+		// text, for a user whose password would be accepted there.
+		await user("same750");
+		const same = await transfer(
+			"same-prompt",
+			[
+				"--host",
+				"192.0.2.1",
+				"--username",
+				"same750",
+				"--password",
+				PASSWORD,
+				"--via",
+				"sftp",
+				"list",
+			],
+			{
+				config: `Host 192.0.2.1\n HostKeyAlias 127.0.0.1\n ProxyJump same750@127.0.0.1:${started.chr.sshPort}\nHost 127.0.0.1\n StrictHostKeyChecking no\n UserKnownHostsFile /dev/null\n`,
+			},
+		);
+		expect(same.envelope.error.code).toBe("auth/failed");
+		expect(same.envelope.error.context.passwordNotSent).toBe("other-prompt");
+		expect(same.envelope.error.context.loginsTried).toEqual([
+			"agent-or-config",
+		]);
 		proven.add("S13");
+	}, 60_000);
+
+	test("ForkAfterAuthentication in the user's config leaves no ssh behind", async () => {
+		await user("fork750");
+		await loginDelayOver();
+		const run = await transfer(
+			"fork",
+			[
+				"127.0.0.1",
+				"--port",
+				String(started.chr.sshPort),
+				"--username",
+				"fork750",
+				"--password",
+				PASSWORD,
+				"--insecure",
+				"--via",
+				"sftp",
+				"list",
+			],
+			{ config: "ForkAfterAuthentication yes\nSessionType none\n" },
+		);
+		expect(run.exitCode, run.label).toBe(0);
+		expect(run.logins).toBe(1);
+		const left = Bun.spawnSync(["pgrep", "-f", join(tmp, "fork", "t")]);
+		expect(left.stdout.toString()).toBe("");
 	}, 60_000);
 });

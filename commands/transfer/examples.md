@@ -398,12 +398,15 @@ centrs transfer 127.0.0.1 --port $SSH_PORT --username $PW_USER --password $PW_PA
 
 Envelope: `ok: true`, `data.method="sftp"`; the second also warns
 `transport/auto-method`. The device file has the sha256 of `$BIG`. The whole
-transfer is one password login. The password is in no argv or output, and no
-helper file is left behind.
+transfer is one password login. centrs prints the password nowhere and puts it
+in the arguments of no program it starts, and no helper file is left behind.
+Your own `--password` is still visible in the `centrs` command line; use
+`--password-file` or `CENTRS_PASSWORD` to avoid that.
 
 ### S8. RouterOS password policy, and the key path that works
 
-After `/user ssh-keys import` installs `$KEY.pub` for `$PW_USER`, RouterOS stops
+With RouterOS's default `/ip ssh password-authentication=yes-if-no-key`, and
+`$KEY.pub` installed for `$PW_USER` by `/user ssh-keys import`, RouterOS stops
 offering password login to that user, so S7's call without the key fails:
 
 ```bash
@@ -482,7 +485,8 @@ centrs transfer $TARGET --via sftp --username $PW_USER --password $PW_PASS list 
 ```
 
 Exit 1, `error.code="auth/failed"`,
-`error.context.passwordNotSent="other-prompt"`.
+`error.context.passwordNotSent="other-prompt"`. The same holds when the jump host
+has the router's address on another port, so both ask with the same prompt.
 
 ## Target selection (fan-out)
 

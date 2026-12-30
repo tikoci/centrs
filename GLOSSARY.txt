@@ -885,4 +885,6 @@ inkey # RouterOS `/terminal/inkey`, which reads one key press
 noexec # Mount option that forbids running programs, such as the askpass helper in a temporary directory
 hostkeyalias # OpenSSH HostKeyAlias as `ssh -G` prints it; names the host in the password prompt
 passwordauthentication # OpenSSH PasswordAuthentication as `ssh -G` prints it
+forkafterauthentication # `ssh -G` key for OpenSSH's ForkAfterAuthentication option (8.7+)
+pgrep # Lists processes by name or command line
 Dropbear # Small SSH implementation whose client has no `ssh -G` or forced askpass

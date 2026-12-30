@@ -451,13 +451,38 @@ describe("quickchrConnection (per-`--via` consumption, #134 Phase 4)", () => {
 				(services["rest-api"] as { auth: { username: string } }).auth.username =
 					"other";
 			});
-			expectThrowCode(
+			const error = expectThrowCode(
 				() =>
 					quickchrConnection(resolution, "ssh", undefined, {
 						passwordLogin: true,
 					}),
 				"quickchr/ssh-auth-unavailable",
 			);
+			expect(error.message).toContain("no stored password");
+		});
+
+		test("an agent-or-config descriptor still offers no agent key", async () => {
+			const agentMode = (services: Record<string, unknown>) => {
+				const ssh = services["ssh"] as { auth: Record<string, unknown> };
+				ssh.auth["batchModes"] = ["agent-or-config"];
+			};
+			const connect = async (
+				change: (services: Record<string, unknown>) => void,
+			) =>
+				quickchrConnection(await keyless(change), "ssh", undefined, {
+					passwordLogin: true,
+				});
+			expect((await connect(agentMode)).auth).toMatchObject({
+				password: "secret",
+				passwordOnly: true,
+			});
+			await expect(
+				connect((services) => {
+					agentMode(services);
+					const ssh = services["ssh"] as { auth: Record<string, unknown> };
+					ssh.auth["passwordAvailable"] = false;
+				}),
+			).rejects.toMatchObject({ code: "quickchr/ssh-auth-unavailable" });
 		});
 	});
 

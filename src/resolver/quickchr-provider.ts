@@ -464,10 +464,16 @@ export interface QuickchrConnectionOptions {
  * an unintended trust widening — so it does not count as usable.
  */
 function hasUsableSshAuth(auth: SshEndpointAuth | undefined): boolean {
-	const batchModes = auth?.batchModes ?? [];
 	return (
-		batchModes.includes("agent-or-config") ||
-		(batchModes.includes("private-key") && auth?.privateKeyPath !== undefined)
+		(auth?.batchModes ?? []).includes("agent-or-config") ||
+		hasVerifiedSshKey(auth)
+	);
+}
+
+function hasVerifiedSshKey(auth: SshEndpointAuth | undefined): boolean {
+	return (
+		(auth?.batchModes ?? []).includes("private-key") &&
+		auth?.privateKeyPath !== undefined
 	);
 }
 
@@ -921,9 +927,9 @@ function buildConnection(
 		// mode with no key path) as batch-incapable rather than crashing on a
 		// field access or letting the SSH client fall back to ambient config.
 		const auth = endpoint.auth as SshEndpointAuth | undefined;
-		if (options.passwordLogin && auth && !hasUsableSshAuth(auth)) {
-			const password = storedSshPassword(resolution, auth);
-			if (password !== undefined) {
+		if (options.passwordLogin && !hasVerifiedSshKey(auth)) {
+			const password = auth && storedSshPassword(resolution, auth);
+			if (auth && password !== undefined) {
 				return {
 					target,
 					auth: {
@@ -939,6 +945,12 @@ function buildConnection(
 					warnings,
 				};
 			}
+			throw quickchrSshAuthUnavailable(
+				resolution,
+				endpoint,
+				auth,
+				"has no verified SSH key, and quickchr has no stored password for that SSH user",
+			);
 		}
 		if (auth === undefined || !hasUsableSshAuth(auth)) {
 			throw quickchrSshAuthUnavailable(resolution, endpoint, auth);

@@ -116,7 +116,7 @@ export interface SftpClientConfig {
 }
 
 type PasswordPlan =
-	| { password: string; prompts: readonly string[] }
+	| { password: string; prompts: readonly string[]; canFork: boolean }
 	| { notSent: SshPasswordNotSent };
 
 export class SftpClient {
@@ -245,6 +245,7 @@ export class SftpClient {
 			destination: sshUserHost(this.config),
 			password: plan.password,
 			prompts: plan.prompts,
+			canFork: plan.canFork,
 			timeoutMs,
 		});
 		if (login.answered) this.tried("password");
@@ -309,7 +310,15 @@ export class SftpClient {
 		const [version, facts] = await Promise.all([
 			probe([this.ssh, "-V"], limit),
 			probe(
-				[this.ssh, "-G", ...this.sshOptions(), "--", sshUserHost(this.config)],
+				// `-N` as in the login: without it, `ForkAfterAuthentication` is an error.
+				[
+					this.ssh,
+					"-G",
+					"-N",
+					...this.sshOptions(),
+					"--",
+					sshUserHost(this.config),
+				],
 				limit,
 			),
 		]);
@@ -323,7 +332,7 @@ export class SftpClient {
 			return { notSent: "openssh-unreadable" };
 		}
 		if (!login.passwordAllowed) return { notSent: "ssh-config" };
-		return { password, prompts: login.prompts };
+		return { password, prompts: login.prompts, canFork: login.canFork };
 	}
 
 	private tried(login: SftpLogin): void {
