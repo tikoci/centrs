@@ -139,6 +139,7 @@ describe.skipIf(process.platform === "win32")("SFTP password login", () => {
 		writeFileSync(
 			join(fake, "ssh"),
 			`#!/bin/sh
+[ "$1" = warm ] && exit 0
 d=${fake}
 printf '%s\\n' "$*" >> "$d/argv"
 case "$1" in
@@ -171,6 +172,12 @@ exit 255
 `,
 		);
 		chmodSync(join(fake, "ssh"), 0o700);
+		warm(join(fake, "ssh"));
+	}
+
+	/** macOS scans a new script on its first run, which can outlast a short timeout. */
+	function warm(script: string): void {
+		expect(Bun.spawnSync([script, "warm"]).exitCode).toBe(0);
 	}
 
 	interface Run {
@@ -334,7 +341,12 @@ exit 255
 
 	test("a proxy that holds sftp's pipes does not outlast the timeout", async () => {
 		const binary = join(fake, "sftp");
-		writeFileSync(binary, "#!/bin/sh\nsleep 5 &\nsleep 30\n", { mode: 0o700 });
+		writeFileSync(
+			binary,
+			'#!/bin/sh\n[ "$1" = warm ] && exit 0\nsleep 5 &\nsleep 30\n',
+			{ mode: 0o700 },
+		);
+		warm(binary);
 		const started = Date.now();
 		const error = await failure(
 			client({ timeoutMs: 300, binary, runner: undefined }).client,
