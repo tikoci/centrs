@@ -1,7 +1,9 @@
 # `quickchr/ssh-auth-unavailable`
 
 The quickchr machine forwards SSH, but its descriptor vouches for no verified
-SSH key, so centrs has nothing to log in with non-interactively. centrs never
+SSH key, so centrs has nothing to log in with non-interactively. `transfer` can
+use the machine's stored password instead, including an empty one, so it raises
+this code only when quickchr has no usable stored login either. centrs never
 falls back to an ambient `ssh-agent` identity or a password prompt for a
 provider target: an agent cannot answer a prompt, and an unrelated key would
 widen trust beyond what quickchr verified.
@@ -13,7 +15,8 @@ endpoint has an empty `auth.batchModes` (or `private-key` with no
 `privateKeyPath`):
 
 - `execute --quickchr <name> --via ssh '<cli>'`
-- `transfer --quickchr <name> … --via sftp`
+- `transfer --quickchr <name> … --via sftp`, or an upload over 60 KB that
+  selects sftp, when the descriptor has no stored password for that user
 - `terminal --quickchr <name>` (ssh is terminal's only quickchr transport)
 
 `terminal` is stricter: it also raises this code when the only batch mode is
@@ -101,8 +104,8 @@ key-install command uses (`native-api` first).
   password login for a user once it has a key; REST and API are unaffected.
 - **Or skip SSH**: `execute` and `transfer` can use `--via rest-api` /
   `--via native-api` (listed in `availableServices`). Their uploads are
-  limited to 60 KB, so a larger `transfer` upload still needs one of the
-  key-based routes above. `terminal` cannot skip SSH, since neither service has
+  limited to 60 KB, so a larger `transfer` upload needs SFTP: a stored password
+  or one of the key-based routes above. `terminal` cannot skip SSH, since neither service has
   a terminal capability.
 
 See [`docs/CONSTITUTION.md`](../../CONSTITUTION.md) → Resolution providers for

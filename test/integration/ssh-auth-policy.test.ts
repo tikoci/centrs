@@ -12,17 +12,17 @@ import {
 import { runCliProcess } from "./cli-process.ts";
 
 /**
- * CHR grounding for #391: what RouterOS's SSH password policy does, and that
- * centrs's batch SFTP never takes part in it.
+ * CHR grounding for #391: what RouterOS's SSH password policy does, and how
+ * centrs SFTP reports it (#750).
  *
  * The password control is plain OpenSSH forced to password auth through
- * `SSH_ASKPASS` — centrs cannot be the control, because its batch clients never
- * send a password. Controls, in order, for a fresh user with a password:
+ * `SSH_ASKPASS`. Controls, in order, for a fresh user with a password:
  *
  * - P1 no key installed: password login succeeds (default `yes-if-no-key`).
- * - C1 centrs `--via sftp` with that same password and no usable key:
- *   `auth/failed`, with the resolved meta and the password-not-used tip.
+ * - C1 centrs `--via sftp` with that same password and no usable key: succeeds.
  * - P2 after `/user/ssh-keys import`: password login is refused.
+ * - C2 centrs without that key: `auth/failed` naming `yes-if-no-key`, with the
+ *   resolved meta and the password-not-used tip.
  * - K1 centrs `--via sftp --ssh-key` with the installed key: succeeds.
  * - P3 `password-authentication=yes`: password login succeeds again, key present.
  *
@@ -61,7 +61,7 @@ async function runTool(args: string[]): Promise<void> {
 }
 
 describeFast("SSH password policy vs batch SFTP (#391)", () => {
-	test("RouterOS password-authentication controls, and batch SFTP never sends the password", async () => {
+	test("RouterOS password-authentication controls, and how SFTP reports them", async () => {
 		const ssh = requireTool("ssh");
 		const sftp = requireTool("sftp");
 		requireTool("ssh-keygen");
@@ -145,15 +145,17 @@ describeFast("SSH password policy vs batch SFTP (#391)", () => {
 			const p1 = await passwordLogin();
 			expect(p1.ok, `P1 ${p1.detail}`).toBe(true);
 
-			// C1. Same user and password through centrs batch SFTP: refused, and
-			// the envelope says which host/user/sources were tried and that the
-			// password was never sent.
-			const wrapped = join(tmp, "sftp");
-			await writeFile(
-				wrapped,
-				`#!/usr/bin/env bun\nconst proc = Bun.spawnSync([${JSON.stringify(sftp)}, ${isolation.map((arg) => JSON.stringify(arg)).join(", ")}, ...process.argv.slice(2)], { stdin: "inherit", stdout: "inherit", stderr: "inherit" });\nprocess.exit(proc.exitCode);\n`,
-				{ mode: 0o700 },
-			);
+			// Real OpenSSH through centrs, with the same isolation as the control.
+			for (const [name, binary] of [
+				["sftp", sftp],
+				["ssh", ssh],
+			] as const) {
+				await writeFile(
+					join(tmp, name),
+					`#!/bin/sh\nexec '${binary}' ${isolation.map((arg) => `'${arg}'`).join(" ")} "$@"\n`,
+					{ mode: 0o700 },
+				);
+			}
 			const cliEnv = {
 				PATH: `${tmp}${delimiter}${process.env["PATH"]}`,
 				SSH_AUTH_SOCK: "",
@@ -170,42 +172,14 @@ describeFast("SSH password policy vs batch SFTP (#391)", () => {
 				USER,
 				"--insecure",
 			];
+			// C1. Same user and password through centrs: it logs in.
 			const c1 = await runCliProcess({
 				args: [...sftpArgs, "--password", PASSWORD, "list", "--json"],
 				env: cliEnv,
 				killAfterMs: 30_000,
 			});
-			expect(c1.exitCode, c1.stderrText).toBe(1);
-			expect(c1.stderrText).not.toContain(PASSWORD);
-			const envelope = JSON.parse(c1.stderrText);
-			expect(envelope.error.code).toBe("auth/failed");
-			expect(envelope.error.context.sshKeySelected).toBe(false);
-			expect(envelope.meta.via).toBe("ssh");
-			expect(envelope.meta.target).toMatchObject({
-				input: "127.0.0.1",
-				host: "127.0.0.1",
-				port: chr.sshPort,
-			});
-			expect(envelope.meta.settings.password).toEqual({
-				kind: "cli",
-				key: "password",
-			});
-			expect(envelope.meta.operation.auth).toEqual({
-				username: USER,
-				passwordProvided: true,
-			});
-			expect(envelope.tips.map((tip: { code: string }) => tip.code)).toEqual([
-				"tip/sftp-password-not-used",
-				"tip/transfer-password-transport",
-			]);
-			const c1Text = await runCliProcess({
-				args: [...sftpArgs, "--password", PASSWORD, "list"],
-				env: cliEnv,
-				killAfterMs: 30_000,
-			});
-			expect(c1Text.exitCode).toBe(1);
-			expect(c1Text.stderrText).toContain("[tip/sftp-password-not-used]");
-			expect(c1Text.stderrText).not.toContain(PASSWORD);
+			expect(c1.exitCode, c1.stderrText).toBe(0);
+			expect(c1.stdoutText).not.toContain(PASSWORD);
 
 			// Install a key for the user.
 			const key = join(tmp, "key");
@@ -233,6 +207,51 @@ describeFast("SSH password policy vs batch SFTP (#391)", () => {
 			const p2 = await passwordLogin();
 			expect(p2.ok, `P2 ${p2.detail}`).toBe(false);
 			expect(p2.detail).toContain("Permission denied");
+
+			// C2. centrs with the password but not the key: the router does not
+			// offer password login, so nothing is sent, and the envelope says which
+			// host/user/sources were tried and why.
+			const c2 = await runCliProcess({
+				args: [...sftpArgs, "--password", PASSWORD, "list", "--json"],
+				env: cliEnv,
+				killAfterMs: 30_000,
+			});
+			expect(c2.exitCode, c2.stderrText).toBe(1);
+			expect(c2.stderrText).not.toContain(PASSWORD);
+			const envelope = JSON.parse(c2.stderrText);
+			expect(envelope.error.code).toBe("auth/failed");
+			expect(envelope.error.context).toMatchObject({
+				sshKeySelected: false,
+				loginsTried: ["agent-or-config"],
+				passwordNotSent: "not-offered",
+			});
+			expect(envelope.error.remediation).toContain("yes-if-no-key");
+			expect(envelope.meta.via).toBe("ssh");
+			expect(envelope.meta.target).toMatchObject({
+				input: "127.0.0.1",
+				host: "127.0.0.1",
+				port: chr.sshPort,
+			});
+			expect(envelope.meta.settings.password).toEqual({
+				kind: "cli",
+				key: "password",
+			});
+			expect(envelope.meta.operation.auth).toEqual({
+				username: USER,
+				passwordProvided: true,
+			});
+			expect(envelope.tips.map((tip: { code: string }) => tip.code)).toEqual([
+				"tip/sftp-password-not-used",
+				"tip/transfer-password-transport",
+			]);
+			const c2Text = await runCliProcess({
+				args: [...sftpArgs, "--password", PASSWORD, "list"],
+				env: cliEnv,
+				killAfterMs: 30_000,
+			});
+			expect(c2Text.exitCode).toBe(1);
+			expect(c2Text.stderrText).toContain("[tip/sftp-password-not-used]");
+			expect(c2Text.stderrText).not.toContain(PASSWORD);
 
 			// K1. The installed key authenticates batch SFTP.
 			const k1 = await runCliProcess({

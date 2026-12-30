@@ -69,7 +69,7 @@ Addrs
 ajv
 amazonq
 amm
-~askpass # OpenSSH SSH_ASKPASS helper; the CHR password-login control in ssh-auth-policy.test.ts
+~askpass # OpenSSH SSH_ASKPASS helper: how sftp transfer hands `ssh` a password (#750)
 AT-SPI
 awk
 axuielement
@@ -881,3 +881,8 @@ Wbem # Windows Management Instrumentation directory in the default Windows PATH
 NONBLOCK # O_NONBLOCK open flag: a password file never blocks on a FIFO
 mkfifo # POSIX command that makes a named pipe (FIFO), used in tests
 inkey # RouterOS `/terminal/inkey`, which reads one key press
+# SFTP password login (#750)
+noexec # Mount option that forbids running programs, such as the askpass helper in a temporary directory
+hostkeyalias # OpenSSH HostKeyAlias as `ssh -G` prints it; names the host in the password prompt
+passwordauthentication # OpenSSH PasswordAuthentication as `ssh -G` prints it
+Dropbear # Small SSH implementation whose client has no `ssh -G` or forced askpass

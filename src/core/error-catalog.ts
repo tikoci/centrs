@@ -466,7 +466,7 @@ export const errorCatalog: readonly ErrorCatalogEntry[] = [
 	{
 		code: "quickchr/ssh-auth-unavailable",
 		summary:
-			"The quickchr machine forwards SSH but vouches for no verified SSH key, so no non-interactive SSH/SFTP login is possible.",
+			"The quickchr machine forwards SSH but vouches for no verified SSH key (and, for transfer, has no stored password), so no non-interactive login is possible.",
 	},
 
 	// routeros/*

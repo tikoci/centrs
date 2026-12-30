@@ -18,6 +18,13 @@
  * the `ssh2` npm library happens *behind this same interface* — nothing above
  * `SftpClient` changes.
  *
+ * Login order (#750): a selected `sshKey` is used alone. Otherwise the agent and
+ * OpenSSH configuration are tried first, and when that login is refused and a
+ * password was resolved, one more connection logs in with the password only
+ * (`./ssh-password.ts`). It is a second connection because RouterOS disconnects
+ * (reason 14) after several refused keys, before a password is asked for. That
+ * connection is shared by the client's later calls until `close()`.
+ *
  * Grounding note: the OpenSSH `ls -l` long-name format is server-influenced, so
  * the size column is parsed **best-effort** (existence + name + type are the
  * load-bearing signals; SFTP `put`/`get` carry any size in one call and do not
@@ -28,11 +35,19 @@
 import { CentrsError } from "../errors.ts";
 import { formatEndpoint } from "./endpoint.ts";
 import {
-	batchSshAuthRemediation,
 	isSshAuthFailure,
+	isSshLoginRefusal,
 	sshCommonOptions,
 	sshUserHost,
 } from "./ssh.ts";
+import {
+	isSendablePassword,
+	openSshPasswordConnection,
+	parseSshLoginFacts,
+	type SshPasswordConnection,
+	type SshPasswordNotSent,
+	supportsForcedAskpass,
+} from "./ssh-password.ts";
 
 /** A directory entry as parsed from an `sftp` `ls -l` long-name line. */
 export interface SftpFileEntry {
@@ -56,12 +71,30 @@ export type SftpBatchRunner = (
 	timeoutMs: number,
 ) => Promise<SftpBatchResult>;
 
+/** A login `auth/failed` can name in `context.loginsTried`. */
+export type SftpLogin = "ssh-key" | "agent-or-config" | "password";
+
+export interface SftpPassword {
+	/** Read only when the password is about to be sent; may throw. */
+	read: () => string;
+	/**
+	 * Offer no agent or OpenSSH-configured key: a provider target must not be
+	 * reached with an identity the provider did not vouch for.
+	 */
+	only?: boolean;
+}
+
 export interface SftpClientConfig {
 	host: string;
 	port: number;
 	username?: string;
 	/** Private-key path (`-i`); when unset, the agent / `~/.ssh/config` is used. */
 	sshKey?: string;
+	/**
+	 * Used after the agent / configuration login is refused; never with `sshKey`.
+	 * A client given one must be closed with {@link SftpClient.close}.
+	 */
+	password?: SftpPassword;
 	/**
 	 * Opt out of strict host-key checking. Default (false) is `accept-new`
 	 * (trust-on-first-use into the user's `known_hosts`); `true` disables checking
@@ -76,10 +109,24 @@ export interface SftpClientConfig {
 	binary?: string;
 	/** Injected batch runner (tests); defaults to {@link spawnSftpBatch}. */
 	runner?: SftpBatchRunner;
+	/** Override the `ssh` binary path used for a password login (tests). */
+	sshBinary?: string;
+	/** Override the host platform (tests). */
+	platform?: NodeJS.Platform;
 }
+
+type PasswordPlan =
+	| { password: string; prompts: readonly string[] }
+	| { notSent: SshPasswordNotSent };
 
 export class SftpClient {
 	private readonly run: SftpBatchRunner;
+	private readonly loginsTried: SftpLogin[] = [];
+	private passwordNotSent?: SshPasswordNotSent;
+	/** The password login ended unsent, whatever `ssh` printed about it. */
+	private passwordLoginStopped = false;
+	/** The password login, once it worked; later calls share it. */
+	private connection?: SshPasswordConnection;
 
 	constructor(private readonly config: SftpClientConfig) {
 		this.run = config.runner ?? spawnSftpBatch;
@@ -144,16 +191,150 @@ export class SftpClient {
 		this.throwIfFailed(result, "rename", from);
 	}
 
-	private batch(commands: readonly string[]): Promise<SftpBatchResult> {
-		return this.run(
-			this.argv(),
-			`${commands.join("\n")}\n`,
-			this.config.timeoutMs,
-		);
+	/** End the password login's connection, if there is one. */
+	async close(): Promise<void> {
+		const connection = this.connection;
+		this.connection = undefined;
+		await connection?.close();
 	}
 
-	/** Build the `sftp` argv (one place so tests can assert it). */
-	argv(): string[] {
+	private async batch(commands: readonly string[]): Promise<SftpBatchResult> {
+		const batch = `${commands.join("\n")}\n`;
+		const { password, sshKey, timeoutMs } = this.config;
+		if (this.connection) return this.sharedBatch(this.connection, batch);
+		if (password?.only === true) return this.passwordBatch(batch);
+		this.tried(sshKey ? "ssh-key" : "agent-or-config");
+		const result = await this.run(this.argv(), batch, timeoutMs);
+		if (
+			password === undefined ||
+			result.exitCode === 0 ||
+			!isSshLoginRefusal(result.stderr.toLowerCase())
+		) {
+			return result;
+		}
+		if (sshKey) {
+			this.passwordNotSent = "ssh-key-selected";
+			return result;
+		}
+		return this.passwordBatch(batch, result);
+	}
+
+	/**
+	 * Log in with the password only, then run the batch on that connection.
+	 * `refused` is the key login's result, returned when the password cannot be
+	 * sent; without one, a provider target's SSH `none` login (an empty password)
+	 * is tried instead.
+	 */
+	private async passwordBatch(
+		batch: string,
+		refused?: SftpBatchResult,
+	): Promise<SftpBatchResult> {
+		const { timeoutMs } = this.config;
+		const plan = await this.passwordPlan();
+		if ("notSent" in plan) {
+			this.passwordNotSent = plan.notSent;
+			// OpenSSH asks for the `none` login first on every connection, which is
+			// how RouterOS admits an empty password. The key login included it.
+			return (
+				refused ?? this.run(this.argv({ keyless: true }), batch, timeoutMs)
+			);
+		}
+		const login = await openSshPasswordConnection({
+			ssh: this.ssh,
+			sshOptions: this.sshOptions(),
+			destination: sshUserHost(this.config),
+			password: plan.password,
+			prompts: plan.prompts,
+			timeoutMs,
+		});
+		if (login.answered) this.tried("password");
+		if (login.connection) {
+			this.connection = login.connection;
+			return this.sharedBatch(login.connection, batch);
+		}
+		if (!login.answered) {
+			if (login.refused) this.passwordNotSent = "other-prompt";
+			else if (login.stderr.includes("ssh_askpass:")) {
+				this.passwordNotSent = "helper-failed";
+			} else if (isSshLoginRefusal(login.stderr.toLowerCase())) {
+				this.passwordNotSent = "not-offered";
+			}
+		}
+		this.passwordLoginStopped = this.passwordNotSent !== undefined;
+		return { exitCode: login.exitCode, stdout: "", stderr: login.stderr };
+	}
+
+	private async sharedBatch(
+		connection: SshPasswordConnection,
+		batch: string,
+	): Promise<SftpBatchResult> {
+		const result = await this.run(
+			this.argv({ keyless: true, controlPath: connection.controlPath }),
+			batch,
+			this.config.timeoutMs,
+		);
+		if (result.exitCode === 0) return result;
+		const reason = await connection.closedReason();
+		return reason === undefined
+			? result
+			: { ...result, stderr: `${result.stderr}\n${reason}`.trim() };
+	}
+
+	private get ssh(): string {
+		return this.config.sshBinary ?? "ssh";
+	}
+
+	/** `ssh` options for the password login; no BatchMode, which forbids one. */
+	private sshOptions(): string[] {
+		return [
+			"-p",
+			String(this.config.port),
+			...sshCommonOptions({ ...this.config, interactive: true }),
+		];
+	}
+
+	/** The password and the prompts to answer, or why it cannot be sent. */
+	private async passwordPlan(): Promise<PasswordPlan> {
+		// The helper is a shell script; Windows OpenSSH is untested with one.
+		const windows = (this.config.platform ?? process.platform) === "win32";
+		if (windows && this.config.password?.only !== true) {
+			return { notSent: "windows" };
+		}
+		const password = this.config.password?.read() ?? "";
+		if (password === "") return { notSent: "empty" };
+		if (windows) return { notSent: "windows" };
+		if (!isSendablePassword(password)) return { notSent: "not-sendable" };
+		const limit = Math.min(this.config.timeoutMs, 10_000);
+		// Neither opens a connection.
+		const [version, facts] = await Promise.all([
+			probe([this.ssh, "-V"], limit),
+			probe(
+				[this.ssh, "-G", ...this.sshOptions(), "--", sshUserHost(this.config)],
+				limit,
+			),
+		]);
+		const supported = supportsForcedAskpass(
+			`${version.stdout}\n${version.stderr}`,
+		);
+		if (supported === false) return { notSent: "openssh-too-old" };
+		const login =
+			facts.exitCode === 0 ? parseSshLoginFacts(facts.stdout) : undefined;
+		if (supported === undefined || login === undefined) {
+			return { notSent: "openssh-unreadable" };
+		}
+		if (!login.passwordAllowed) return { notSent: "ssh-config" };
+		return { password, prompts: login.prompts };
+	}
+
+	private tried(login: SftpLogin): void {
+		if (!this.loginsTried.includes(login)) this.loginsTried.push(login);
+	}
+
+	/**
+	 * Build the `sftp` argv (one place so tests can assert it). `keyless` offers
+	 * no key and no password; `controlPath` shares the password login.
+	 */
+	argv(login: { keyless?: boolean; controlPath?: string } = {}): string[] {
 		// `sftp` takes the port as `-P` (vs `ssh -p`); the `-i`/`-o` trust + batch
 		// options are shared with the ssh execute client via `sshCommonOptions`.
 		// Unlike `ssh`, `sftp` reads `host:path`, so an IPv6 host must be bracketed
@@ -161,8 +342,16 @@ export class SftpClient {
 		const { host: bare } = this.config;
 		const host =
 			bare.includes(":") && !bare.startsWith("[") ? `[${bare}]` : bare;
+		// OpenSSH keeps the first value of an option.
+		const loginOptions = [
+			...(login.keyless ? ["PreferredAuthentications=password"] : []),
+			...(login.controlPath
+				? ["ControlMaster=no", `ControlPath=${login.controlPath}`]
+				: []),
+		].flatMap((option) => ["-o", option]);
 		return [
 			this.config.binary ?? "sftp",
+			...loginOptions,
 			"-b",
 			"-",
 			"-P",
@@ -216,13 +405,23 @@ export class SftpClient {
 				causeData: stderr,
 			});
 		}
-		if (isSshAuthFailure(lower)) {
+		if (isSshAuthFailure(lower) || this.passwordLoginStopped) {
 			const sshKeySelected = Boolean(this.config.sshKey);
 			return new CentrsError({
 				code: "auth/failed",
 				summary: `SSH authentication to ${host} failed.`,
-				remediation: batchSshAuthRemediation(sshKeySelected),
-				context: { ...context, sshKeySelected },
+				remediation: sftpAuthRemediation(
+					this.loginsTried,
+					this.passwordNotSent,
+				),
+				context: {
+					...context,
+					sshKeySelected,
+					loginsTried: [...this.loginsTried],
+					...(this.passwordNotSent
+						? { passwordNotSent: this.passwordNotSent }
+						: {}),
+				},
 				causeData: stderr,
 			});
 		}
@@ -307,6 +506,59 @@ export class SftpClient {
 			causeData: stderr || `exit ${result.exitCode}`,
 		});
 	}
+}
+
+const LOGIN_LABELS: Record<SftpLogin, string> = {
+	"ssh-key": "the selected SSH key",
+	"agent-or-config": "keys from the SSH agent and OpenSSH configuration",
+	password: "the resolved password",
+};
+
+/** What to do about each reason a resolved password was not sent. */
+export const passwordNotSentText: Record<SshPasswordNotSent, string> = {
+	"ssh-key-selected":
+		"A selected SSH key is used alone, so the password was not sent. To log in with the password, unset the key: `meta.settings.sshKey` names where it was set.",
+	empty:
+		"The resolved password is empty, and the router refused a login without one.",
+	windows:
+		"centrs cannot send a password over SFTP from Windows yet; use an SSH key.",
+	"not-sendable":
+		"OpenSSH cannot take this password: it holds a line break or is longer than 1023 bytes. Use an SSH key.",
+	"openssh-too-old":
+		"Sending a password needs OpenSSH 8.4 or later on this host (`ssh -V`); update it, or use an SSH key.",
+	"openssh-unreadable":
+		"centrs could not read this host's `ssh -V` and `ssh -G` output, so it did not send the password. Check that `ssh` on PATH is OpenSSH 8.4 or later.",
+	"ssh-config":
+		"Your OpenSSH configuration sets `PasswordAuthentication no` for this host, so the password was not sent. Change it for this host, or use an SSH key.",
+	"not-offered":
+		"The router does not offer password login to this user, so the password was not sent. On RouterOS 7.21+, `/ip/ssh password-authentication` (default `yes-if-no-key`) turns it off for a user who has an SSH key: use that key, remove it (`/user/ssh-keys print`), or set the option to `yes`.",
+	"other-prompt":
+		"Something other than the router asked for a password or confirmation, such as a `ProxyJump` host, and centrs does not answer it. Set up key login to the jump host first.",
+	"helper-failed":
+		"OpenSSH could not run the password helper centrs writes to the temporary directory, which may be mounted `noexec` or have too long a path. Set `TMPDIR` to a short path that allows programs to run.",
+};
+
+function sftpAuthRemediation(
+	tried: readonly SftpLogin[],
+	notSent: SshPasswordNotSent | undefined,
+): string {
+	const parts = [
+		tried.length > 0
+			? `Tried ${tried.map((login) => LOGIN_LABELS[login]).join(", then ")}.`
+			: "",
+		notSent ? passwordNotSentText[notSent] : "",
+	];
+	if (tried.includes("password")) {
+		parts.push(
+			"Check the username and password. RouterOS can also refuse a correct password for some seconds after several logins in quick succession. RouterOS 7.21+ also refuses the password of a user who has an SSH key unless `/ip/ssh password-authentication` is `yes` (default `yes-if-no-key`).",
+		);
+	} else if (notSent === undefined) {
+		parts.push(
+			"Install the matching public key for the user on the device (`/user/ssh-keys import`; `/user/ssh-keys print` lists the user's keys), or give a password. On RouterOS 7.21+, `/ip/ssh password-authentication` (default `yes-if-no-key`) refuses password login for a user who has a key.",
+		);
+	}
+	parts.push("Confirm the user's group has the `ssh` policy.");
+	return parts.filter(Boolean).join(" ");
 }
 
 /**
@@ -454,5 +706,28 @@ async function spawnSftpBatch(
 		};
 	} finally {
 		clearTimeout(timer);
+	}
+}
+
+/** Run `ssh -V` / `ssh -G`; a failure to launch or a timeout is a nonzero exit. */
+async function probe(
+	argv: readonly string[],
+	timeoutMs: number,
+): Promise<SftpBatchResult> {
+	try {
+		const proc = Bun.spawn(argv as string[], {
+			stdin: "ignore",
+			stdout: "pipe",
+			stderr: "pipe",
+			timeout: timeoutMs,
+		});
+		const [stdout, stderr, exitCode] = await Promise.all([
+			new Response(proc.stdout).text(),
+			new Response(proc.stderr).text(),
+			proc.exited,
+		]);
+		return { exitCode, stdout, stderr };
+	} catch (cause) {
+		return { exitCode: -1, stdout: "", stderr: String(cause) };
 	}
 }

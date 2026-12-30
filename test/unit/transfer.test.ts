@@ -717,12 +717,13 @@ describe("transfer error envelopes keep what resolution found (#391)", () => {
 });
 
 describe("sftp auth failure tips (#391)", () => {
-	async function sftpAuthError(sshKey?: string): Promise<CentrsError> {
+	async function sftpAuthError(sshKey = "/k"): Promise<CentrsError> {
 		const client = new SftpClient({
 			host: "127.0.0.1",
 			port: 22,
 			username: "admin",
 			sshKey,
+			...(sshKey ? { password: { read: () => "unused" } } : {}),
 			timeoutMs: 1000,
 			runner: async () => ({
 				exitCode: 255,
@@ -826,21 +827,27 @@ describe("sftp auth failure tips (#391)", () => {
 	});
 
 	test("the remediation names the key source and the password policy as separate facts", async () => {
-		const agent = await sftpAuthError();
-		expect(agent.remediation).toContain("never sends a password");
+		const agent = await sftpAuthError("");
+		expect(agent.remediation).toContain(
+			"Tried keys from the SSH agent and OpenSSH configuration.",
+		);
 		expect(agent.remediation).toContain("`ssh` policy");
 		expect(agent.remediation).not.toContain("`ftp`");
-		expect(agent.remediation).toContain("host OpenSSH configuration or agent");
 		expect(agent.remediation).toContain("/user/ssh-keys print");
 		expect(agent.remediation).toContain(
 			"`/ip/ssh password-authentication` (default `yes-if-no-key`)",
 		);
-		expect(agent.context).toMatchObject({ sshKeySelected: false });
+		expect(agent.context).toMatchObject({
+			sshKeySelected: false,
+			loginsTried: ["agent-or-config"],
+		});
 		const selected = await sftpAuthError("/tmp/id_ed25519");
-		expect(selected.remediation).toContain(
-			"the selected SSH key (plus any `IdentityFile`",
-		);
-		expect(selected.context).toMatchObject({ sshKeySelected: true });
+		expect(selected.remediation).toContain("Tried the selected SSH key.");
+		expect(selected.context).toMatchObject({
+			sshKeySelected: true,
+			loginsTried: ["ssh-key"],
+			passwordNotSent: "ssh-key-selected",
+		});
 	});
 });
 

@@ -105,7 +105,7 @@ export const tipCatalog = [
 	},
 	{
 		code: "tip/sftp-password-not-used",
-		summary: "Batch SFTP uses SSH keys only; a resolved password is not sent.",
+		summary: "SFTP did not send the resolved password, and why.",
 		page: false,
 	},
 	{

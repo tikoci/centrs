@@ -7,9 +7,10 @@ and where it was set; the contents are never shown.
 
 A password file outranks CDB records, as `--password` and `CENTRS_PASSWORD`
 do. So when one is named and cannot be read, centrs stops rather than log in
-with the record's password. Paths that send no password read no file: ssh
-(`execute --via ssh`, sftp and scp transfers, and the interactive `terminal`),
-and `btest server --no-authenticate`.
+with the record's password. Paths that send no password read no file:
+`execute --via ssh`, the interactive ssh `terminal`, and
+`btest server --no-authenticate`. An sftp `transfer` reads it only after the SSH
+key login is refused, so a bad file cannot stop a key login.
 
 ## Typical triggers
 

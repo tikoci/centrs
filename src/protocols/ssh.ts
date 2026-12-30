@@ -116,9 +116,17 @@ export function isSshAuthFailure(lowerStderr: string): boolean {
 }
 
 /**
- * Remediation for an `auth/failed` from a batch (`BatchMode=yes`) client —
- * `execute --via ssh` and sftp `transfer`. A batch client never sends a
- * password, so it names the key source it used and leaves RouterOS's password
+ * The server refused the login itself, so another login may work. Narrower than
+ * {@link isSshAuthFailure}: `no such identity` is only a warning about a missing
+ * configured key file, and can precede any other failure.
+ */
+export function isSshLoginRefusal(lowerStderr: string): boolean {
+	return isSshAuthFailure(lowerStderr.replaceAll("no such identity", ""));
+}
+
+/**
+ * Remediation for an `auth/failed` from `execute --via ssh`. It never sends a
+ * password (sftp `transfer` can, and words its own in `./sftp.ts`, #750), so it names the key source it used and leaves RouterOS's password
  * policy as a separate fact rather than a guessed cause. A user without `ssh`
  * policy is refused at login (`Permission denied (publickey)`); CHR controls in
  * `test/integration/ssh-auth-policy.test.ts` (#391).
@@ -127,7 +135,7 @@ export function batchSshAuthRemediation(sshKeySelected: boolean): string {
 	const keys = sshKeySelected
 		? "the selected SSH key (plus any `IdentityFile` in the host OpenSSH configuration)"
 		: "keys from the host OpenSSH configuration or agent";
-	return `Batch SSH never sends a password; it authenticates with ${keys}. Install the matching public key for the user on the device (\`/user/ssh-keys import\`; \`/user/ssh-keys print\` lists the user's keys) and confirm the user's group has the \`ssh\` policy. Password login is separate: on RouterOS 7.21+, \`/ip/ssh password-authentication\` (default \`yes-if-no-key\`) refuses it for a user who has a key.`;
+	return `\`execute --via ssh\` never sends a password; it authenticates with ${keys}. Install the matching public key for the user on the device (\`/user/ssh-keys import\`; \`/user/ssh-keys print\` lists the user's keys) and confirm the user's group has the \`ssh\` policy. Password login is separate: on RouterOS 7.21+, \`/ip/ssh password-authentication\` (default \`yes-if-no-key\`) refuses it for a user who has a key.`;
 }
 
 /** `[user@]host` for the ssh/sftp command line. */

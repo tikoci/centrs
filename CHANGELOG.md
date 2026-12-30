@@ -21,6 +21,13 @@ to `@next`; `@latest` stays on 0.1.10.
 
 ### Added
 
+- **SFTP password login** (#750): `transfer` over sftp logs in with the resolved
+  password when no `--ssh-key` is selected and the SSH agent / OpenSSH
+  configuration login is refused, so an upload over 60 KB no longer needs an SSH
+  key. `--quickchr` uses the machine's stored password, an empty one included.
+  `auth/failed` lists `loginsTried`, and `passwordNotSent` when a password was
+  held back. It needs OpenSSH 8.4+ and is not available on Windows yet.
+  `execute --via ssh` still uses keys only.
 - **Password files** (#672): `--cdb-password-file` / `CENTRS_CDB_PASSWORD_FILE`
   and `--password-file` / `CENTRS_PASSWORD_FILE` read the CDB key and the
   target password from a file, such as a container's `/run/secrets/<name>`,
@@ -29,8 +36,8 @@ to `@next`; `@latest` stays on 0.1.10.
   rotating or deleting it takes effect at the next call. A file that cannot
   give a password is `cdb/password-unavailable` or `auth/password-unavailable`;
   an unneeded CDB key file is not read, and a missing one is only the
-  `cdb/password-not-needed` warning. ssh (execute, sftp/scp, terminal) sends
-  no password, so it reads no password file. Value and file in one tier is
+  `cdb/password-not-needed` warning. ssh execute and terminal send no password,
+  so they read no password file; sftp reads it only once it needs it. Value and file in one tier is
   `usage/conflicting-flags`. `meta.settings` reports `{kind:"file", key}`.
   Only flags and the process environment may name a file: `settings set`
   refuses the keys and the `centrs.env` loader drops them.

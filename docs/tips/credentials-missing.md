@@ -22,9 +22,10 @@ Choose one, from the narrowest to the broadest:
 
 ## By transport
 
-- **SFTP transfers** (`transfer --via sftp`) log in with an SSH key, never a
-  password (see the [`transfer` README](../../commands/transfer/README.md)).
-  Save the key path with `devices set <router> ssh-key=<path>`.
+- **SFTP transfers** (`transfer --via sftp`) log in with an SSH key, or with the
+  password when no key works (see the
+  [`transfer` README](../../commands/transfer/README.md#sftp-login)). Save a key
+  path with `devices set <router> ssh-key=<path>`.
 - **MAC-Telnet** needs a user and a password like the IP transports. A user
   whose only login is RADIUS fails as
   [`transport/auth-failed`](../errors/transport/auth-failed.md) (CHR 7.25.1,

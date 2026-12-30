@@ -332,9 +332,8 @@ The first SSH consumer: a key-authenticated SFTP round-trip over the host OpenSS
 `sftp` subsystem. The harness generates an ed25519 keypair, imports the public
 half to the CHR user (`/user ssh-keys import`), and drives `--via sftp --ssh-key`
 against the CHR's forwarded SSH port; `--insecure` accepts the ephemeral host key
-(default is `accept-new` trust-on-first-use). centrs's sftp runs `BatchMode=yes`
-and never sends a password, so key auth is the only path (S7); RouterOS's own
-password policy is a separate fact (S8).
+(default is `accept-new` trust-on-first-use). S7 and S10–S13 log in with a
+password instead; S8 is RouterOS's own password policy.
 
 ### S1. sftp upload (host → device)
 
@@ -387,34 +386,41 @@ runs a real SFTP list with an untrusted `--ssh-key` and a trusted key in a
 private agent. It fails with `auth/failed`; selecting the trusted key or leaving
 the key unset succeeds. Covered by `test/integration/ssh-identity.test.ts`.
 
-### S7. A resolved password does not authenticate batch sftp
+### S7. A password with no SSH key uploads over 60 KB
 
-`$PW_USER` has a password, no SSH key, and the default
-`password-authentication=yes-if-no-key`; a plain OpenSSH password login as that
-user succeeds. The host OpenSSH runs with an empty config and no agent.
+`$PW_USER` has a password and no SSH key, and `$BIG` is over 1 MB. The host
+OpenSSH runs with an empty config and no agent.
 
 ```bash
-centrs transfer 127.0.0.1 --via sftp --port $SSH_PORT --username $PW_USER --password $PW_PASS --insecure list --json
+centrs transfer 127.0.0.1 --port $SSH_PORT --username $PW_USER --password $PW_PASS --insecure --via sftp upload $BIG centrs-pw.bin --json
+centrs transfer 127.0.0.1 --port $SSH_PORT --username $PW_USER --password $PW_PASS --insecure upload $BIG centrs-pw.bin --force --json
 ```
 
-Exit 1. Envelope: `ok: false`, `error.code="auth/failed"`,
-`error.context.sshKeySelected=false`, and the resolved meta — `meta.via="ssh"`,
-`meta.target.host`/`port`, `meta.settings.password={kind:"cli",key:"password"}`,
-`meta.operation.auth={username:$PW_USER,passwordProvided:true}`. `tips` is
-`tip/sftp-password-not-used` then `tip/transfer-password-transport`; text output
-lists the same tips. The password appears nowhere in either output.
+Envelope: `ok: true`, `data.method="sftp"`; the second also warns
+`transport/auto-method`. The device file has the sha256 of `$BIG`. The whole
+transfer is one password login. The password is in no argv or output, and no
+helper file is left behind.
 
 ### S8. RouterOS password policy, and the key path that works
 
-After `/user ssh-keys import` installs `$KEY.pub` for `$PW_USER`, the plain
-OpenSSH password login is refused (`Permission denied`), and:
+After `/user ssh-keys import` installs `$KEY.pub` for `$PW_USER`, RouterOS stops
+offering password login to that user, so S7's call without the key fails:
 
 ```bash
+centrs transfer 127.0.0.1 --via sftp --port $SSH_PORT --username $PW_USER --password $PW_PASS --insecure list --json
 centrs transfer 127.0.0.1 --via sftp --port $SSH_PORT --username $PW_USER --ssh-key $KEY --insecure list --json
 ```
 
-Envelope: `ok: true`. With `/ip ssh set password-authentication=yes`, the
-password login succeeds again with the key still installed.
+The first exits 1 with `error.code="auth/failed"`,
+`error.context.loginsTried=["agent-or-config"]`,
+`error.context.passwordNotSent="not-offered"`, a remediation naming
+`yes-if-no-key`, and the resolved meta — `meta.via="ssh"`,
+`meta.target.host`/`port`, `meta.settings.password={kind:"cli",key:"password"}`,
+`meta.operation.auth={username:$PW_USER,passwordProvided:true}`. `tips` is
+`tip/sftp-password-not-used` then `tip/transfer-password-transport`; text output
+lists the same tips. The second is `ok: true`. With `/ip ssh set
+password-authentication=yes`, password login succeeds again with the key still
+installed.
 
 ### S9. Group policy refusals are not auth failures
 
@@ -432,7 +438,51 @@ centrs transfer 127.0.0.1 --via sftp --port $SSH_PORT --username $USER_NO_WRITE 
 
 Only OpenSSH's pre-login `Permission denied (publickey…)` is `auth/failed`; a
 bare `Permission denied` after login is a policy refusal, so no password tips
-are attached. S7–S9 are covered by `test/integration/ssh-auth-policy.test.ts`.
+are attached. S8 and S9 are covered by
+`test/integration/ssh-auth-policy.test.ts`, and S7 and S10–S13 by
+`test/integration/sftp-password.test.ts`.
+
+### S10. `--quickchr` on a default machine
+
+A machine started without secure login has `admin` with an empty password and no
+verified key.
+
+```bash
+centrs transfer --quickchr $NAME upload $BIG centrs-lab.bin --json
+```
+
+Envelope: `ok: true`, `meta.settings.password.kind="provider"`. No agent or
+configured SSH key is offered.
+
+### S11. A wrong password is one attempt
+
+```bash
+centrs transfer 127.0.0.1 --via sftp --port $SSH_PORT --username $PW_USER --password wrong --insecure list --json
+```
+
+Exit 1, `error.code="auth/failed"`,
+`error.context.loginsTried=["agent-or-config","password"]`. The router logs one
+login failure.
+
+### S12. A rejected `--ssh-key` does not fall back to the password
+
+```bash
+centrs transfer 127.0.0.1 --via sftp --port $SSH_PORT --username $PW_USER --password $PW_PASS --ssh-key $OTHER_KEY --insecure list --json
+```
+
+Exit 1, `error.code="auth/failed"`, `error.context.loginsTried=["ssh-key"]`,
+`error.context.passwordNotSent="ssh-key-selected"`.
+
+### S13. A jump host does not get the router's password
+
+The host OpenSSH config sets a `ProxyJump` whose host asks for a password.
+
+```bash
+centrs transfer $TARGET --via sftp --username $PW_USER --password $PW_PASS list --json
+```
+
+Exit 1, `error.code="auth/failed"`,
+`error.context.passwordNotSent="other-prompt"`.
 
 ## Target selection (fan-out)
 
@@ -554,7 +604,7 @@ centrs transfer --quickchr $NAME list --json
 
 Envelope: `ok: true`, `meta.target.source.kind=provider`.
 
-### Q2. `--via sftp` gates on the SSH endpoint's batch auth
+### Q2. `--via sftp` uses the key or password quickchr vouches for
 
 ```bash
 centrs transfer --quickchr $NAME list --via sftp --json
@@ -566,10 +616,11 @@ mode (`agent-or-config`, or `private-key` together with a verified
 list succeeds over sftp: `meta.via=ssh` (the protocol id, as in every sftp
 transfer), `meta.target.source.kind=provider`,
 `meta.settings.insecure` provider-sourced, and the key path (when one is
-handed over) carried as a provider-sourced `sshKey`. When the machine forwards
-SSH but its auth is not usable, the envelope is `ok: false` with
+handed over) carried as a provider-sourced `sshKey`. Without a usable mode it
+logs in with the machine's stored password (S10). When there is none either, the
+envelope is `ok: false` with
 `error.code=quickchr/ssh-auth-unavailable` and exit code 1 — a typed gate,
-**never** a password prompt and never a silent fallback to REST. When the
+**never** a prompt and never a silent fallback to REST. When the
 descriptor has no SSH service, or marks it unavailable, the code is
 `quickchr/unsupported-via` instead: the machine has no SSH to provision a key
 for.

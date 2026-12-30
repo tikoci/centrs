@@ -127,7 +127,7 @@ agent can still sign for the selected key. OpenSSH continues to honor explicit
 `IdentityFile` entries in its config; this does not isolate the user's SSH
 configuration. The same selection applies to execute and SFTP.
 
-Unlike the batch sftp/execute clients, the **interactive** `terminal / ssh` argv
+Unlike the batch execute client, the **interactive** `terminal / ssh` argv
 omits `BatchMode=yes` (`interactive: true` in `sshCommonOptions`), so the host
 `ssh` can prompt on the inherited TTY for an encrypted key's passphrase or a
 password. centrs does not forward `--password` to ssh — OpenSSH accepts no
@@ -169,7 +169,7 @@ gaps between what the device offers and what centrs can negotiate:
 | `host-key-type` | `ed25519` \| `rsa` (**rsa**) | Host OpenSSH accepts both; the default device host key is RSA, so the client must offer `rsa-sha2-256/512` and `ssh-ed25519`. TOFU pins whichever the device presents. |
 | `strong-crypto` | `yes` \| `no` (**no**) | `yes` disables ssh-rsa/SHA1, null ciphers, and MD5, and uses sha256 MACs + a 2048-bit DH prime. OpenSSH already prefers `rsa-sha2-*` / curve25519, so a strong-crypto device negotiates cleanly with no client change. |
 | `ciphers` | `3des-cbc`\|`aes-cbc`\|`aes-ctr`\|`aes-gcm`\|`auto`\|`null` (**auto**) | Per-cipher control added ~7.17. OpenSSH's default cipher set covers `aes-ctr`/`aes-gcm`; `null` (no encryption) is never offered by the client. |
-| `password-authentication` | `yes-if-no-key` \| `yes` \| `no` (**yes-if-no-key**) | The default refuses password login once a user has an imported SSH key, so centrs's normal path is key auth (`--ssh-key` / agent). No password is ever placed on the `sftp` argv. |
+| `password-authentication` | `yes-if-no-key` \| `yes` \| `no` (**yes-if-no-key**) | The default refuses password login once a user has an imported SSH key, so centrs tries key auth first (`--ssh-key` / agent). `transfer` over sftp can then log in with the password; it is never placed on an argv. |
 | `publickey-authentication-options` | `none`\|`touch-required`\|`verify-required` (**none**) | FIDO touch/verify is handled by the host ssh-agent when the key is a FIDO key; transparent to centrs. |
 | `forwarding-enabled` | `both`\|`local`\|`remote`\|`no` (**no**) | centrs does not use SSH forwarding; no dependency. |
 | — (subsystem) | SFTP subsystem | The reliable **file** channel (no pseudo-tty; a single-line `ssh host "cmd"` exec runs, but it's for `execute`, not files); `transfer --via sftp` speaks it. scp would ride the same subsystem on modern OpenSSH. **CHR-confirmed (7.23.1):** `put`/`get`/`ls`/`mkdir`/`rm` all work over the subsystem. |

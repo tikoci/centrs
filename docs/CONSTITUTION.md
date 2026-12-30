@@ -611,10 +611,24 @@ ecosystem norm* rather than one literal value:
 
 SSH identity selection: the `sshKey` setting (`--ssh-key`/`CENTRS_SSH_KEY`/CDB
 `ssh-key=`) carries a private-key **path only** — never key material; when unset,
-the host SSH agent / `~/.ssh/config` is used. Batch SSH clients (sftp, `execute
---via ssh`) run `BatchMode=yes` and never send a password, so key auth is the
-only batch path. Separately, RouterOS refuses SSH password login once a user has
-a key (`/ip/ssh password-authentication=yes-if-no-key`, the default).
+the host SSH agent / `~/.ssh/config` is used. `execute --via ssh` runs
+`BatchMode=yes` and never sends a password, so key auth is its only path.
+
+`transfer` over sftp may also send the resolved password (#750). A selected
+`sshKey` is used alone. Otherwise the agent and OpenSSH configuration are tried
+first, and if the router refuses them, one more connection logs in with the
+password only. A provider target skips the agent and configuration. Rules:
+
+- The password goes only to the target's own password prompt, never to a jump
+  host, a key passphrase or a host-key question.
+- It may go to a router seen for the first time, whose key trust-on-first-use
+  has just accepted. A *changed* key fails before any password is sent.
+- `PasswordAuthentication no` in the user's OpenSSH configuration is respected.
+- It never appears in argv, output, logs or error causes. The file that hands it
+  to OpenSSH is owner-only and removed as soon as the login settles.
+
+RouterOS refuses SSH password login once a user has a key
+(`/ip/ssh password-authentication=yes-if-no-key`, the default).
 
 ## Done definition
 

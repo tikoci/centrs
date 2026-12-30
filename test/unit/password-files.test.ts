@@ -547,11 +547,11 @@ describe("review follow-ups (#674)", () => {
 	});
 });
 
-// PR #674 review: batch ssh (`execute --via ssh`, sftp/scp transfers) never
-// sends a password, so a password file it cannot read must not stop a key
-// login. The source is still named (the "password not sent" tips use it);
-// a password transport still fails on the missing file.
-describe("batch ssh reads no password file", () => {
+// PR #674 review: `execute --via ssh` never sends a password, and sftp only
+// after the key login is refused (#750), so a password file centrs cannot read
+// must not stop a key login. The source is still named (the "password not
+// sent" tips use it); a password transport still fails on the missing file.
+describe("batch ssh reads no password file up front", () => {
 	const env = {
 		...HERMETIC_ENV,
 		CENTRS_USERNAME: "admin",
@@ -590,6 +590,10 @@ describe("batch ssh reads no password file", () => {
 			kind: "file",
 			key: "CENTRS_PASSWORD_FILE",
 		});
+		expect(sftp.auth.password).toBe("");
+		expect(() => sftp.auth.readPassword?.()).toThrow(
+			expect.objectContaining({ code: "auth/password-unavailable" }),
+		);
 		await expect(
 			resolveTransferRequest({ ...request, via: "rest" }, env),
 		).rejects.toMatchObject({ code: "auth/password-unavailable" });
