@@ -122,7 +122,7 @@ describe.skipIf(process.platform === "win32")("SFTP password login", () => {
 			version?: string;
 			config?: string;
 			prompts?: string[];
-			mode?: "login" | "hang" | "not-offered" | "jump" | "held";
+			mode?: "login" | "hang" | "stubborn" | "not-offered" | "jump" | "held";
 			/** `ssh -G` runs a command that outlives it, as `Match exec` can. */
 			slowConfig?: boolean;
 		} = {},
@@ -148,7 +148,9 @@ esac
 env > "$d/env"
 secrets=\${SSH_ASKPASS%/*}
 ls -ld "$secrets" "$secrets/password" | cut -c1-10 > "$d/modes"
+echo $$ > "$d/pid"
 [ '${options.mode ?? "login"}' = hang ] && exec sleep 30
+[ '${options.mode ?? "login"}' = stubborn ] && trap '' TERM && exec sleep 30
 [ '${options.mode ?? "login"}' = held ] && sleep 3
 if [ '${options.mode ?? "login"}' = not-offered ]; then
 	echo 'admin@192.0.2.10: Permission denied (publickey).' >&2; exit 255
@@ -273,6 +275,38 @@ exit 255
 		expect(readdirSync(tmp)).toEqual([]);
 	});
 
+	test("an ssh that ignores SIGTERM is killed soon after the timeout", async () => {
+		fakeSsh({ mode: "stubborn" });
+		const started = Date.now();
+		const error = await failure(client({ timeoutMs: 300 }).client);
+		expect(error.code).toBe("transport/timeout");
+		expect(Date.now() - started).toBeLessThan(4000);
+		expect(readdirSync(tmp)).toEqual([]);
+		const pid = Number(readFileSync(join(fake, "pid"), "utf8"));
+		expect(() => process.kill(pid, 0)).toThrow();
+	});
+
+	test("a temporary directory that cannot be deleted never keeps the password", async () => {
+		const { client: sftp } = client();
+		await sftp.stat("x");
+		fakeSsh({ mode: "hang" });
+		const { client: hanging } = client({ timeoutMs: 1000 });
+		const login = hanging.stat("x").catch(() => {});
+		await Bun.sleep(500);
+		const files = () =>
+			readdirSync(tmp).flatMap((dir) => readdirSync(join(tmp, dir)));
+		expect(files()).toContain("password");
+		chmodSync(tmp, 0o500);
+		try {
+			// A finished transfer does not fail over it either.
+			await sftp.close();
+			await login;
+		} finally {
+			chmodSync(tmp, 0o700);
+		}
+		expect(files()).not.toContain("password");
+	});
+
 	test("the helper answers no other prompt, such as a jump host's", async () => {
 		fakeSsh({
 			prompts: [
@@ -296,6 +330,29 @@ exit 255
 			expect(Date.now() - started).toBeLessThan(2000);
 			expect(readdirSync(tmp)).toEqual([]);
 		}
+	});
+
+	test("a proxy that holds sftp's pipes does not outlast the timeout", async () => {
+		const binary = join(fake, "sftp");
+		writeFileSync(binary, "#!/bin/sh\nsleep 5 &\nsleep 30\n", { mode: 0o700 });
+		const started = Date.now();
+		const error = await failure(
+			client({ timeoutMs: 300, binary, runner: undefined }).client,
+		);
+		expect(error.code).toBe("transport/timeout");
+		expect(Date.now() - started).toBeLessThan(3000);
+	});
+
+	test("a disconnect after login does not start a password login", async () => {
+		const { client: sftp } = client({
+			runner: async () => ({
+				exitCode: 255,
+				stdout: 'sftp> -ls -l "x"\n',
+				stderr: "Received disconnect from 192.0.2.10 port 22:14: \r\n",
+			}),
+		});
+		expect((await failure(sftp)).code).toBe("transport/network");
+		expect(sshArgv()).toBe("");
 	});
 
 	test("ssh gets no centrs password variable, and shell tracing shows none", async () => {
@@ -412,6 +469,12 @@ exit 255
 		await sftp.close();
 		expect(runs).toHaveLength(1);
 		expect(runs[0]?.argv).toContain("PreferredAuthentications=password");
+		// The user's OpenSSH configuration could send the password elsewhere.
+		const calls = [...sshArgv().trim().split("\n"), runs[0]?.argv].filter(
+			(argv) => argv !== "-V",
+		);
+		expect(calls).toHaveLength(3);
+		for (const argv of calls) expect(argv).toContain("-F none");
 	});
 
 	test("an empty provider password uses SSH's none login, with no helper", async () => {
@@ -458,14 +521,18 @@ exit 255
 		});
 	}
 
-	test("a temporary directory too long for the socket is named", async () => {
-		const long = join(tmp, "x".repeat(80));
-		process.env["TMPDIR"] = long;
-		mkdirSync(long);
-		const error = await failure(client({ runner: refusing }).client);
-		expect(error.code).toBe("auth/failed");
-		expect(error.context?.["passwordNotSent"]).toBe("helper-failed");
-		expect(readdirSync(long)).toEqual([]);
+	test("a temporary directory that cannot hold the socket is named", async () => {
+		// Too long, and a variable OpenSSH would expand.
+		for (const name of ["x".repeat(80), "${x"]) {
+			const dir = join(tmp, name);
+			process.env["TMPDIR"] = dir;
+			mkdirSync(dir);
+			const error = await failure(client({ runner: refusing }).client);
+			expect(error.code).toBe("auth/failed");
+			expect(error.context?.["passwordNotSent"]).toBe("helper-failed");
+			expect(readdirSync(dir)).toEqual([]);
+		}
+		expect(logins()).toBe(0);
 	});
 
 	test("SIGTERM during the login removes the secrets", async () => {
@@ -493,6 +560,44 @@ await openSshPasswordConnection({ ssh: ${JSON.stringify(join(fake, "ssh"))}, ssh
 		await proc.exited;
 		expect(proc.signalCode).toBe("SIGTERM");
 		expect(readdirSync(tmp)).toEqual([]);
+	});
+
+	test("a directory that cannot be deleted does not stop the rest of the cleanup", async () => {
+		const module = resolve(
+			import.meta.dir,
+			"../../src/protocols/ssh-password.ts",
+		);
+		const [stuck, other] = [join(tmp, "1"), join(tmp, "2")];
+		const script = join(fake, "run.ts");
+		writeFileSync(
+			script,
+			`import { chmodSync, mkdirSync } from "node:fs";
+import { openSshPasswordConnection } from ${JSON.stringify(module)};
+for (const dir of ${JSON.stringify([stuck, other])}) {
+	mkdirSync(dir);
+	process.env.TMPDIR = dir;
+	const login = await openSshPasswordConnection({ ssh: ${JSON.stringify(join(fake, "ssh"))}, sshOptions: [], destination: "x", password: ${JSON.stringify(SECRET)}, prompts: [${JSON.stringify(TARGET_PROMPT)}], canFork: false, timeoutMs: 5000 });
+	if (!login.connection) throw new Error(login.stderr);
+}
+chmodSync(${JSON.stringify(stuck)}, 0o500);
+console.log("ready");
+await Bun.sleep(20000);`,
+		);
+		const proc = Bun.spawn([process.execPath, script], {
+			stdout: "pipe",
+			stderr: "inherit",
+		});
+		try {
+			await proc.stdout.getReader().read();
+			expect(readdirSync(other)).toHaveLength(1);
+			proc.kill("SIGTERM");
+			await proc.exited;
+			expect(proc.signalCode).toBe("SIGTERM");
+			expect(readdirSync(other)).toEqual([]);
+		} finally {
+			proc.kill("SIGKILL");
+			chmodSync(stuck, 0o700);
+		}
 	});
 });
 

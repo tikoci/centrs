@@ -624,6 +624,7 @@ password only. A provider target skips the agent and configuration. Rules:
 - It may go to a router seen for the first time, whose key trust-on-first-use
   has just accepted. A *changed* key fails before any password is sent.
 - `PasswordAuthentication no` in the user's OpenSSH configuration is respected.
+  A provider target reads none of that configuration, which could redirect it.
 - It never appears in argv, output, logs or error causes. The file that hands it
   to OpenSSH is owner-only and removed as soon as the login settles.
 

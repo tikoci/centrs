@@ -106,15 +106,33 @@ export function sshCommonOptions(config: SshConnectionConfig): string[] {
  * Permission denied` — CHR 7.24.5, a user without `write` policy), and that is
  * a policy refusal, not an authentication failure (#391).
  */
-export function isSshAuthFailure(lowerStderr: string): boolean {
+export function isSshAuthFailure(
+	lowerStderr: string,
+	loggedIn = false,
+): boolean {
 	return (
 		/permission denied \(/.test(lowerStderr) ||
 		lowerStderr.includes("authentication failed") ||
 		lowerStderr.includes("no such identity") ||
 		lowerStderr.includes("too many authentication failures") ||
-		// SSH disconnect code 14, "no more auth methods available". RouterOS sends
-		// it with no text at the ninth refused key (CHR 7.24.8 + 7.25.3).
-		/received disconnect from \S+ port \d+:14:/.test(lowerStderr)
+		(!loggedIn && isKeyLimitDisconnect(lowerStderr))
+	);
+}
+
+/**
+ * SSH disconnect code 14, "no more auth methods available": RouterOS sends it
+ * with no text at the ninth refused key (CHR 7.24.8 + 7.25.3). Behind a proxy
+ * `ssh` knows the target only as `UNKNOWN`, so with a named peer and a lost
+ * `UNKNOWN` connection it was the jump host that refused (OpenSSH 10.6).
+ */
+function isKeyLimitDisconnect(lowerStderr: string): boolean {
+	const peer = /^received disconnect from (\S+) port \d+:14:/m.exec(
+		lowerStderr,
+	)?.[1];
+	return (
+		peer !== undefined &&
+		(peer === "unknown" ||
+			!/^connection closed by unknown port /m.test(lowerStderr))
 	);
 }
 
@@ -157,7 +175,14 @@ export function sshUserHost(config: SshConnectionConfig): string {
 export function mapSshConnectError(
 	stderr: string,
 	exitCode: number,
-	ctx: { host: string; port: number; op: string; sshKeySelected?: boolean },
+	ctx: {
+		host: string;
+		port: number;
+		op: string;
+		sshKeySelected?: boolean;
+		/** The login worked, so a later disconnect is not about it. */
+		loggedIn?: boolean;
+	},
 ): CentrsError {
 	const { host, port, op } = ctx;
 	const trimmed = stderr.trim();
@@ -174,7 +199,7 @@ export function mapSshConnectError(
 			causeData: trimmed,
 		});
 	}
-	if (isSshAuthFailure(lower)) {
+	if (isSshAuthFailure(lower, ctx.loggedIn)) {
 		const sshKeySelected = ctx.sshKeySelected ?? false;
 		return new CentrsError({
 			code: "auth/failed",
@@ -451,6 +476,7 @@ export class SshExecClient {
 				port: this.config.port,
 				op: "execute",
 				sshKeySelected: Boolean(this.config.sshKey),
+				loggedIn: authenticated || result.stdout.trim() !== "",
 			});
 		if (result.timedOut) {
 			if (reached) {

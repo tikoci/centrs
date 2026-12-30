@@ -43,7 +43,7 @@ was resolved but not sent, `context.passwordNotSent` says why:
 | `openssh-too-old` | The host's OpenSSH is older than 8.4. |
 | `openssh-unreadable` | centrs could not read `ssh -V` or `ssh -G`. |
 | `not-sendable` | The password holds a line break or is longer than 1023 bytes. |
-| `helper-failed` | OpenSSH could not run the password helper: the temporary directory is `noexec`, or its path is too long. |
+| `helper-failed` | OpenSSH could not run the password helper: the temporary directory is `noexec`, or its path is too long or has `${` in it. |
 
 ## Fix
 

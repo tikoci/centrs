@@ -173,7 +173,8 @@ bytes. Every other command stays UTF-8 text.
 
 The password goes only to the router's own password prompt, so a `ProxyJump`
 host needs its own key login. `PasswordAuthentication no` in your OpenSSH
-configuration is respected. A `--password-file` is read only at step 3. Password
+configuration is respected; a `--quickchr` target reads no OpenSSH configuration
+at all, so nothing there can redirect its login. A `--password-file` is read only at step 3. Password
 login needs OpenSSH 8.4 or later and is not available on Windows yet; there, use
 an SSH key. Each case where the password is not sent has its own reason in
 [`auth/failed`](../../docs/errors/auth/failed.md).

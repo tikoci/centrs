@@ -458,7 +458,8 @@ describe("quickchrConnection (per-`--via` consumption, #134 Phase 4)", () => {
 					}),
 				"quickchr/ssh-auth-unavailable",
 			);
-			expect(error.message).toContain("no verified SSH key");
+			expect(error.message).toContain("carry no password for that SSH user");
+			expect(error.message).not.toContain("does not have");
 		});
 
 		test("a stored password the descriptor does not carry is named as such", async () => {

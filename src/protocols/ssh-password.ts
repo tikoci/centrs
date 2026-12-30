@@ -145,8 +145,8 @@ export function sshEnvironment(): Record<string, string | undefined> {
  * user's configuration can hold the pipe open after `ssh` itself has gone.
  */
 export function collectText(stream: ReadableStream<Uint8Array>): {
-	/** Call once the child has exited. */
-	finish(): Promise<string>;
+	/** Call once the child has exited; waits at most `ms`, at least 250. */
+	finish(ms?: number): Promise<string>;
 } {
 	const reader = stream.getReader();
 	const decoder = new TextDecoder();
@@ -159,12 +159,43 @@ export function collectText(stream: ReadableStream<Uint8Array>): {
 		}
 	})().catch(() => {});
 	return {
-		finish: async () => {
-			await Promise.race([ended, Bun.sleep(250)]);
+		finish: async (ms = 0) => {
+			await settlesWithin(ended, Math.max(250, ms));
 			await reader.cancel().catch(() => {});
 			return text;
 		},
 	};
+}
+
+/** Whether `promise` settles in time. Leaves no timer to keep centrs running. */
+export async function settlesWithin(
+	promise: Promise<unknown>,
+	ms: number,
+): Promise<boolean> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	try {
+		return await Promise.race([
+			promise.then(() => true),
+			new Promise<boolean>((resolve) => {
+				timer = setTimeout(() => resolve(false), ms);
+			}),
+		]);
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
+interface Stoppable {
+	exited: Promise<number>;
+	kill(signal?: NodeJS.Signals): void;
+}
+
+/** SIGTERM, so OpenSSH stops its own children; SIGKILL if it ignores that. */
+export async function stopProcess(proc: Stoppable): Promise<void> {
+	proc.kill();
+	if (await settlesWithin(proc.exited, 1000)) return;
+	proc.kill("SIGKILL");
+	await settlesWithin(proc.exited, 1000);
 }
 
 /** The socket path as an OpenSSH option value, which expands `%` tokens. */
@@ -197,7 +228,7 @@ export interface SshPasswordLoginResult {
 
 interface LiveConnection {
 	dir: string;
-	kill: () => void;
+	proc?: Stoppable;
 }
 
 /** OpenSSH adds a 17-byte suffix while it creates the socket; macOS allows 104. */
@@ -221,18 +252,22 @@ export async function openSshPasswordConnection(options: {
 }): Promise<SshPasswordLoginResult> {
 	// mkdtemp creates the directory 0700.
 	const dir = mkdtempSync(join(tmpdir(), "centrs-ssh-"));
-	const live: LiveConnection = { dir, kill: () => {} };
+	const live: LiveConnection = { dir };
 	track(live);
 	const controlPath = join(dir, "s");
 	const secrets = ["password", "prompts", "askpass", "ssh-pid"].map((name) =>
 		join(dir, name),
 	);
 	try {
-		if (Buffer.byteLength(controlPath) > CONTROL_PATH_MAX_BYTES) {
+		// OpenSSH expands `${NAME}` in the socket path and has no escape for it.
+		if (
+			Buffer.byteLength(controlPath) > CONTROL_PATH_MAX_BYTES ||
+			controlPath.includes("${")
+		) {
 			await release(live);
 			return {
 				exitCode: -1,
-				stderr: `ssh_askpass: ${dir} is too long for the ssh control socket`,
+				stderr: `ssh_askpass: ${dir} cannot hold the ssh control socket: it is too long or has \${ in it`,
 				answered: false,
 				refused: false,
 			};
@@ -286,7 +321,7 @@ export async function openSshPasswordConnection(options: {
 				stderr: "pipe",
 			},
 		);
-		live.kill = () => proc.kill();
+		live.proc = proc;
 		const stderr = collectText(proc.stderr);
 		const running = () => proc.exitCode === null && proc.signalCode === null;
 		// `ssh` creates the control socket only after the login succeeds.
@@ -300,7 +335,7 @@ export async function openSshPasswordConnection(options: {
 		};
 		if (!existsSync(controlPath)) {
 			const timedOut = running();
-			await release(live, proc);
+			await release(live);
 			const text = await stderr.finish();
 			return {
 				...outcome,
@@ -316,27 +351,34 @@ export async function openSshPasswordConnection(options: {
 			connection: {
 				controlPath,
 				closedReason: async () => {
-					await Promise.race([proc.exited, Bun.sleep(300)]);
+					await settlesWithin(proc.exited, 300);
 					return running() ? undefined : await stderr.finish();
 				},
-				close: () => release(live, proc),
+				// Only the socket is left, so a failure to delete it is no reason to
+				// fail the transfer or hide the error it ended with.
+				close: () => release(live).catch(() => {}),
 			},
 		};
 	} catch (error) {
-		await release(live);
+		await release(live).catch(() => {});
 		throw error;
 	}
 }
 
-async function release(
-	live: LiveConnection,
-	proc?: { exited: Promise<number> },
-): Promise<void> {
-	live.kill();
-	removeDirectory(live.dir);
-	await proc?.exited;
-	removeDirectory(live.dir);
-	if (connections.delete(live) && connections.size === 0) stopTracking();
+async function release(live: LiveConnection): Promise<void> {
+	const stopped = live.proc && stopProcess(live.proc);
+	try {
+		// The password goes first, without waiting for `ssh`.
+		removeDirectory(live.dir);
+	} catch {
+		// Tried again below.
+	}
+	await stopped;
+	try {
+		removeDirectory(live.dir);
+	} finally {
+		if (connections.delete(live) && connections.size === 0) stopTracking();
+	}
 }
 
 /**
@@ -344,6 +386,8 @@ async function release(
  * the empty directory can stay behind (seen on macOS), so look again.
  */
 function removeDirectory(dir: string): void {
+	// By name: a directory that cannot be deleted keeps all its files.
+	rmSync(join(dir, "password"), { force: true });
 	for (let attempt = 1; attempt <= 5 && existsSync(dir); attempt++) {
 		try {
 			rmSync(dir, { recursive: true, force: true });
@@ -358,8 +402,12 @@ const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 
 function releaseAll(): void {
 	for (const live of connections) {
-		live.kill();
-		removeDirectory(live.dir);
+		live.proc?.kill();
+		try {
+			removeDirectory(live.dir);
+		} catch {
+			// The process is ending; the other connections still need cleaning up.
+		}
 	}
 	connections.clear();
 }

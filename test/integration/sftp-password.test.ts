@@ -237,13 +237,12 @@ describeFast("SFTP password login (#750)", () => {
 
 	test("S10: --quickchr on a default machine, whose password is empty", async () => {
 		const local = bigFile("lab.bin");
-		const run = await transfer("lab", [
-			"--quickchr",
-			started.chr.name,
-			"upload",
-			local,
-			"c750-lab.bin",
-		]);
+		// The user's configuration must not send a machine's login elsewhere.
+		const run = await transfer(
+			"lab",
+			["--quickchr", started.chr.name, "upload", local, "c750-lab.bin"],
+			{ config: "HostName 192.0.2.1\n" },
+		);
 		expect(run.exitCode, run.label).toBe(0);
 		expect(run.envelope.meta.settings.password.kind).toBe("provider");
 		await expectSameBytes("c750-lab.bin", local);

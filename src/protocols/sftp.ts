@@ -48,7 +48,9 @@ import {
 	parseSshLoginFacts,
 	type SshPasswordConnection,
 	type SshPasswordNotSent,
+	settlesWithin,
 	sshEnvironment,
+	stopProcess,
 	supportsForcedAskpass,
 } from "./ssh-password.ts";
 
@@ -81,8 +83,10 @@ export interface SftpPassword {
 	/** Read only when the password is about to be sent; may throw. */
 	read: () => string;
 	/**
-	 * Offer no agent or OpenSSH-configured key: a provider target must not be
-	 * reached with an identity the provider did not vouch for.
+	 * A provider target's stored password. Offer no agent key and read no OpenSSH
+	 * configuration: a key there is not one the provider vouched for, and a
+	 * `HostName` or `ProxyJump` for the loopback address would send the password
+	 * to another server.
 	 */
 	only?: boolean;
 }
@@ -217,6 +221,7 @@ export class SftpClient {
 		if (
 			password === undefined ||
 			result.exitCode === 0 ||
+			startedBatch(result) ||
 			!isSshLoginRefusal(result.stderr.toLowerCase())
 		) {
 			return result;
@@ -300,10 +305,17 @@ export class SftpClient {
 	/** `ssh` options for the password login; no BatchMode, which forbids one. */
 	private sshOptions(): string[] {
 		return [
+			...this.configOptions(),
 			"-p",
 			String(this.config.port),
 			...sshCommonOptions({ ...this.config, interactive: true }),
 		];
+	}
+
+	/** A provider target is reached without the user's OpenSSH configuration. */
+	private configOptions(): string[] {
+		const { password, sshKey, sshKeyOnly } = this.config;
+		return (sshKey && sshKeyOnly) || password?.only ? ["-F", "none"] : [];
 	}
 
 	/** The password and the prompts to answer, or why it cannot be sent. */
@@ -373,7 +385,7 @@ export class SftpClient {
 		].flatMap((option) => ["-o", option]);
 		return [
 			this.config.binary ?? "sftp",
-			...(this.config.sshKey && this.config.sshKeyOnly ? ["-F", "none"] : []),
+			...this.configOptions(),
 			...loginOptions,
 			"-b",
 			"-",
@@ -428,7 +440,8 @@ export class SftpClient {
 				causeData: stderr,
 			});
 		}
-		if (isSshAuthFailure(lower) || this.passwordLoginStopped) {
+		const loggedIn = this.connection !== undefined || startedBatch(result);
+		if (isSshAuthFailure(lower, loggedIn) || this.passwordLoginStopped) {
 			const sshKeySelected = Boolean(this.config.sshKey);
 			return new CentrsError({
 				code: "auth/failed",
@@ -558,7 +571,7 @@ export const passwordNotSentText: Record<SshPasswordNotSent, string> = {
 	"other-prompt":
 		"Something other than the router asked for a password or confirmation, such as a `ProxyJump` host, and centrs does not answer it. Set up key login to the jump host first.",
 	"helper-failed":
-		"OpenSSH could not run the password helper centrs writes to the temporary directory, which may be mounted `noexec` or have too long a path. Set `TMPDIR` to a short path that allows programs to run.",
+		"OpenSSH could not run the password helper centrs writes to the temporary directory, which may be mounted `noexec`, have too long a path, or have `${` in it. Set `TMPDIR` to a short path that allows programs to run.",
 };
 
 function sftpAuthRemediation(
@@ -674,6 +687,11 @@ function basename(path: string): string {
 	return parts[parts.length - 1] ?? path;
 }
 
+/** `sftp` echoes each batch command to stdout once it is logged in. */
+function startedBatch(result: SftpBatchResult): boolean {
+	return result.stdout.trim() !== "";
+}
+
 /**
  * Default runner: spawn the host `sftp`, feed the batch on stdin, and capture
  * stdout/stderr with a hard kill timeout. No shell — argv is passed directly, so
@@ -707,30 +725,25 @@ async function spawnSftpBatch(
 	batch: string,
 	timeoutMs: number,
 ): Promise<SftpBatchResult> {
+	const deadline = Date.now() + timeoutMs;
 	const proc = startSftp(argv);
+	const output = [collectText(proc.stdout), collectText(proc.stderr)] as const;
 	proc.stdin.write(batch);
 	await proc.stdin.end();
 
-	let timedOut = false;
-	const timer = setTimeout(() => {
-		timedOut = true;
-		proc.kill();
-	}, timeoutMs);
-
-	try {
-		const [stdout, stderr] = await Promise.all([
-			new Response(proc.stdout).text(),
-			new Response(proc.stderr).text(),
-		]);
-		const exitCode = await proc.exited;
-		return {
-			exitCode,
-			stdout,
-			stderr: timedOut ? `${stderr}\nConnection timed out`.trim() : stderr,
-		};
-	} finally {
-		clearTimeout(timer);
-	}
+	const timedOut = !(await settlesWithin(proc.exited, timeoutMs));
+	if (timedOut) await stopProcess(proc);
+	// A proxy can hold the pipes open after `sftp` has gone.
+	const drainMs = timedOut ? undefined : deadline - Date.now();
+	const [stdout, stderr] = await Promise.all([
+		output[0].finish(drainMs),
+		output[1].finish(drainMs),
+	]);
+	return {
+		exitCode: proc.exitCode ?? 255,
+		stdout,
+		stderr: timedOut ? `${stderr}\nConnection timed out`.trim() : stderr,
+	};
 }
 
 /** Run `ssh -V` / `ssh -G`; a failure to launch is a nonzero exit. */

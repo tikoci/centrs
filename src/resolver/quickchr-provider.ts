@@ -500,6 +500,21 @@ function storedSshPassword(
 	return undefined;
 }
 
+function noStoredPasswordDetail(
+	resolution: QuickchrResolution,
+	auth: SshEndpointAuth | undefined,
+): string {
+	if (auth?.passwordAvailable !== true) {
+		return "has no verified SSH key, and quickchr has no stored password for that SSH user";
+	}
+	const forwarded = (["rest-api", "native-api"] as const).some(
+		(via) => resolution.services[via]?.available,
+	);
+	return forwarded
+		? "has no verified SSH key, and its REST and API services carry no password for that SSH user"
+		: "has no verified SSH key, and quickchr passes on its stored password only with a forwarded REST or API service, which this machine does not have";
+}
+
 function unsupportedVia(
 	resolution: QuickchrResolution,
 	via: RouterOsProtocol,
@@ -949,9 +964,7 @@ function buildConnection(
 				resolution,
 				endpoint,
 				auth,
-				auth?.passwordAvailable === true
-					? "has no verified SSH key, and quickchr passes on its stored password only with a forwarded REST or API service, which this machine does not have"
-					: "has no verified SSH key, and quickchr has no stored password for that SSH user",
+				noStoredPasswordDetail(resolution, auth),
 			);
 		}
 		if (auth === undefined || !hasUsableSshAuth(auth)) {
