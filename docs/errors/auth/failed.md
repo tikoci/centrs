@@ -14,12 +14,18 @@ configuration, then the resolved password on a second connection.
 - No key the device accepts for that user: `--ssh-key` (or `CENTRS_SSH_KEY`, or
   the CDB `ssh-key=` key), or the keys in your OpenSSH configuration or agent.
 - For sftp, a wrong password, or one that was not sent (see below).
+- More than 8 keys. RouterOS drops the connection at the ninth refused key
+  *(CHR 7.24.8 + 7.25.3)*, so a later key that would work is never tried. Select
+  it with `--ssh-key`, or set `IdentityFile` and `IdentitiesOnly yes` for the host.
 - The user's group lacks the `ssh` policy. RouterOS then refuses the login
   with `Permission denied (publickey)`.
 - The selected key file does not exist. OpenSSH prints `no such identity`,
   and centrs reports `auth/failed` for that message whatever the device did.
-- Several logins in quick succession. RouterOS then refuses even a correct
-  password for some seconds *(CHR 7.25.3)*.
+- Too many logins in quick succession. After about 10, RouterOS refuses even a
+  correct password, for every user *(CHR 7.24.8 + 7.25.3)*. Refused tries count
+  too, so a transfer that tries your keys and then the password uses two: the
+  sixth in a row failed. Wait 20 seconds without trying, then try once; trying
+  again sooner keeps the refusal going. For many transfers, use an SSH key.
 
 `context.sshKeySelected` says whether an explicit key was chosen; the cause
 data holds OpenSSH's own message. For sftp, `context.loginsTried` lists

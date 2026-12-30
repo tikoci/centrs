@@ -2,9 +2,10 @@
  * Password login for the host OpenSSH client (#750): one `ssh` connection that
  * logs in through `SSH_ASKPASS`, which later `sftp` runs share.
  *
- * One login per transfer matters on RouterOS: after several logins in quick
- * succession it refuses a correct password for some seconds (CHR 7.25.3), and a
- * transfer is several `sftp` runs. OpenSSH connection sharing (`-M`) gives
+ * One login per transfer matters on RouterOS: after about 10 quick logins it
+ * refuses a correct password, for every user, until it has been left alone for a
+ * while (CHR 7.24.8 + 7.25.3; tikoci/quickchr#475).
+ * Refused tries count too, and a transfer is several `sftp` runs. OpenSSH connection sharing (`-M`) gives
  * each run its own session on the one connection.
  *
  * OpenSSH takes no password on argv or stdin; with `SSH_ASKPASS_REQUIRE=force`
@@ -332,9 +333,24 @@ async function release(
 	proc?: { exited: Promise<number> },
 ): Promise<void> {
 	live.kill();
-	rmSync(live.dir, { recursive: true, force: true });
-	if (connections.delete(live) && connections.size === 0) stopTracking();
+	removeDirectory(live.dir);
 	await proc?.exited;
+	removeDirectory(live.dir);
+	if (connections.delete(live) && connections.size === 0) stopTracking();
+}
+
+/**
+ * A stopped `ssh` deletes its socket itself. When that lands inside `rmSync`,
+ * the empty directory can stay behind (seen on macOS), so look again.
+ */
+function removeDirectory(dir: string): void {
+	for (let attempt = 1; attempt <= 5 && existsSync(dir); attempt++) {
+		try {
+			rmSync(dir, { recursive: true, force: true });
+		} catch (error) {
+			if (attempt === 5) throw error;
+		}
+	}
 }
 
 const connections = new Set<LiveConnection>();
@@ -343,7 +359,7 @@ const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 function releaseAll(): void {
 	for (const live of connections) {
 		live.kill();
-		rmSync(live.dir, { recursive: true, force: true });
+		removeDirectory(live.dir);
 	}
 	connections.clear();
 }

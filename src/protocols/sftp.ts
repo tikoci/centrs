@@ -573,7 +573,7 @@ function sftpAuthRemediation(
 	];
 	if (tried.includes("password")) {
 		parts.push(
-			"Check the username and password. RouterOS can also refuse a correct password for some seconds after several logins in quick succession. RouterOS 7.21+ also refuses the password of a user who has an SSH key unless `/ip/ssh password-authentication` is `yes` (default `yes-if-no-key`).",
+			"Check the username and password. RouterOS also refuses a correct password after about 10 quick logins, and centrs may use two per transfer: wait 20 seconds without trying, then try once. RouterOS 7.21+ also refuses the password of a user who has an SSH key unless `/ip/ssh password-authentication` is `yes` (default `yes-if-no-key`).",
 		);
 	} else if (notSent === undefined) {
 		parts.push(

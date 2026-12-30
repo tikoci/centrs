@@ -167,8 +167,9 @@ bytes. Every other command stays UTF-8 text.
 2. Otherwise the SSH agent and `~/.ssh/config` are tried.
 3. If that login is refused and a password was resolved, one more connection logs
    in with the password only. The rest of the transfer shares that connection,
-   because RouterOS refuses even a correct password for some seconds after
-   several logins in quick succession (CHR 7.25.3).
+   because RouterOS refuses even a correct password after about 10 quick logins.
+   Steps 2 and 3 use two of them, so five transfers in a row worked and the
+   sixth was refused (CHR 7.24.8 + 7.25.3). Use an SSH key for many transfers.
 
 The password goes only to the router's own password prompt, so a `ProxyJump`
 host needs its own key login. `PasswordAuthentication no` in your OpenSSH

@@ -149,9 +149,10 @@ describeFast("SFTP password login (#750)", () => {
 	}
 
 	/**
-	 * After several password logins in quick succession RouterOS refuses every
-	 * user's correct password. 10 s without a login usually ended that, but not
-	 * in every run (CHR 7.25.3 and 7.24.8).
+	 * RouterOS allows about 10 quick logins, then refuses every user's correct
+	 * password. It wins back about one login per 6 s without a try, and a
+	 * transfer that tries keys first needs two, so 10 s is not always enough
+	 * (CHR 7.24.8 + 7.25.3; tikoci/quickchr#475).
 	 */
 	const loginDelayOver = () => Bun.sleep(20_000);
 
@@ -301,7 +302,8 @@ describeFast("SFTP password login (#750)", () => {
 		proven.add("S12");
 	}, 60_000);
 
-	test("the password login works with 8 agent keys", async () => {
+	// RouterOS drops the connection at the ninth refused key instead of answering.
+	test("the password login works with 9 agent keys", async () => {
 		const target = await user("agent750");
 		await loginDelayOver();
 		const socket = join(tmp, "a");
@@ -310,7 +312,7 @@ describeFast("SFTP password login (#750)", () => {
 			stderr: "ignore",
 		});
 		await Bun.sleep(500);
-		for (let i = 0; i < 8; i += 1) {
+		for (let i = 0; i < 9; i += 1) {
 			const key = join(tmp, `agent-${i}`);
 			sh([
 				requireTool("ssh-keygen"),
@@ -335,7 +337,11 @@ describeFast("SFTP password login (#750)", () => {
 				"sftp",
 				"list",
 			],
-			{ env: { SSH_AUTH_SOCK: socket } },
+			{
+				// Only the agent's keys, so the count is the same on every host.
+				config: "IdentityFile none\n",
+				env: { SSH_AUTH_SOCK: socket },
+			},
 		);
 		expect(run.exitCode, run.label).toBe(0);
 		expect(run.logins).toBe(1);

@@ -4,6 +4,7 @@ import {
 	cleanConsoleOutput,
 	encodeSshScript,
 	endsWithRouterOsError,
+	isSshLoginRefusal,
 	readExecStderr,
 	SshExecClient,
 	type SshExecResult,
@@ -58,6 +59,17 @@ describe("sshCommonOptions", () => {
 		// `/dev/null` elsewhere (mirrors src/protocols/ssh.ts).
 		const nullSink = process.platform === "win32" ? "NUL" : "/dev/null";
 		expect(opts).toContain(`UserKnownHostsFile=${nullSink}`);
+	});
+});
+
+describe("isSshLoginRefusal", () => {
+	const disconnect = (reason: string) =>
+		`Received disconnect from 192.0.2.10 port 22:${reason}\r\nDisconnected from 192.0.2.10 port 22\r\nConnection closed`.toLowerCase();
+
+	test("RouterOS's disconnect after too many keys, with no text, is a refusal", () => {
+		expect(isSshLoginRefusal(disconnect("14: "))).toBe(true);
+		expect(isSshLoginRefusal(disconnect("11: "))).toBe(false);
+		expect(isSshLoginRefusal(disconnect("2: 14: x"))).toBe(false);
 	});
 });
 

@@ -111,7 +111,10 @@ export function isSshAuthFailure(lowerStderr: string): boolean {
 		/permission denied \(/.test(lowerStderr) ||
 		lowerStderr.includes("authentication failed") ||
 		lowerStderr.includes("no such identity") ||
-		lowerStderr.includes("too many authentication failures")
+		lowerStderr.includes("too many authentication failures") ||
+		// SSH disconnect code 14, "no more auth methods available". RouterOS sends
+		// it with no text at the ninth refused key (CHR 7.24.8 + 7.25.3).
+		/received disconnect from \S+ port \d+:14:/.test(lowerStderr)
 	);
 }
 
