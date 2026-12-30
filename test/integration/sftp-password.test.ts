@@ -149,10 +149,10 @@ describeFast("SFTP password login (#750)", () => {
 
 	/**
 	 * After several password logins in quick succession RouterOS refuses every
-	 * user's correct password. 10 s without a login ended that in each of 4
-	 * trials; 2 s and 5 s did not always (CHR 7.25.3).
+	 * user's correct password. 10 s without a login usually ended that, but not
+	 * in every run (CHR 7.25.3 and 7.24.8).
 	 */
-	const loginDelayOver = () => Bun.sleep(10_000);
+	const loginDelayOver = () => Bun.sleep(20_000);
 
 	async function user(name: string): Promise<string[]> {
 		await started.chr.exec(
