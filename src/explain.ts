@@ -1633,9 +1633,9 @@ export function explainCommand(
 	const bracketDiagnostics = bracketReadings.flatMap(({ read, subcommand }) =>
 		read ? abstentionDiagnostics(subcommand) : [],
 	);
-	// Statements that are nothing but one warned bracket, by source identity:
-	// display spans widen on a non-ASCII line (#693), so they cannot tell
-	// `( "é" . [bad] )` from `[bad]`.
+	// Statements that are nothing but one warned bracket, by source ownership,
+	// so `[bad]` is told apart from the same bracket inside a larger expression
+	// such as `( "é" . [bad] )`.
 	const wholeBracketStatements = statementsThatAreOneBracket(
 		verbs.splits,
 		brackets.resolutions.filter((_, index) => {
@@ -1778,7 +1778,7 @@ export function explainCommand(
 		ev: EV.blocks,
 	}));
 	// Link the existing outer-block inventory in UTF-16 source coordinates.
-	// Q4's traversal supplies parentage even when Unicode widened descendant spans.
+	// Q4's traversal supplies parentage even when a non-ASCII parent changes offsets.
 	const sourceOffset = (byte: number): number =>
 		coordinates.ascii
 			? byte
@@ -2146,13 +2146,11 @@ function statementOf(
  *
  * The **span check** is the load-bearing line. `argsAt` indexes the statement's
  * OWN text, and the document offsets come from `span` — so the two are only
- * compatible when `span` really is where that text sits. It is not always:
- * `pathresolve.ts`'s `Loc` widens a nested body statement's span to the
- * enclosing statement when interior offsets cannot be mapped, and a non-ASCII
- * statement's original text is shorter than its analyzed byte range. Both would
- * lex the wrong bytes and report confident arguments for them, which is the one
- * failure a fail-closed lexer must not have. Comparing the analyzed slice with
- * the resolver's own text catches both at once and costs one string compare.
+ * compatible when `span` really is where that text sits. It is not always: a
+ * non-ASCII statement's original text is shorter than its analyzed byte range.
+ * That would lex the wrong bytes and report confident arguments for them, which
+ * is the one failure a fail-closed lexer must not have. Comparing the analyzed
+ * slice with the resolver's own text catches it for one string compare.
  */
 function withArguments(
 	reading: ExplainCommandReading,
@@ -2200,7 +2198,7 @@ function argumentsOf(
 		return {
 			arguments: {
 				read: false,
-				why: "this statement's bytes are not addressable: its text was normalized (non-ASCII), or its span was widened to the enclosing statement",
+				why: "this statement's bytes are not addressable: its text was normalized (non-ASCII)",
 			},
 		};
 	const lexed = lexArguments(
@@ -2851,9 +2849,8 @@ function restatesBracket(d: ExplainDiagnostic): boolean {
 /**
  * Indices of the statements whose whole text is one bracket in `warned`.
  *
- * Decided on the statement's own text, never on display spans: those widen to
- * the statement on a non-ASCII or BOM line, and a parenthesized expression
- * would then look like its bracket. A statement whose code is exactly one
+ * Decided on the statement's own text, so a bracket inside a larger expression
+ * is never taken for the whole statement. A statement whose code is exactly one
  * `[…]` owns one depth-0 bracket, and that is the one that warned. Each
  * statement is tested once, so this stays linear in the document.
  */

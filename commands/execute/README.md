@@ -223,7 +223,7 @@ duplicate that table. Behavior notes the generated reference cannot carry:
   console's printed value.
 - `--format` defaults to `text`; `CENTRS_FORMAT` sets the default.
 - `--quickchr` resolves host/port/auth from the live `@tikoci/quickchr`
-  (0.4.5+, optional dependency) descriptor, bypassing CDB/env resolution for
+  (0.5.4+, optional dependency) descriptor, bypassing CDB/env resolution for
   those fields.
 - `--` — use it when the command contains tokens that would otherwise be
   claimed as centrs flags; otherwise the command must be quoted as a single

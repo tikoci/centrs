@@ -78,11 +78,11 @@ matters for what `get`/`set`/`print`/`reset` accept:
 | Key | Type | Built-in default | Comment-kv counterpart? | Notes |
 | --- | --- | --- | --- | --- |
 | `CENTRS_FORMAT` | enum: `text`\|`json`\|`yaml` | Varies **per command** (`api` defaults `json`; `retrieve`/`execute`/`transfer` default `text`) | No | See "Precedence and what `print`/`get` can actually report" below — `print` cannot show one universal current format. |
-| `CENTRS_CDB_FILE` | path | `~/.config/tikoci/winbox.cdb` (`defaultCdbPath`) | No | Existence is not checked at `settings set` time — pre-configuring a path before the file exists is valid. |
+| `CENTRS_CDB_FILE` | path | `~/.config/tikoci/winbox.cdb` (`defaultCdbPath`) | No | Existence is not checked at `settings set` time — pre-configuring a path before the file exists is valid. An empty value counts as unset. |
 | `CENTRS_MAX_RESULTS` | positive integer | command-specific (`retrieve`, `execute`) | No | `settings/invalid-integer` on a non-positive or non-integer value (`resolveOptionalIntegerSetting` rules). |
 | `CENTRS_RESOLVE` | enum: `none`\|`arp` | `none` | No | Governs MAC→IP fallback resolution (`src/resolver/mac.ts`, `parseResolvePolicy`). |
 | `CENTRS_MCP_ALLOW_ADHOC` | boolean | `false` | No | Currently gates a **not-yet-built** MCP feature (`src/mcp/config.ts` docstring: "reserved for future work, not yet honored"). Safe to expose in `settings` ahead of the feature — `print` should annotate it `(reserved, not yet active)`. **Its reader checks only the literal string `"1"`** (`test/unit/mcp-config.test.ts`: `"true"` → false), not the shared boolean parser — see the canonicalization rule below. |
-| `CENTRS_VIA` | enum: `rest-api`\|`native-api`\|`ssh`\|`snmp`\|`mndp`\|`mac-telnet`\|`romon`\|`winbox-terminal` | unset: each command chooses (`retrieve`, `api` and `execute`: native-api, falling back to rest-api). Setting it pins the transport, with no fallback | Yes — `via=` | `settings/invalid-via` on an unrecognized value. |
+| `CENTRS_VIA` | enum: `rest-api`\|`native-api`\|`ssh`\|`snmp`\|`mndp`\|`mac-telnet`\|`romon`\|`winbox-terminal`\|`btest`, or an alias: `rest`, `http`/`www`, `https`/`www-ssl`, `api`, `api-ssl` | unset: each command chooses (`retrieve`, `api` and `execute`: native-api, falling back to rest-api). Setting it pins the transport, with no fallback | Yes — `via=` | `settings/invalid-via` on an unrecognized value. |
 | `CENTRS_VALIDATE` | boolean | `true` | Yes — `validate=` | `settings/invalid-boolean`. |
 | `CENTRS_TIMEOUT` | duration (`500ms`, `5s`, `1m`, or bare ms) | command-specific | Yes — `timeout=` | `settings/invalid-timeout` (`parseDuration` rules). |
 | `CENTRS_PORT` | positive integer | transport default | Yes — `port=` | **Deprecated without a `via`**, where it also picks the transport (80 and 443 mean rest-api, any other number native-api): use the service keys below. It still works, and with a pinned transport it stays supported. |
@@ -93,7 +93,7 @@ matters for what `get`/`set`/`print`/`reset` accept:
 | `CENTRS_SSH_PORT` | integer 1–65535 | 22 | Yes — `ssh-port=` | `settings/invalid-integer`. |
 | `CENTRS_SSH_KEY` | path | unset | Yes — `ssh-key=` | Path only, never key material — matches the per-device form's own rule. Non-blank check only; existence isn't checked at set time. |
 | `CENTRS_INSECURE` | boolean | `false` | Yes — `insecure=` | Accept RouterOS's self-signed TLS cert. `settings set` should still surface a one-line reminder of what it does (`meta.warnings`), since it's a security-relevant toggle even though it's fully validated like any other boolean key. |
-| `CENTRS_TRANSFER_VIA` | enum: `auto`\|`rest`/`rest-api`\|`native`/`native-api`\|`sftp`\|`scp`\|`fetch`\|`ftp` | `auto` | **No** — `transfer` reads only the env var (`src/transfer.ts`, `selectTransferMethod`); there is no `transfer-via=` comment-kv key today. | `scp`/`fetch` currently error `not-implemented`; `ftp` is blocked unless `ALLOW_UNSAFE_PROTOCOLS` opts in — `settings set transfer-via ftp` should surface that same warning rather than silently accepting a value that will fail at call time. |
+| `CENTRS_TRANSFER_VIA` | enum: `auto`\|`rest`/`rest-api`\|`native`/`native-api`\|`sftp`/`ssh`\|`scp`\|`fetch`\|`ftp`, or `http`/`www`, `https`/`www-ssl`, `api`, `api-ssl` | `auto` | Through `via=`: `transfer` reads the record's `via=`, which outranks this value in `centrs.env` but not in the environment (`src/transfer.ts`, `selectTransferMethod`). There is no `transfer-via=` comment-kv key. | `scp`/`fetch` currently error `not-implemented`; `ftp` is blocked unless `ALLOW_UNSAFE_PROTOCOLS` opts in — `settings set transfer-via ftp` should surface that same warning rather than silently accepting a value that will fail at call time. |
 | `CENTRS_HOST` | string | unset. From the environment it outranks the target; from `centrs.env` it is used only when the call names no target, so a saved login never goes to it | No (comment-kv has `target`/lookup keys, not a `host` override) | An unusual thing to default globally — most calls pass an explicit target — but it's a real, coded env var, so `settings` exposes it rather than editorializing. Non-blank check only. |
 
 For example, replace a global `CENTRS_PORT=8080` used for REST with
@@ -284,7 +284,7 @@ genuine new layer, not a value folded into the existing `defaultValue`
 parameter (which would have reported it with `source: "default"`, losing
 provenance). Every command that resolves a managed key (`retrieve`, `execute`,
 `api`, `transfer`, `terminal`, plus `resolveCdb`/`expandCdbSelection`,
-`devices` and `discover --save` for `CENTRS_CDB_FILE` and `mcp/config.ts` for `CENTRS_CDB_FILE`/
+`devices`, `discover --save`, `btest client` and `mcp/config.ts` for `CENTRS_CDB_FILE`, and `mcp/config.ts` for
 `CENTRS_MCP_ALLOW_ADHOC`) threads this `config` argument through, so a value
 set via `centrs settings set` actually takes effect everywhere, not just in
 `settings print`'s own report. `CENTRS_USERNAME`/`CENTRS_PASSWORD`/

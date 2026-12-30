@@ -61,7 +61,7 @@ duplicate that table. Behavior notes the generated reference cannot carry:
   array (see Synopsis); `--where` filters *which devices* fan out, not rows.
 - `--all-attributes` conflicts with `--attribute(s)` (see Validation).
 - `--quickchr` resolves host/port/auth from the live `@tikoci/quickchr`
-  (0.4.5+, optional dependency) descriptor, bypassing CDB/env resolution for
+  (0.5.4+, optional dependency) descriptor, bypassing CDB/env resolution for
   those fields.
 
 ### Designed, not implemented

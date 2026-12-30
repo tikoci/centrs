@@ -43,8 +43,6 @@ product; without them this would just be a worse `curl`.
 > encrypted-CDB reads and writes are supported.
 > `docs/MATRIX.md` is the single source of truth for what works today — treat
 > anything not green there as not-yet-shipped.
-> The [known issues](CHANGELOG.md#known-issues) cover the MCP authorization
-> race during concurrent CDB edits (#604).
 
 ## What it talks to, and how
 
@@ -91,8 +89,8 @@ and saved credentials stay in the CDB. See the
 
 centrs reads (and, through `devices`, writes) that same file at its well-known
 location, `~/.config/tikoci/winbox.cdb` (override with `--cdb-file`,
-`CENTRS_CDB_FILE` or `centrs settings set cdb-file`). From each saved entry it takes the fields WinBox already
-stores:
+`CENTRS_CDB_FILE` or `centrs settings set cdb-file`). From each saved entry it
+takes the fields WinBox already stores:
 
 - **`target`** — the address you saved (IPv4, IPv6, MAC, or DNS name); a literal
   you can type at the CLI to reach the box. centrs *also* resolves a `<router>`
@@ -135,7 +133,7 @@ centrs reads three settings from it. The recognized keys:
 
 | Key        | Effect                                                                  |
 | ---------- | ----------------------------------------------------------------------- |
-| `via`      | Transport for this device (`rest-api`, `native-api`, `ssh`, …), with no fallback. |
+| `via`      | Transport for this device (`rest-api`, `native-api`, `ssh`, … or an alias such as `https` or `api-ssl`), with no fallback. |
 | `validate` | `true` / `false`. `false` is the escape hatch; a CLI flag still wins.   |
 | `timeout`  | Default request timeout in ms (per-transport caps still apply).         |
 | `port`     | Non-default transport port. With no `via`, 80/443 mean REST and any other number the native API. |
@@ -186,8 +184,10 @@ Remove the key from the `.env`, or pass it as a flag (`--password-file`).
   `centrs_devices` can also add/set/remove CDB records in-band, and
   `centrs_discover` can save MNDP neighbors, with `confirm: true`. The allowlist
   and the write policy are *the same CDB data* you already manage — see
-  `commands/mcp/`. Concurrent CDB edits can invalidate the checked record before
-  dialing (#604); see the [security policy](SECURITY.md#device-access-and-cdb-integrity).
+  `commands/mcp/`. Builds with #722 dial the CDB snapshot each call was
+  authorized against. Published builds through `0.2.0-next.33`, `0.1.10`
+  included, can still read the CDB again; see the
+  [security policy](SECURITY.md#device-access-and-cdb-integrity).
 
 `devices` owns CDB mutations, including those requested through MCP or
 `discover --save`. Record mutations use a cross-process lock, a loaded-revision check,
@@ -211,8 +211,9 @@ A target password can come from a file the same way (`--password-file` /
 `CENTRS_PASSWORD_FILE`).
 `devices init --encrypt` creates an encrypted registry, and `devices encrypt`
 explicitly converts an existing open CDB. Conversion retains existing backups
-and warns that plaintext copies remain. The manual WinBox round-trip is still
-pending; see the per-command contract for the current evidence and limits.
+and warns that plaintext copies remain. WinBox 4.5 on macOS opens and
+saves files that centrs encrypted; see the per-command contract for the evidence
+and limits.
 The full contract — identity resolution, ambiguity handling, write strategy,
 and the comment grammar — lives in `commands/devices/README.md` and
 `docs/CONSTITUTION.md` (Identity and CDB).
