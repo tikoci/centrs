@@ -18,6 +18,7 @@ import {
 	type SftpClientConfig,
 } from "../../src/protocols/sftp.ts";
 import {
+	controlPathOption,
 	isSendablePassword,
 	parseSshLoginFacts,
 	supportsForcedAskpass,
@@ -65,6 +66,16 @@ describe("password login helpers", () => {
 			passwordAllowed: false,
 			canFork: true,
 		});
+		// A literal alias; only ASCII letters are lowered (OpenSSH 10.6).
+		for (const [alias, host] of [
+			["none", "none"],
+			["Ä1B", "Ä1b"],
+		]) {
+			expect(
+				parseSshLoginFacts(`user a\nhostname r1\nhostkeyalias ${alias}\n`)
+					?.prompts,
+			).toEqual([`a@${host}'s password: `]);
+		}
 		expect(parseSshLoginFacts("nonsense")).toBeUndefined();
 	});
 
@@ -111,7 +122,9 @@ describe.skipIf(process.platform === "win32")("SFTP password login", () => {
 			version?: string;
 			config?: string;
 			prompts?: string[];
-			mode?: "login" | "hang" | "not-offered" | "jump";
+			mode?: "login" | "hang" | "not-offered" | "jump" | "held";
+			/** `ssh -G` runs a command that outlives it, as `Match exec` can. */
+			slowConfig?: boolean;
 		} = {},
 	): void {
 		writeFileSync(join(fake, "want"), `${SECRET}\n`);
@@ -130,11 +143,13 @@ d=${fake}
 printf '%s\\n' "$*" >> "$d/argv"
 case "$1" in
 -V) echo '${options.version ?? "OpenSSH_9.9p1"}' >&2; exit 0;;
--G) cat "$d/config"; exit 0;;
+-G) ${options.slowConfig ? "sleep 3;" : ""} cat "$d/config"; exit 0;;
 esac
+env > "$d/env"
 secrets=\${SSH_ASKPASS%/*}
 ls -ld "$secrets" "$secrets/password" | cut -c1-10 > "$d/modes"
 [ '${options.mode ?? "login"}' = hang ] && exec sleep 30
+[ '${options.mode ?? "login"}' = held ] && sleep 3
 if [ '${options.mode ?? "login"}' = not-offered ]; then
 	echo 'admin@192.0.2.10: Permission denied (publickey).' >&2; exit 255
 fi
@@ -147,7 +162,7 @@ while IFS= read -r prompt; do
 	fi
 done < "$d/prompts"
 if cmp -s "$d/answer" "$d/want"; then
-	: > "$4"; exec sleep 30
+	: > "$secrets/s"; exec sleep 30
 fi
 echo '${REFUSED}' >&2
 exit 255
@@ -270,6 +285,57 @@ exit 255
 		expect(error.code).toBe("auth/failed");
 		expect(error.context?.["passwordNotSent"]).toBe("other-prompt");
 		expect(readFileSync(join(fake, "answer"), "utf8")).toBe("");
+	});
+
+	test("a config command that holds the pipes does not outlast the timeout", async () => {
+		for (const options of [{ slowConfig: true }, { mode: "held" }] as const) {
+			fakeSsh(options);
+			const started = Date.now();
+			const error = await failure(client({ timeoutMs: 300 }).client);
+			expect(error.code).toBe("transport/timeout");
+			expect(Date.now() - started).toBeLessThan(2000);
+			expect(readdirSync(tmp)).toEqual([]);
+		}
+	});
+
+	test("ssh gets no centrs password variable, and shell tracing shows none", async () => {
+		// `SHELLOPTS` turns tracing on where /bin/sh is bash, as on macOS.
+		const added = {
+			CENTRS_PASSWORD: "env-secret-1",
+			CENTRS_CDB_PASSWORD: "env-secret-2",
+			SHELLOPTS: "xtrace",
+		};
+		const saved = Object.keys(added).map(
+			(name) => [name, process.env[name]] as const,
+		);
+		Object.assign(process.env, added);
+		try {
+			const { client: sftp } = client({ password: { read: () => "wrong-pw" } });
+			const error = await failure(sftp);
+			expect(error.context?.["loginsTried"]).toContain("password");
+			expect(JSON.stringify(error.toJSON())).not.toContain("wrong-pw");
+			expect(String(error.causeData)).not.toContain("wrong-pw");
+			expect(readFileSync(join(fake, "env"), "utf8")).not.toContain(
+				"env-secret",
+			);
+		} finally {
+			for (const [name, value] of saved) {
+				if (value === undefined) delete process.env[name];
+				else process.env[name] = value;
+			}
+		}
+	});
+
+	test("the control socket path is a literal OpenSSH option value", () => {
+		expect(controlPathOption('/t/a b%h"c\\d/s')).toBe(
+			'ControlPath="/t/a b%%h\\"c\\\\d/s"',
+		);
+	});
+
+	test("a provider's key reads no OpenSSH configuration", () => {
+		const provider = client({ sshKey: "/k", sshKeyOnly: true }).client.argv();
+		expect(provider.slice(1, 3)).toEqual(["-F", "none"]);
+		expect(client({ sshKey: "/k" }).client.argv()).not.toContain("-F");
 	});
 
 	test("a jump host asking with the target's own prompt gets nothing", async () => {

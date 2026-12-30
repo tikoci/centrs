@@ -4,7 +4,7 @@
  *
  * One login per transfer matters on RouterOS: after several logins in quick
  * succession it refuses a correct password for some seconds (CHR 7.25.3), and a
- * transfer is several `sftp` runs. OpenSSH connection sharing (`-M`/`-S`) gives
+ * transfer is several `sftp` runs. OpenSSH connection sharing (`-M`) gives
  * each run its own session on the one connection.
  *
  * OpenSSH takes no password on argv or stdin; with `SSH_ASKPASS_REQUIRE=force`
@@ -82,9 +82,11 @@ export function parseSshLoginFacts(output: string): SshLoginFacts | undefined {
 	}
 	const user = values.get("user");
 	const alias = values.get("hostkeyalias");
-	const host = alias && alias !== "none" ? alias : values.get("hostname");
+	// Absent when unset, so `none` is a literal alias.
+	const host = alias ?? values.get("hostname");
 	if (!user || !host) return undefined;
-	const lower = host.toLowerCase();
+	// OpenSSH lowers ASCII letters only.
+	const lower = host.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
 	const prompts = [
 		`${user}@${lower}'s password: `,
 		`${cutBytes(user, 30)}@${cutBytes(lower, 128)}'s password: `,
@@ -100,8 +102,13 @@ function cutBytes(text: string, max: number): string {
 	return Buffer.from(text, "utf8").subarray(0, max).toString("utf8");
 }
 
-/** Shell builtins only, so it needs nothing from the environment. */
+/**
+ * Shell builtins only, so it needs nothing from the environment. An exported
+ * `SHELLOPTS=xtrace` would print the password to `ssh`'s stderr, so tracing goes
+ * off first.
+ */
 const HELPER = `#!/bin/sh
+set +x +v
 dir=\${0%/*}
 IFS= read -r ssh < "$dir/ssh-pid"
 while IFS= read -r want; do
@@ -118,6 +125,52 @@ exit 1
 
 /** Record the process id, which `exec` keeps, before `ssh` can ask anything. */
 const START_SSH = `printf '%s\\n' "$$" > "$0" && exec "$@"`;
+
+/**
+ * The environment for `ssh` and `sftp`, without centrs's own passwords: a
+ * `ProxyCommand` or `Match exec` in the user's configuration inherits it, and
+ * `SendEnv` could pass it on.
+ */
+export function sshEnvironment(): Record<string, string | undefined> {
+	return Object.fromEntries(
+		Object.entries(process.env).filter(
+			([name]) => !/^CENTRS_.*PASSWORD/i.test(name),
+		),
+	);
+}
+
+/**
+ * Read a child's output without depending on end-of-file: a command from the
+ * user's configuration can hold the pipe open after `ssh` itself has gone.
+ */
+export function collectText(stream: ReadableStream<Uint8Array>): {
+	/** Call once the child has exited. */
+	finish(): Promise<string>;
+} {
+	const reader = stream.getReader();
+	const decoder = new TextDecoder();
+	let text = "";
+	const ended = (async () => {
+		for (;;) {
+			const { done, value } = await reader.read();
+			if (done) return;
+			text += decoder.decode(value, { stream: true });
+		}
+	})().catch(() => {});
+	return {
+		finish: async () => {
+			await Promise.race([ended, Bun.sleep(250)]);
+			await reader.cancel().catch(() => {});
+			return text;
+		},
+	};
+}
+
+/** The socket path as an OpenSSH option value, which expands `%` tokens. */
+export function controlPathOption(path: string): string {
+	const literal = path.replaceAll("%", "%%").replace(/["\\]/g, "\\$&");
+	return `ControlPath="${literal}"`;
+}
 
 /** A logged-in `ssh` that later runs reach through `controlPath`. */
 export interface SshPasswordConnection {
@@ -203,11 +256,10 @@ export async function openSshPasswordConnection(options: {
 				options.ssh,
 				"-M",
 				"-N",
-				"-S",
-				controlPath,
 				// The user's configuration still applies; these keep it from sending
 				// `ssh` to the background or doing more than logging in.
 				...[
+					controlPathOption(controlPath),
 					"ControlPersist=no",
 					"ClearAllForwardings=yes",
 					"PermitLocalCommand=no",
@@ -224,7 +276,7 @@ export async function openSshPasswordConnection(options: {
 			],
 			{
 				env: {
-					...process.env,
+					...sshEnvironment(),
 					SSH_ASKPASS: helper,
 					SSH_ASKPASS_REQUIRE: "force",
 				},
@@ -234,7 +286,7 @@ export async function openSshPasswordConnection(options: {
 			},
 		);
 		live.kill = () => proc.kill();
-		const stderr = new Response(proc.stderr).text();
+		const stderr = collectText(proc.stderr);
 		const running = () => proc.exitCode === null && proc.signalCode === null;
 		// `ssh` creates the control socket only after the login succeeds.
 		const deadline = Date.now() + options.timeoutMs;
@@ -248,7 +300,7 @@ export async function openSshPasswordConnection(options: {
 		if (!existsSync(controlPath)) {
 			const timedOut = running();
 			await release(live, proc);
-			const text = await stderr;
+			const text = await stderr.finish();
 			return {
 				...outcome,
 				exitCode: proc.exitCode ?? 255,
@@ -264,7 +316,7 @@ export async function openSshPasswordConnection(options: {
 				controlPath,
 				closedReason: async () => {
 					await Promise.race([proc.exited, Bun.sleep(300)]);
-					return running() ? undefined : await stderr;
+					return running() ? undefined : await stderr.finish();
 				},
 				close: () => release(live, proc),
 			},

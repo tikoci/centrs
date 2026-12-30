@@ -328,6 +328,7 @@ export function createFileBackend(
 				port: resolved.target.port,
 				username: resolved.auth.username,
 				sshKey: resolved.auth.sshKey,
+				sshKeyOnly: resolved.auth.sshKeySource?.kind === "provider",
 				...(resolved.auth.passwordProvided
 					? {
 							password: {

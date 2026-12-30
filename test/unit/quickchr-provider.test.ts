@@ -458,7 +458,25 @@ describe("quickchrConnection (per-`--via` consumption, #134 Phase 4)", () => {
 					}),
 				"quickchr/ssh-auth-unavailable",
 			);
-			expect(error.message).toContain("no stored password");
+			expect(error.message).toContain("no verified SSH key");
+		});
+
+		test("a stored password the descriptor does not carry is named as such", async () => {
+			const resolution = await keyless((services) => {
+				(services["rest-api"] as { available: boolean }).available = false;
+				if (services["native-api"]) {
+					(services["native-api"] as { available: boolean }).available = false;
+				}
+			});
+			const error = expectThrowCode(
+				() =>
+					quickchrConnection(resolution, "ssh", undefined, {
+						passwordLogin: true,
+					}),
+				"quickchr/ssh-auth-unavailable",
+			);
+			expect(error.message).toContain("only with a forwarded REST or API");
+			expect(error.message).not.toContain("no stored password");
 		});
 
 		test("an agent-or-config descriptor still offers no agent key", async () => {

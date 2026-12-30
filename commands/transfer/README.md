@@ -244,7 +244,8 @@ duplicate that table. Behavior notes the generated reference cannot carry:
   (0.5.4+, optional dependency) descriptor. `--via sftp` uses the verified SSH
   key the descriptor offers, else the machine's stored password (an empty one
   included), else fails `quickchr/ssh-auth-unavailable`. It never offers your
-  agent's keys. A
+  own keys: not the agent's, and not an `IdentityFile` from your OpenSSH
+  configuration. A
   name quickchr refuses to look up is
   [`quickchr/lookup-failed`](../../docs/errors/quickchr/lookup-failed.md).
 

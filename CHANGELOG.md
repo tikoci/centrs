@@ -24,7 +24,8 @@ to `@next`; `@latest` stays on 0.1.10.
 - **SFTP password login** (#750): `transfer` over sftp logs in with the resolved
   password when no `--ssh-key` is selected and the SSH agent / OpenSSH
   configuration login is refused, so an upload over 60 KB no longer needs an SSH
-  key. `--quickchr` uses the machine's stored password, an empty one included.
+  key. `--quickchr` uses the machine's stored password, an empty one included,
+  and its verified key now logs in without your OpenSSH configuration.
   `auth/failed` lists `loginsTried`, and `passwordNotSent` when a password was
   held back. It needs OpenSSH 8.4+ and is not available on Windows yet.
   `execute --via ssh` still uses keys only.

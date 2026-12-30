@@ -95,7 +95,8 @@ describeFast("SFTP password login (#750)", () => {
 		options: { config?: string; env?: Record<string, string> } = {},
 	) {
 		const dir = join(tmp, name);
-		const secrets = join(dir, "t");
+		// The space and `%` must reach OpenSSH as part of the socket path.
+		const secrets = join(dir, "t %h");
 		mkdirSync(secrets, { recursive: true });
 		const config = join(dir, "config");
 		writeFileSync(config, options.config ?? "");
@@ -430,11 +431,14 @@ describeFast("SFTP password login (#750)", () => {
 				"sftp",
 				"list",
 			],
-			{ config: "ForkAfterAuthentication yes\nSessionType none\n" },
+			{
+				config:
+					"ForkAfterAuthentication yes\nSessionType none\nHostKeyAlias none\n",
+			},
 		);
 		expect(run.exitCode, run.label).toBe(0);
 		expect(run.logins).toBe(1);
-		const left = Bun.spawnSync(["pgrep", "-f", join(tmp, "fork", "t")]);
+		const left = Bun.spawnSync(["pgrep", "-f", join(tmp, "fork", "t ")]);
 		expect(left.stdout.toString()).toBe("");
 	}, 60_000);
 });

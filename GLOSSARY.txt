@@ -886,5 +886,7 @@ noexec # Mount option that forbids running programs, such as the askpass helper 
 hostkeyalias # OpenSSH HostKeyAlias as `ssh -G` prints it; names the host in the password prompt
 passwordauthentication # OpenSSH PasswordAuthentication as `ssh -G` prints it
 forkafterauthentication # `ssh -G` key for OpenSSH's ForkAfterAuthentication option (8.7+)
+SHELLOPTS # Bash variable that carries shell options, such as xtrace, into child shells
+xtrace # Shell option (`set -x`) that prints each command to stderr
 pgrep # Lists processes by name or command line
 Dropbear # Small SSH implementation whose client has no `ssh -G` or forced askpass

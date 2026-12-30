@@ -614,14 +614,13 @@ Envelope: `ok: true`, `meta.target.source.kind=provider`.
 centrs transfer --quickchr $NAME list --via sftp --json
 ```
 
-When the descriptor's SSH endpoint advertises a **usable** batch-capable auth
-mode (`agent-or-config`, or `private-key` together with a verified
-`privateKeyPath` — a bare `private-key` mode with no path does not count), the
+When the descriptor's SSH endpoint offers a verified key (`private-key` in
+`batchModes`, together with a `privateKeyPath`), the
 list succeeds over sftp: `meta.via=ssh` (the protocol id, as in every sftp
 transfer), `meta.target.source.kind=provider`,
-`meta.settings.insecure` provider-sourced, and the key path (when one is
-handed over) carried as a provider-sourced `sshKey`. Without a usable mode it
-logs in with the machine's stored password (S10). When there is none either, the
+`meta.settings.insecure` provider-sourced, and the key path carried as a
+provider-sourced `sshKey`. That login reads no OpenSSH configuration, so no
+other key is offered. Without a verified key it logs in with the machine's stored password (S10). When there is none either, the
 envelope is `ok: false` with
 `error.code=quickchr/ssh-auth-unavailable` and exit code 1 — a typed gate,
 **never** a prompt and never a silent fallback to REST. When the

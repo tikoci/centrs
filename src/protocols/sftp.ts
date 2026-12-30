@@ -41,11 +41,14 @@ import {
 	sshUserHost,
 } from "./ssh.ts";
 import {
+	collectText,
+	controlPathOption,
 	isSendablePassword,
 	openSshPasswordConnection,
 	parseSshLoginFacts,
 	type SshPasswordConnection,
 	type SshPasswordNotSent,
+	sshEnvironment,
 	supportsForcedAskpass,
 } from "./ssh-password.ts";
 
@@ -91,6 +94,11 @@ export interface SftpClientConfig {
 	/** Private-key path (`-i`); when unset, the agent / `~/.ssh/config` is used. */
 	sshKey?: string;
 	/**
+	 * Read no OpenSSH configuration with `sshKey`, whose `IdentityFile` entries
+	 * would otherwise be offered too: a provider vouches for its own key only.
+	 */
+	sshKeyOnly?: boolean;
+	/**
 	 * Used after the agent / configuration login is refused; never with `sshKey`.
 	 * A client given one must be closed with {@link SftpClient.close}.
 	 */
@@ -117,7 +125,8 @@ export interface SftpClientConfig {
 
 type PasswordPlan =
 	| { password: string; prompts: readonly string[]; canFork: boolean }
-	| { notSent: SshPasswordNotSent };
+	| { notSent: SshPasswordNotSent }
+	| { timedOut: true };
 
 export class SftpClient {
 	private readonly run: SftpBatchRunner;
@@ -231,6 +240,9 @@ export class SftpClient {
 	): Promise<SftpBatchResult> {
 		const { timeoutMs } = this.config;
 		const plan = await this.passwordPlan();
+		if ("timedOut" in plan) {
+			return { exitCode: 255, stdout: "", stderr: "`ssh -G` timed out" };
+		}
 		if ("notSent" in plan) {
 			this.passwordNotSent = plan.notSent;
 			// OpenSSH asks for the `none` login first on every connection, which is
@@ -305,10 +317,10 @@ export class SftpClient {
 		if (password === "") return { notSent: "empty" };
 		if (windows) return { notSent: "windows" };
 		if (!isSendablePassword(password)) return { notSent: "not-sendable" };
-		const limit = Math.min(this.config.timeoutMs, 10_000);
+		const { timeoutMs } = this.config;
 		// Neither opens a connection.
 		const [version, facts] = await Promise.all([
-			probe([this.ssh, "-V"], limit),
+			probe([this.ssh, "-V"], timeoutMs),
 			probe(
 				// `-N` as in the login: without it, `ForkAfterAuthentication` is an error.
 				[
@@ -319,9 +331,10 @@ export class SftpClient {
 					"--",
 					sshUserHost(this.config),
 				],
-				limit,
+				timeoutMs,
 			),
 		]);
+		if (version.timedOut || facts.timedOut) return { timedOut: true };
 		const supported = supportsForcedAskpass(
 			`${version.stdout}\n${version.stderr}`,
 		);
@@ -355,11 +368,12 @@ export class SftpClient {
 		const loginOptions = [
 			...(login.keyless ? ["PreferredAuthentications=password"] : []),
 			...(login.controlPath
-				? ["ControlMaster=no", `ControlPath=${login.controlPath}`]
+				? ["ControlMaster=no", controlPathOption(login.controlPath)]
 				: []),
 		].flatMap((option) => ["-o", option]);
 		return [
 			this.config.binary ?? "sftp",
+			...(this.config.sshKey && this.config.sshKeyOnly ? ["-F", "none"] : []),
 			...loginOptions,
 			"-b",
 			"-",
@@ -668,6 +682,7 @@ function basename(path: string): string {
 function startSftp(argv: readonly string[]) {
 	try {
 		return Bun.spawn(argv as string[], {
+			env: sshEnvironment(),
 			stdin: "pipe",
 			stdout: "pipe",
 			stderr: "pipe",
@@ -718,25 +733,36 @@ async function spawnSftpBatch(
 	}
 }
 
-/** Run `ssh -V` / `ssh -G`; a failure to launch or a timeout is a nonzero exit. */
+/** Run `ssh -V` / `ssh -G`; a failure to launch is a nonzero exit. */
 async function probe(
 	argv: readonly string[],
 	timeoutMs: number,
-): Promise<SftpBatchResult> {
+): Promise<SftpBatchResult & { timedOut: boolean }> {
+	let timedOut = false;
+	let timer: ReturnType<typeof setTimeout> | undefined;
 	try {
 		const proc = Bun.spawn(argv as string[], {
+			env: sshEnvironment(),
 			stdin: "ignore",
 			stdout: "pipe",
 			stderr: "pipe",
-			timeout: timeoutMs,
 		});
-		const [stdout, stderr, exitCode] = await Promise.all([
-			new Response(proc.stdout).text(),
-			new Response(proc.stderr).text(),
-			proc.exited,
-		]);
-		return { exitCode, stdout, stderr };
+		timer = setTimeout(() => {
+			timedOut = true;
+			proc.kill("SIGKILL");
+		}, timeoutMs);
+		const stdout = collectText(proc.stdout);
+		const stderr = collectText(proc.stderr);
+		const exitCode = await proc.exited;
+		return {
+			exitCode,
+			stdout: await stdout.finish(),
+			stderr: await stderr.finish(),
+			timedOut,
+		};
 	} catch (cause) {
-		return { exitCode: -1, stdout: "", stderr: String(cause) };
+		return { exitCode: -1, stdout: "", stderr: String(cause), timedOut };
+	} finally {
+		clearTimeout(timer);
 	}
 }

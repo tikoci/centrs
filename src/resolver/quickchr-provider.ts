@@ -949,7 +949,9 @@ function buildConnection(
 				resolution,
 				endpoint,
 				auth,
-				"has no verified SSH key, and quickchr has no stored password for that SSH user",
+				auth?.passwordAvailable === true
+					? "has no verified SSH key, and quickchr passes on its stored password only with a forwarded REST or API service, which this machine does not have"
+					: "has no verified SSH key, and quickchr has no stored password for that SSH user",
 			);
 		}
 		if (auth === undefined || !hasUsableSshAuth(auth)) {

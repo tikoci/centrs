@@ -3,7 +3,9 @@
 The quickchr machine forwards SSH, but its descriptor vouches for no verified
 SSH key, so centrs has nothing to log in with non-interactively. `transfer` can
 use the machine's stored password instead, including an empty one, so it raises
-this code only when quickchr has no usable stored login either. centrs never
+this code only when it gets no stored password either: quickchr has none, or the
+machine forwards neither REST nor the native API, whose endpoints carry it. In
+the second case, recreate the machine with one of them forwarded. centrs never
 falls back to an ambient `ssh-agent` identity or a password prompt for a
 provider target: an agent cannot answer a prompt, and an unrelated key would
 widen trust beyond what quickchr verified.
