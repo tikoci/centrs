@@ -1,8 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
+import { apiEnvelope } from "../../src/api.ts";
 import type { CentrsError } from "../../src/errors.ts";
 import { executeEnvelope } from "../../src/execute.ts";
 import { executeCmr } from "../../src/execute-cmr.ts";
+import { explainLiveEnvelope } from "../../src/explain-live.ts";
 import { retrieve } from "../../src/retrieve.ts";
 import { retrieveWait } from "../../src/retrieve-wait.ts";
 import {
@@ -19,6 +21,10 @@ import {
 	VALIDATION_REJECT_CODES,
 } from "./chr.ts";
 import { runCliProcess } from "./cli-process.ts";
+import {
+	DIAGNOSTIC_TEXT_SCRIPTS,
+	parseRejections,
+} from "./parse-check-cases.ts";
 
 const runFastIntegration = isChrIntegrationEnabled();
 const describeFast = runFastIntegration ? describe : describe.skip;
@@ -1321,6 +1327,96 @@ describeFast("a script that stops without a location (R8, #756)", () => {
 					exampleIds: ["R8"],
 				});
 			}
+		} finally {
+			await chr.destroy();
+		}
+	}, 240_000);
+});
+
+describeFast("the parse check reads the whole reply (V10, #755)", () => {
+	test("every rejection wording is refused, and printed text is not", async () => {
+		const started = await startIntegrationChr({}, { reuse: true });
+		const { chr } = started;
+		const auth = splitQuickChrAuth(
+			readEnv(started.env, "QUICKCHR_AUTH") ?? "admin:",
+		);
+		const login = { username: auth.username, password: auth.password };
+		const targets = {
+			"rest-api": { targetInput: chr.restUrl },
+			"native-api": { targetInput: "127.0.0.1", port: chr.ports.api },
+		};
+		try {
+			for (const via of ["rest-api", "native-api"] as const) {
+				const base = { ...login, ...targets[via], via };
+				for (const { script, detail, position } of parseRejections("i755")) {
+					const envelope = await executeEnvelope({
+						...base,
+						command: script,
+						yes: true,
+					});
+					const refused = expectExecuteFailure(
+						envelope,
+						via,
+						"validation/syntax",
+					);
+					expect(refused.error.context?.["detail"]).toBe(detail);
+					expect(refused.error.position).toEqual(position);
+					expect(envelope.warnings).toEqual([]);
+
+					const api = await apiEnvelope({
+						...base,
+						endpoint: "execute",
+						method: "POST",
+						fields: { script },
+						yes: true,
+					});
+					expect(api.ok, script).toBe(false);
+					if (api.ok) return;
+					expect(api.error.code).toBe("validation/syntax");
+					expect(api.error.position).toEqual(position);
+					expect(api.warnings).toEqual([]);
+
+					const live = await explainLiveEnvelope({ ...base, input: script });
+					expect(live.ok, script).toBe(true);
+					if (!live.ok) return;
+					expect(live.data.live?.parse).toMatchObject({
+						output: detail,
+						rejected: true,
+						position,
+					});
+				}
+				for (const [command, lines] of [
+					...DIAGNOSTIC_TEXT_SCRIPTS,
+					// A raw line break in the string, not an escape.
+					[
+						':put "first\nexpected value (line 1 column 45)\nlast"',
+						["first", "expected value (line 1 column 45)", "last"],
+					],
+				] as typeof DIAGNOSTIC_TEXT_SCRIPTS) {
+					const ran = expectExecuteSuccess(
+						await executeEnvelope({ ...base, command, yes: true }),
+						via,
+					);
+					expect(
+						String((ran.data as Record<string, unknown>)["ret"]).split(/\r?\n/),
+						command,
+					).toEqual(lines);
+				}
+				await recordIntegrationEvidence({
+					quickChrName: chr.name,
+					routerosVersion: chr.state.version,
+					requestedChannel: started.requestedChannel,
+					requestedVersion: started.requestedVersion,
+					suite: "the parse check reads the whole reply",
+					command: "execute",
+					protocol: via,
+					exampleIds: ["V10"],
+				});
+			}
+			// No refused script ran its first statement.
+			expect(
+				(await chr.rest("/ip/firewall/address-list?list=i755")) as unknown[],
+			).toEqual([]);
 		} finally {
 			await chr.destroy();
 		}

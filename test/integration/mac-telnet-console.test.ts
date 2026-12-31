@@ -31,6 +31,10 @@ import {
 	VALIDATION_REJECT_CODES,
 } from "./chr.ts";
 import { HOST_MAC, startMacTelnetL2Bridge } from "./mactelnet-l2-bridge.ts";
+import {
+	DIAGNOSTIC_TEXT_SCRIPTS,
+	parseRejections,
+} from "./parse-check-cases.ts";
 
 const describeFast = isChrIntegrationEnabled() ? describe : describe.skip;
 
@@ -185,6 +189,27 @@ describeFast("execute over mac-telnet (console reader + command path)", () => {
 			expect(VALIDATION_REJECT_CODES).toContain(
 				(parseErr as CentrsError)?.code ?? "",
 			);
+			// V10 — the parse check reads the whole reply (#755).
+			const rejections = parseRejections("i755");
+			for (const { script, detail, position } of rejections) {
+				let refused: unknown;
+				try {
+					await cons.parseGate(script);
+				} catch (error) {
+					refused = error;
+				}
+				expect((refused as CentrsError)?.code, script).toBe(
+					"validation/syntax",
+				);
+				expect((refused as CentrsError).context?.["detail"]).toBe(detail);
+				expect((refused as CentrsError).position).toEqual(position);
+			}
+			for (const [command, lines] of DIAGNOSTIC_TEXT_SCRIPTS) {
+				await cons.parseGate(command); // valid → no throw
+				expect((await cons.run(command)).output, command).toBe(
+					lines.join("\n"),
+				);
+			}
 			cons.close();
 			cons = undefined;
 			// Detach the (now closed) console from the bridge; section B drives the
@@ -253,6 +278,31 @@ describeFast("execute over mac-telnet (console reader + command path)", () => {
 				after.some((a) => (a["address"] ?? "").startsWith("198.51.100.41")),
 			).toBe(false);
 
+			// V10 — the same through the product path. One script each, because
+			// every envelope logs in again, at about 11 s a login.
+			for (const { script, detail, position } of rejections.slice(0, 1)) {
+				const refused = await executeEnvelope({
+					...base,
+					command: script,
+					yes: true,
+				});
+				expect(refused.ok, script).toBe(false);
+				if (refused.ok) return;
+				expect(refused.error.code).toBe("validation/syntax");
+				expect(refused.error.context?.["detail"]).toBe(detail);
+				expect(refused.error.position).toEqual(position);
+				expect(refused.warnings).toEqual([]);
+			}
+			expect(
+				asRecordArray(await chr.rest("/ip/firewall/address-list?list=i755")),
+			).toEqual([]);
+			for (const [command, lines] of DIAGNOSTIC_TEXT_SCRIPTS.slice(0, 1)) {
+				const ran = await executeEnvelope({ ...base, command, yes: true });
+				expect(ran.ok, ran.ok ? "" : JSON.stringify(ran.error)).toBe(true);
+				if (!ran.ok) return;
+				expect(retOf(ran.data).split("\n"), command).toEqual(lines);
+			}
+
 			const resource = asRecord(await chr.rest("/system/resource"));
 			console.log(
 				`  mac-telnet execute: routeros=${resource["version"]} primeMs=${primeMs} ` +
@@ -267,7 +317,7 @@ describeFast("execute over mac-telnet (console reader + command path)", () => {
 				quickChrName: chr.name,
 				requestedChannel: started.requestedChannel,
 				requestedVersion: started.requestedVersion,
-				exampleIds: [20, 21, 22],
+				exampleIds: [20, 21, 22, "V10"],
 			});
 		} finally {
 			cons?.close();

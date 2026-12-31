@@ -321,6 +321,15 @@ to `@next`; `@latest` stays on 0.1.10.
 - `/system/backup/load` of a missing file on RouterOS 7.20.8 is
   `routeros/command-failed`, not `routeros/unknown-path` (#756).
 
+- **The RouterOS parse check recognizes every rejection, and only rejections**
+  (#755). A script with `limit=zz` or `time=zz` in a firewall rule passed
+  validation, because RouterOS answers `expected ,` or `expected -`: over
+  `rest-api` and `native-api`, `execute` then returned `ok: true` although nothing
+  ran. It is now `validation/syntax` with RouterOS's position, on every transport,
+  in `api /execute`, live `explain` and `--cmr`. A valid script that holds such
+  text on a line of its own inside a string, such as
+  `:put "first⏎expected value (line 1 column 45)⏎last"`, is no longer refused.
+
 - **A script that fails over SSH is no longer reported as `ok: true`** (#741).
   Before 7.26beta3, RouterOS sometimes sends exit 0 for a failed script, and
   `execute --via ssh` then returned success for some errors and left

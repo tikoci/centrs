@@ -887,20 +887,21 @@ export function parseScriptFor(cli: string): string {
  *      multi-statement script reports the offending statement in place. Every
  *      corpus `bad parameter` (8/8) follows `(evl `, and every `bad command
  *      name` (135/135) follows `(<%%`.
- *   2. BARE — the diagnostic *is* the whole return, printed on its own line
- *      with RouterOS's position suffix. All 425 corpus rows of this shape are
- *      the entire return; none appear embedded. Requiring both line-start and
- *      the `(line N column M)` suffix is what separates a real verdict from
- *      echoed body text. The pinned 7.23.5/7.24.2/7.25beta3 captures add no
- *      new heads beyond `syntax error`, `expected …` and `missing …`
- *      (`missing closing brace`, `missing value for where`; GH#375).
+ *   2. BARE — the diagnostic *is* the whole return: one line that starts with a
+ *      word and ends with `(line N column M)`. All 425 corpus rows of this shape
+ *      are the entire return; none appear embedded. An accepted return starts
+ *      with `(` or `/`, or is empty, so a line of a string inside it is never a
+ *      verdict (GH#755). The words are not listed, because argument types have
+ *      their own: `expected , (line …)` for `limit=zz`, `expected - (line …)` for
+ *      `time=zz`, `bad mode value x (line …)` for `limit=1/1s,5:x`. Measured over
+ *      REST, native API, SSH and MAC-Telnet on CHR 7.20.8, 7.24.8, 7.25.3 and
+ *      7.26rc4.
  */
 const WRAPPED_BAD_PARAMETER = /\(evl\s+bad parameter\s+(\S+)/i;
 const WRAPPED_BAD_COMMAND = /\(<%%\s*bad command name\b/i;
 const BARE_BAD_PARAMETER =
-	/^[ \t]*bad parameter\s+(\S+)[^\n]*\(line \d+ column \d+\)/im;
-const BARE_SYNTAX =
-	/^[ \t]*(?:syntax error|bad command name|(?:expected|missing) [a-z]+(?: [a-z]+)*)[^\n]*\(line \d+ column \d+\)/im;
+	/^\s*bad parameter\s+(\S+)[^\r\n]*\(line \d+ column \d+\)\s*$/i;
+const BARE_DIAGNOSTIC = /^\s*[a-z][^\r\n]*\(line \d+ column \d+\)\s*$/i;
 
 /**
  * Whether the printed value of `:parse` carries a rejection, by the same
@@ -912,9 +913,8 @@ const BARE_SYNTAX =
 export function isParseRejection(output: string): boolean {
 	return (
 		WRAPPED_BAD_PARAMETER.test(output) ||
-		BARE_BAD_PARAMETER.test(output) ||
 		WRAPPED_BAD_COMMAND.test(output) ||
-		BARE_SYNTAX.test(output)
+		BARE_DIAGNOSTIC.test(output)
 	);
 }
 
@@ -927,9 +927,9 @@ export function isParseRejection(output: string): boolean {
  * like a diagnostic. Rejections are therefore matched only in the positions
  * RouterOS emits them (see the grammar note above): wrapped as
  * `(evl bad parameter <name> (line N column M) /path)` /
- * `(<%% bad command name <name> (line N column M) a;b;c)`, or bare and
- * line-initial as `expected … (line N column M)` / `missing … (line N column
- * M)` / `syntax error (line N column M)`. A single `:parse` covers both the syntax and the unknown-attribute
+ * `(<%% bad command name <name> (line N column M) a;b;c)`, or bare as the whole
+ * return, such as `syntax error (line N column M)` or `expected , (line N column
+ * M)`. A single `:parse` covers both the syntax and the unknown-attribute
  * (name-level) gate on every transport — REST and native API expose the same text
  * in the `ret` value (HTTP 200 / `as-string`), the console transports print it.
  *
@@ -940,11 +940,17 @@ export function classifyParseResult(
 	cli: string,
 	via: string = "mac-telnet",
 ): void {
-	// The `:parse` rejection carries RouterOS's authoritative byte offset
-	// (`… (line N column M)`); surface it as the structured `error.position`.
-	const position = parseRouterOsPosition(output);
 	const unknown =
 		output.match(WRAPPED_BAD_PARAMETER) ?? output.match(BARE_BAD_PARAMETER);
+	const rejected =
+		unknown ??
+		output.match(WRAPPED_BAD_COMMAND) ??
+		output.match(BARE_DIAGNOSTIC);
+	if (!rejected) return;
+	// The `:parse` rejection carries RouterOS's authoritative byte offset
+	// (`… (line N column M)`); surface it as the structured `error.position`.
+	// Text in a string before the rejection can look like an offset too (GH#755).
+	const position = parseRouterOsPosition(output.slice(rejected.index));
 	if (unknown) {
 		throw new CentrsError({
 			code: "validation/unknown-attribute",
@@ -960,22 +966,20 @@ export function classifyParseResult(
 			...(position ? { position } : {}),
 		});
 	}
-	if (WRAPPED_BAD_COMMAND.test(output) || BARE_SYNTAX.test(output)) {
-		// An absent menu reads as a syntax error; name it instead (GH#361).
-		const absent = absentMenuError(cli, output, position, via);
-		if (absent) throw absent;
-		throw new CentrsError({
-			code: "validation/syntax",
-			summary: "RouterOS rejected the command syntax while parsing it.",
-			remediation: SYNTAX_REJECTED_REMEDIATION,
-			context: {
-				command: cli,
-				validationSource: `:put [:parse ...] over ${via}`,
-				detail: output,
-			},
-			...(position ? { position } : {}),
-		});
-	}
+	// An absent menu reads as a syntax error; name it instead (GH#361).
+	const absent = absentMenuError(cli, output, position, via);
+	if (absent) throw absent;
+	throw new CentrsError({
+		code: "validation/syntax",
+		summary: "RouterOS rejected the command syntax while parsing it.",
+		remediation: SYNTAX_REJECTED_REMEDIATION,
+		context: {
+			command: cli,
+			validationSource: `:put [:parse ...] over ${via}`,
+			detail: output,
+		},
+		...(position ? { position } : {}),
+	});
 }
 
 function cleanToken(token: string): string {

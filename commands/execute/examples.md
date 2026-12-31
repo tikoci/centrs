@@ -634,6 +634,33 @@ through the end of the input, and
 `error.context.diagnostics[0].code="explain/canonicalizer/discarded-close"`. With
 `--validate=false` the device runs it and prints only `first`.
 
+### V10. The device stage reads the whole `:parse` reply (#755)
+
+RouterOS words some rejections in ways of their own. `limit=zz` gives
+`expected , (line 1 column 104)`:
+
+```bash
+centrs execute $R '/ip/firewall/address-list/add list=i755 address=192.0.2.9; /ip/firewall/filter/add chain=input limit=zz action=drop' --via rest-api --username $U --password $P --yes --json
+```
+
+Envelope: `ok: false`, `error.code=validation/syntax`, exit `1`, with RouterOS's
+text in `error.context.detail` and its position in `error.position`. The script is
+not sent, so the address is not added and there is no
+`transport/write-outcome-unknown` warning. `time=zz` (`expected - …`) and
+`limit=1/1s,5:x` (`bad mode value x …`) fail the same way.
+
+A valid script can print such text, on a line of its own too, and runs:
+
+```bash
+centrs execute $R ':put "first\nexpected value (line 1 column 45)\nlast"' --via rest-api --username $U --password $P --json
+centrs execute $R $'# expected , (line 1 column 45)\n:put a' --via rest-api --username $U --password $P --yes --json
+```
+
+Envelope: `ok: true`, with the printed text in `data.ret`. (The write gate asks for
+`--yes` when a script starts with a comment.) The integration tests
+run V10 over `rest-api`, `native-api`, `ssh` and `mac-telnet`, and the rejections
+through `api` on `/execute` and live `explain` as well.
+
 ## Write authorization and returned runtime faults
 
 These regressions are transport-independent and run in

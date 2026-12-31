@@ -32,6 +32,10 @@ import {
 	startIntegrationChr,
 	VALIDATION_REJECT_CODES,
 } from "./chr.ts";
+import {
+	DIAGNOSTIC_TEXT_SCRIPTS,
+	parseRejections,
+} from "./parse-check-cases.ts";
 
 const describeFast = isChrIntegrationEnabled() ? describe : describe.skip;
 
@@ -476,6 +480,30 @@ describeFast("execute over ssh (per-command ssh host)", () => {
 
 			// Read here: the console crash below can also end REST's session.
 			const res = asRecord(await chr.rest("/system/resource"));
+
+			// V10 — the parse check reads the whole reply (#755).
+			for (const { script, detail, position } of parseRejections("i755")) {
+				const refused = await executeEnvelope({
+					...base,
+					command: script,
+					yes: true,
+				});
+				expect(refused.ok, script).toBe(false);
+				if (refused.ok) return;
+				expect(refused.error.code).toBe("validation/syntax");
+				expect(refused.error.context?.["detail"]).toBe(detail);
+				expect(refused.error.position).toEqual(position);
+				expect(refused.warnings).toEqual([]);
+			}
+			expect(
+				asRecordArray(await chr.rest("/ip/firewall/address-list?list=i755")),
+			).toEqual([]);
+			for (const [command, lines] of DIAGNOSTIC_TEXT_SCRIPTS) {
+				const ran = await executeEnvelope({ ...base, command, yes: true });
+				expect(ran.ok, ran.ok ? "" : JSON.stringify(ran.error)).toBe(true);
+				if (!ran.ok) return;
+				expect(retOf(ran.data).split("\n"), command).toEqual(lines);
+			}
 
 			// S8 — the end marker (#756): text that looks like an error is output
 			// when the script ran to its end, and a script that stops early fails.
