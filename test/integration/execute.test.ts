@@ -10,6 +10,7 @@ import {
 	EXECUTE_AS_STRING_TRAPS_AT_SCRIPT_END_SINCE,
 	exampleIds,
 	isChrIntegrationEnabled,
+	PRINT_ORDER_BY_SINCE,
 	readEnv,
 	recordIntegrationEvidence,
 	routerOsAtLeast,
@@ -1156,6 +1157,172 @@ describeFast("a script that fails after printing (R5 to R7, #743)", () => {
 			}
 		} finally {
 			await started.chr.destroy();
+		}
+	}, 240_000);
+});
+
+// cspell:ignore retu
+describeFast("a script that stops without a location (R8, #756)", () => {
+	test("a script that stops early fails, and printed error text does not", async () => {
+		const started = await startIntegrationChr({}, { reuse: true });
+		const { chr } = started;
+		const auth = splitQuickChrAuth(
+			readEnv(started.env, "QUICKCHR_AUTH") ?? "admin:",
+		);
+		const login = {
+			username: auth.username,
+			password: auth.password,
+			yes: true,
+		};
+		const targets = {
+			"rest-api": { targetInput: chr.restUrl },
+			"native-api": { targetInput: "127.0.0.1", port: chr.ports.api },
+		};
+		try {
+			const saved = await executeEnvelope({
+				...login,
+				...targets["rest-api"],
+				via: "rest-api",
+				command: '/system/script/add name=i756 source=":put stored; :return 5"',
+			});
+			expectExecuteSuccess(saved, "rest-api");
+			const job = await executeEnvelope({
+				...login,
+				...targets["rest-api"],
+				via: "rest-api",
+				command:
+					'/system/script/add name=i756-job source=":put [:execute {:error boom} as-string]"; :global i756job do={:put [:execute {:error boom} as-string]}',
+			});
+			expectExecuteSuccess(job, "rest-api");
+			for (const via of ["rest-api", "native-api"] as const) {
+				const run = async (command: string) => {
+					const envelope = await executeEnvelope({
+						...login,
+						...targets[via],
+						via,
+						command,
+					});
+					expect(JSON.stringify(envelope)).not.toContain("centrs-end-");
+					return envelope;
+				};
+				for (const [index, [failing, text]] of (
+					[
+						[
+							"/queue/simple/add name=i756 target=zz",
+							"invalid value for argument target:",
+						],
+						[
+							"/snmp/community/add name=i756 addresses=zz",
+							"invalid value for argument address:",
+						],
+						[":local a 5; :set ($a->1) 5", "cannot make shallow copy"],
+						[':put ":return 5"; :put (1 / 0)', "division by zero"],
+						[':put "\\$[:return 5]"; :put (1 / 0)', "division by zero"],
+						[':put "return $[:len abc]"; :put (1 / 0)', "division by zero"],
+						[":put a; /quit", "interrupted"],
+						...(routerOsAtLeast(chr.state.version, PRINT_ORDER_BY_SINCE)
+							? ([
+									[
+										"/interface/print order-by=a,b,c,d",
+										"ambiguous value of value-name",
+									],
+								] as const)
+							: []),
+					] as const
+				).entries()) {
+					const list = `i756-${via}-${index}`;
+					const envelope = await run(
+						`/ip/firewall/address-list/add list=${list} address=192.0.2.9; ${failing}`,
+					);
+					const failed = expectExecuteFailure(
+						envelope,
+						via,
+						"routeros/command-failed",
+					);
+					expect(failed.error.context?.["detail"], failing).toContain(text);
+					expect(failed.error.context?.["partialRunPossible"]).toBe(true);
+					expect(envelope.warnings.map((warning) => warning.code)).toContain(
+						"transport/write-outcome-unknown",
+					);
+					// The statement before the failing one ran, once.
+					const rows = (await chr.rest(
+						`/ip/firewall/address-list?list=${list}`,
+					)) as unknown[];
+					expect(rows).toHaveLength(1);
+				}
+				// A job that fails, in a script that runs to its end.
+				const list = `i756-${via}-job`;
+				for (const failing of [
+					`:local out [:execute {:error boom} as-string]; /ip/firewall/address-list/add list=${list} address=192.0.2.9; :put $out`,
+					":put a; /system/script/run i756-job",
+					':local f [:parse ":put [:execute {:error boom} as-string]"]; $f',
+					":global i756job; $i756job",
+					// Called before the script defines it again, the same way.
+					':put "$[:global i756job; $i756job]"; :global i756job do={:put [:execute {:error boom} as-string]}',
+					// Sent without the marker.
+					`:put [:execute {:error boom} as-string] \\\n# end`,
+					// Another router's error, here the CHR's own REST service.
+					`:local r [/tool/fetch url="http://127.0.0.1/rest/execute" http-method=post user=${auth.username} password="${auth.password}" http-header-field="Content-Type:application/json" http-data="{\\"script\\":\\":error boom\\",\\"as-string\\":\\"\\"}" output=user as-value]; :put ([:deserialize from=json value=($r->"data")]->"ret")`,
+				]) {
+					const envelope = await run(failing);
+					const failed = expectExecuteFailure(
+						envelope,
+						via,
+						"routeros/command-failed",
+					);
+					expect(failed.error.context?.["detail"], failing).toContain("boom");
+					expect(
+						failed.error.context?.["partialRunPossible"],
+						failing,
+					).toBeUndefined();
+					expect(envelope.warnings, failing).toEqual([]);
+				}
+				expect(
+					(await chr.rest(
+						`/ip/firewall/address-list?list=${list}`,
+					)) as unknown[],
+				).toHaveLength(1);
+				for (const [command, ret] of [
+					[':put "division by zero"', "division by zero"],
+					[":onerror e in={:error boom} do={:put $e}", "boom (:error; line 1)"],
+					[':put ""', ""],
+					[':put "a\\n\\n"', "a"],
+					[":put *1A", "*1A"],
+					// Trailing tabs go, as RouterOS does it, and spaces stay.
+					[':put "a\\tb\\t"', "a\tb"],
+					[':put "a\\t "', "a\t "],
+					[":put a \\\n", "a"],
+					[":put a; # end", "a"],
+					[":put a \\\n# note", "a"],
+					[":put before; :return 5", "before\r\n5"],
+					[":put before; :retu 5", "before\r\n5"],
+					[":put before; /system/script/run i756", "before\r\nstored\r\n5"],
+					[":put [:execute {:put a} as-string]", "a"],
+					// RouterOS takes 65,464 bytes here, so there is no room for more.
+					[`:local body "${"a".repeat(65_431)}"; :put [:len $body]`, "65431"],
+					["/system\\ script run i756", "stored\r\n5"],
+					[':return "interrupted"; /quit', "interrupted"],
+					[':if (false) do={/quit}; :return "interrupted"', "interrupted"],
+				] as const) {
+					const ok = expectExecuteSuccess(await run(command), via);
+					expect(ok.data, command).toEqual({
+						ret,
+						...(ret === "*1A" ? { ".id": ret } : {}),
+					});
+				}
+				await recordIntegrationEvidence({
+					quickChrName: chr.name,
+					routerosVersion: chr.state.version,
+					requestedChannel: started.requestedChannel,
+					requestedVersion: started.requestedVersion,
+					suite: "a script that stops without a location",
+					command: "execute",
+					protocol: via,
+					exampleIds: ["R8"],
+				});
+			}
+		} finally {
+			await chr.destroy();
 		}
 	}, 240_000);
 });

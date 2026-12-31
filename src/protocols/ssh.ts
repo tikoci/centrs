@@ -14,7 +14,15 @@
  * See `commands/execute/README.md` (ssh) and `commands/terminal/README.md`.
  */
 
-import { mapRouterOsResultError } from "../core/routeros-errors.ts";
+import {
+	lastRouterOsText,
+	mapRouterOsResultError,
+} from "../core/routeros-errors.ts";
+import {
+	dropCutMarker,
+	endMarkerStatement,
+	readScriptEnd,
+} from "../core/script-end.ts";
 import { CentrsError } from "../errors.ts";
 import {
 	countExecutableStatements,
@@ -409,6 +417,11 @@ export interface SshExecOptions {
 	 * failure: the adapter's `ProtocolSendOptions.onSent` contract (#448).
 	 */
 	onSent?: () => void;
+	/**
+	 * Print this as a last statement. The command failed unless its output ends
+	 * with it, and it is taken out of the output (`../core/script-end.ts`).
+	 */
+	endMarker?: string;
 }
 
 export interface SshExecClientConfig extends SshConnectionConfig {
@@ -457,18 +470,24 @@ export class SshExecClient {
 	 * Run one command; returns cleaned stdout. Throws on a connect/auth failure,
 	 * on a timeout (keeping any output captured before it, #592), and when
 	 * RouterOS ends the command with a nonzero exit (#576) or, for the requested
-	 * command, with an error and exit 0 (#741).
+	 * command, with an error and exit 0 (#741) or before its end marker (#756).
 	 */
 	async exec(command: string, options: SshExecOptions = {}): Promise<string> {
-		const ran = await this.run(this.argv(command), this.config.timeoutMs);
+		const { endMarker } = options;
+		// CR, the line break `encodeSshScript` sends.
+		const sent =
+			endMarker === undefined
+				? command
+				: `${command}\r${endMarkerStatement(endMarker)}`;
+		const ran = await this.run(this.argv(sent), this.config.timeoutMs);
 		const { authenticated, stderr } = readExecStderr(ran.stderr);
-		const result = { ...ran, stderr };
+		const { text: stdout, reachedEnd } = readScriptEnd(ran.stdout, endMarker);
+		const result = { ...ran, stdout, stderr };
 		// Evidence from this invocation that it reached RouterOS: OpenSSH
 		// logged the login, RouterOS printed something, or it exited 0.
+		const printed = ran.stdout.trim() !== "";
 		const reached =
-			authenticated ||
-			result.stdout.trim() !== "" ||
-			(!result.timedOut && result.exitCode === 0);
+			authenticated || printed || (!result.timedOut && result.exitCode === 0);
 		if (reached) options.onSent?.();
 		const connect = (): CentrsError =>
 			mapSshConnectError(result.stderr, result.exitCode, {
@@ -476,14 +495,17 @@ export class SshExecClient {
 				port: this.config.port,
 				op: "execute",
 				sshKeySelected: Boolean(this.config.sshKey),
-				loggedIn: authenticated || result.stdout.trim() !== "",
+				loggedIn: authenticated || printed,
 			});
 		if (result.timedOut) {
 			if (reached) {
 				// Only the requested command (the call that tracks dispatch) may
 				// still be running; a check before it was all that ran.
 				throw options.onSent
-					? this.timeoutError(result)
+					? this.timeoutError({
+							...result,
+							stdout: endMarker ? dropCutMarker(stdout, endMarker) : stdout,
+						})
 					: this.checkTimeoutError(result);
 			}
 			// No sign the session reached RouterOS. OpenSSH's own connect
@@ -508,9 +530,11 @@ export class SshExecClient {
 			throw this.remoteExitError(command, result);
 		}
 		// Only the requested command: the `:parse` gate reads its own output.
-		if (options.onSent && endsWithRouterOsError(result.stdout)) {
-			throw this.remoteExitError(command, result);
-		}
+		const failed =
+			reachedEnd === undefined
+				? options.onSent !== undefined && endsWithRouterOsError(stdout)
+				: !reachedEnd;
+		if (failed) throw this.remoteExitError(command, result);
 		return cleanConsoleOutput(result.stdout);
 	}
 
@@ -632,11 +656,18 @@ export class SshExecClient {
 			result.exitCode === 0
 				? "RouterOS stopped the SSH command with an error, but sent exit 0"
 				: `RouterOS ended the SSH command with exit ${result.exitCode}`;
+		const last = lastRouterOsText(output);
+		// Without the bare LF of an error line, the last line may be ordinary
+		// output: a script that crashes the console prints no error (#756).
+		const summary =
+			result.exitCode === 0 && !endsWithRouterOsError(result.stdout)
+				? `RouterOS stopped the SSH command before its end, but sent exit 0${last ? `. The last text it printed: ${last}` : " and printed nothing."}`
+				: output
+					? `${ended}: ${last}`
+					: `${ended} and printed no diagnostic.`;
 		return new CentrsError({
 			code: "routeros/command-failed",
-			summary: output
-				? `${ended}: ${output.split("\n").at(-1)}`
-				: `${ended} and printed no diagnostic.`,
+			summary,
 			remediation: `The command reached the router and RouterOS refused it; its output is in \`context.output\`.${lineNote}`,
 			context,
 			causeData: output || stderr || `exit ${result.exitCode}`,

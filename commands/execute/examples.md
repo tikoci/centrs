@@ -460,6 +460,21 @@ running: its summary says the connection or login may not have completed, and
 `transport/write-outcome-unknown` warning. A `:parse` check that logged in and
 then ran out of budget says the command was not sent (`commandSent: false`).
 
+### S8. A script that stops early fails, whatever its exit status (#756)
+
+```bash
+centrs execute 127.0.0.1 ':put before; :global f do={ :global f; [$f] }; $f' --via ssh --port $SSH_PORT --username $U --ssh-key $KEY --insecure --yes --json
+```
+
+The function calls itself until the console crashes. Before 7.26, RouterOS then
+returns `before` with exit 0 and no error. Envelope: `ok: false`,
+`error.code=routeros/command-failed`, `error.context.output: "before"` and
+`partialRunPossible: true`. On 7.26rc4 the session hangs and ends as
+`transport/timeout`.
+
+A caught error that the script prints last is `ok: true`, and so is a command
+that restarts the router (`:put a; /system/reboot`).
+
 ## Offline gate (stage 1)
 
 Validation runs offline before it runs on the device
@@ -824,6 +839,28 @@ Envelope: `ok: true`, although the output ends with
 location it returns.
 
 `test/integration/execute.test.ts` runs R5 to R7 on both transports.
+
+### R8. A script that stops without a location is a failure (#756)
+
+```bash
+centrs execute $R '/ip/firewall/address-list/add list=p address=192.0.2.9; /queue/simple/add name=q target=zz' --via rest-api --username $U --password $P --yes --json
+```
+
+RouterOS adds the address, refuses the queue, and gives no location:
+`invalid value for argument target:` and indented lines. Envelope: `ok: false`,
+`error.code=routeros/command-failed`, exit `1`, with that text in
+`error.context.detail`, `partialRunPossible: true`, and the
+`transport/write-outcome-unknown` warning. The same goes when one of these
+takes the place of the queue command, after the address: `:local a 5; :set ($a->1) 5`,
+`/snmp/community/add name=c addresses=zz`, `:put ":return 5"; :put (1 / 0)`,
+`:put "\$[:return 5]"; :put (1 / 0)`, `/quit`, and from 7.24
+`/interface/print order-by=a,b,c,d`.
+
+These stay `ok: true`, with the output RouterOS gives: `:put "division by zero"`,
+a caught error printed last (`:onerror e in={:error boom} do={:put $e}`),
+`:put ""`, `:put before; :return 5`, and a script that ends in `\` and a line break,
+with or without a comment after it. `test/integration/execute.test.ts` runs R8 on
+both transports. See the [README](README.md) for how `execute` tells.
 
 ## Target selection (fan-out)
 

@@ -12,6 +12,10 @@ whether the write happened.
 - A multi-statement `execute` or `api /execute` script refused with
   `routeros/permission-denied`: statements before the refused one may already
   have run (#549). A single refused statement did not run and warns nothing.
+- A multi-statement `execute` write that stopped at an error over `rest-api`,
+  `native-api` or `ssh`: statements before the error may have run (#756). A
+  script that RouterOS refused to parse did not run. With `--validate=false`
+  over `ssh`, it still gets this warning.
 
 centrs never retries a write that it has sent, in single-target or fan-out
 mode, because replaying an `add`, a script run or a counter change would apply

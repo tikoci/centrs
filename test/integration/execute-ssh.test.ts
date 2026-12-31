@@ -11,7 +11,7 @@
  * mints an ed25519 keypair, imports the public half to the CHR user, and uses key
  * auth (`--insecure` accepts the ephemeral host key). Grounded on CHR 7.23.1; REST
  * is the source of truth for the cross-checks. Maps `commands/execute/examples.md`
- * (S1–S4, S6–S7).
+ * (S1–S4, S6–S8).
  */
 
 import { describe, expect, test } from "bun:test";
@@ -474,7 +474,67 @@ describeFast("execute over ssh (per-command ssh host)", () => {
 				proxy.close();
 			}
 
+			// Read here: the console crash below can also end REST's session.
 			const res = asRecord(await chr.rest("/system/resource"));
+
+			// S8 — the end marker (#756): text that looks like an error is output
+			// when the script ran to its end, and a script that stops early fails.
+			for (const [command, ret] of [
+				[":onerror e in={:error boom} do={:put $e}", "boom (:error; line 1)"],
+				[':put ""', ""],
+				[":put a; # end", "a"],
+				[":put a \\\n# note", "a"],
+				[':put "a\\n"', "a"],
+				// The longest command RouterOS takes over SSH.
+				[`:local body "${"a".repeat(65_477)}"; :put [:len $body]`, "65477"],
+			] as const) {
+				const ran = await executeEnvelope({ ...base, command, yes: true });
+				expect(ran.ok && ran.data, command).toEqual({ ret });
+			}
+			// A stored function's job fails, and the script goes on to its end. It
+			// is sent without the marker, so the failure does not say what ran.
+			for (const [command, ok] of [
+				[
+					":global i756job do={:return [:execute {:error boom} as-string]}",
+					true,
+				],
+				[
+					":global i756job; :local out [$i756job]; /system/note/set note=i756; :put $out",
+					false,
+				],
+			] as const) {
+				const ran = await executeEnvelope({ ...base, command, yes: true });
+				expect(ran.ok, command).toBe(ok);
+				expect(ran.warnings, command).toEqual([]);
+				if (ran.ok) continue;
+				expect(ran.error.code).toBe("routeros/command-failed");
+				expect(ran.error.context?.["partialRunPossible"]).toBeUndefined();
+			}
+			if (!routerOsAtLeast(version, SSH_FAILED_EXIT_STATUS_SINCE)) {
+				// A function that calls itself crashes the console, which prints no
+				// error and exits 0. On 7.26rc4 the session hangs instead.
+				const crashed = await executeEnvelope({
+					...base,
+					command:
+						":put before; :global i756 do={ :global i756; [$i756] }; $i756",
+					yes: true,
+				});
+				expect(crashed.ok).toBe(false);
+				if (crashed.ok) return;
+				expect(crashed.error.code).toBe("routeros/command-failed");
+				expect(crashed.error.context).toMatchObject({
+					output: "before",
+					partialRunPossible: true,
+				});
+			}
+
+			// Last, because it ends the router: a restart is still a success.
+			const reboot = await executeEnvelope({
+				...base,
+				command: ":put a; /system/reboot",
+				yes: true,
+			});
+			expect(reboot.ok && reboot.data).toEqual({ ret: "a" });
 			await recordIntegrationEvidence({
 				suite: "execute over ssh (per-command ssh host)",
 				command: "execute",
@@ -484,7 +544,7 @@ describeFast("execute over ssh (per-command ssh host)", () => {
 				quickChrName: chr.name,
 				requestedChannel: started.requestedChannel,
 				requestedVersion: started.requestedVersion,
-				exampleIds: [1, 2, 3, 4, "S6", "S7"],
+				exampleIds: [1, 2, 3, 4, "S6", "S7", "S8"],
 			});
 		} finally {
 			await chr.destroy();

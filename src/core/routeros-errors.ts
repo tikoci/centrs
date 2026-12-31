@@ -66,6 +66,8 @@ export interface MapRouterOsErrorOptions {
 	context?: Record<string, unknown>;
 	/** The script that returned the text; one that reads the log may end like a failure. */
 	script?: string;
+	/** Whether that script is known to have run to its end (#756). */
+	scriptEnded?: boolean;
 }
 
 /** What a rule's `build` step contributes to the resulting error. */
@@ -337,6 +339,18 @@ export const routerOsErrorRules: readonly RouterOsErrorRule[] = [
 		},
 	},
 	{
+		// `/system/backup/load` names a missing file, not a path (CHR 7.20.8).
+		code: "routeros/command-failed",
+		description: "RouterOS could not find a file the command named.",
+		test: /^\s*file not found\b/i,
+		build: (_match, raw) => ({
+			summary: `RouterOS command failed: ${raw.trim()}`,
+			remediation:
+				"Check the file name against `/file/print`, then run the command again.",
+			context: { failure: raw.trim() },
+		}),
+	},
+	{
 		// Bare path-shaped `<path> not found` (no `failure:` prefix). Placed AFTER
 		// `routeros/command-failed` so a `failure: <object> not found` command
 		// rejection is classified as a command failure, not a path mismatch.
@@ -539,6 +553,52 @@ function scriptFailureRule({
 	);
 }
 
+/**
+ * The last message in a script's output, on one line. Some errors continue in
+ * indented lines under the first, and a failed `/system/backup/save` or `load`
+ * with a statement after it prints `interrupted` under its `Failed to …`
+ * message (CHR 7.20.8).
+ */
+export function lastRouterOsText(output: string): string {
+	const lines = output.trimEnd().split(/\r?\n/);
+	let from = lines.length - 1;
+	if (
+		lines[from] === "interrupted" &&
+		/^Failed to (?:save|restore) system configuration/.test(
+			lines[from - 1] ?? "",
+		)
+	) {
+		from--;
+	}
+	while (from > 0 && /^\s/.test(lines[from] ?? "")) from--;
+	return lines
+		.slice(from)
+		.map((line) => line.trim())
+		.join(" ");
+}
+
+/**
+ * A script RouterOS stopped before its end marker, with text that matches no
+ * known error (#756). RouterOS prints the error last, but a crashed console
+ * prints none, so the text can be ordinary output.
+ */
+export function mapRouterOsEarlyStop(
+	raw: string,
+	opts: MapRouterOsErrorOptions = {},
+): CentrsError {
+	const last = lastRouterOsText(raw);
+	return new CentrsError({
+		code: "routeros/command-failed",
+		summary: last
+			? `RouterOS stopped the script before its end. The last text it returned: ${last}`
+			: "RouterOS stopped the script before its end and returned no text.",
+		remediation:
+			"RouterOS stops a script at its first error, so the statements before that one have already run, and the ones after it have not. Check the router's state, then fix the failing statement.",
+		context: { detail: raw, ...opts.context },
+		causeData: raw,
+	});
+}
+
 /** A script stopped with a message no rule classifies. */
 function scriptStoppedError(
 	raw: string,
@@ -551,8 +611,9 @@ function scriptStoppedError(
 		summary: failure
 			? `RouterOS command failed: ${failure}`
 			: `RouterOS stopped the script with an error that has no message: \`${last}\`.`,
-		remediation:
-			"RouterOS stopped the script at this error, so the statements before it have already run. Check their effect, then fix the failing statement.",
+		remediation: opts.scriptEnded
+			? "The script itself ran to its end. The error is in the output of a command that it ran, such as an `:execute` job or a stored script. Fix that command."
+			: "RouterOS stopped the script at this error, so the statements before it have already run. Check their effect, then fix the failing statement.",
 		context: { detail: raw, failure, ...opts.context },
 		causeData: raw,
 	});

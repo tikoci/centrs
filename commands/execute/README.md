@@ -106,20 +106,64 @@ selection**, examples F1–F5). `romon` and `winbox-terminal` remain
   mappings in `src/core/routeros-errors.ts`, uses anchored result shapes so
   ordinary output containing error-like prose remains output, and preserves a
   passed validation history while failing the overall envelope.
-- **A script that fails after printing output (#743).** On `rest-api` and
-  `native-api` the only sign of it is how the returned text ends: the message
-  and the command that failed, such as `boom (:error; line 1)` or `… (/ip/address/add
-  (interface); line 1)`. `execute` and `api` on `/execute` report text that ends
-  that way as `ok: false`, with all of it in `context.detail`. A script that
-  prints such text last itself looks the same, so it is reported as failed too:
-  `:onerror e in={…} do={:put $e}`, or a log message read with `:put`. Print
-  something else last to mark success. A command that ends with `/log/print` stays
-  a success when its last line is a log entry about a failed script. A stored
-  script that prints the log is not recognized. `/import verbose=yes` gives no
-  location, so there `Script Error:` after its `#line N` echo is the sign, and a
-  file that prints those words last is reported as failed. An `:error` message
-  with a `#line N` line of its own is not recognized there. SSH has a better signal; see
-  [SSH exit status](#ssh-exit-status).
+- **How `execute` knows that a script failed (#756).** Many RouterOS errors look
+  like ordinary output, so `execute` adds a last statement that prints a random
+  marker, over `rest-api`, `native-api` and `ssh`. RouterOS stops a script at
+  its first uncaught error, so the marker shows that the script ran to its end.
+  - **Marker printed: success**, whatever the text says. A caught error that the
+    script prints last is output. The exception is a script that may return
+    another command's output: with `:execute`, `/system/ssh-exec`, `/tool/fetch`
+    or `run-script`, itself or in stored code, `:parse`d code or a function from a
+    global it does not define. If that command fails, its error is only text to
+    the script, so text that matches a known error is still a failure (#743). It
+    has no `partialRunPossible`, because the script itself ran to its end.
+  - **Marker missing: failure.** Text that matches a known error keeps that
+    error's code, and anything else is `routeros/command-failed`. All of the
+    output is in `context.detail` (`context.output` over SSH). A script with
+    several statements also gets `context.partialRunPossible`, and a write the
+    `transport/write-outcome-unknown` warning; a loop whose only statement is
+    refused with `routeros/permission-denied` gets neither on `rest-api` and
+    `native-api`. `/quit` skips the marker too and prints `interrupted`, so it is
+    a failure.
+  - With `--validate=false`, RouterOS can refuse the whole script before any of it
+    runs. On `rest-api` and `native-api`, a reply that is only an error with
+    `(line N column M)` is read that way, without `partialRunPossible` or the
+    warning, unless the script runs stored or `:parse`d code, which can return the
+    same text later. SSH does not make this distinction, so it still warns.
+  - The marker is taken out of all output, errors and size limits, along with the
+    line breaks before it. If a timeout cuts it, a piece can stay in
+    `partialOutput`: `centrs` or less, or one that is not on a line of its own.
+    Validation and error positions use the command as written, and
+    `meta.operation.request.command` shows it that way.
+- **When the marker cannot decide (#756).** In these cases the older rules apply.
+  SSH has [its own](#ssh-exit-status); on `rest-api` and `native-api`, text that
+  matches a known error, or ends with the command that failed, such as
+  `boom (:error; line 1)`, is a failure (#743), and any other text is a success.
+  - A script on `rest-api` or `native-api` that uses `:return`, `/import` or
+    `/system/script/run`. `:put a; :return 5` skips the marker and is a success.
+    An error without a location in a stored or imported script is therefore
+    missed, and so is a `:return` without a value on 7.20.8. So is a `/quit` in a
+    script like this, because `:return "interrupted"` gives the same reply. Over
+    SSH a top-level `:return` is a failure ([SSH exit status](#ssh-exit-status)).
+  - A script that is sent without the marker: one longer than 60,000 bytes (as
+    JSON), because RouterOS refuses requests over 64 KiB; one that ends in `\` and
+    a line break, or continues into a comment at its end; one with an unbalanced
+    quote or bracket (only with `--validate=false`); and, over SSH, one that runs
+    stored code (`/import`, `/system/script/run`), code from `:parse`, a function
+    when it also reads a global that it does not define (`:global f; $f`), or a
+    command that restarts the router (`reboot`, `shutdown`, `reset-configuration`,
+    `install`, `downgrade`, `apply-changes`). A restart is a success over SSH, but
+    with a statement after it RouterOS prints `interrupted`.
+  - These commands are found by name, in any spelling or abbreviation and wherever
+    they appear outside strings and comments (and, more than 64 substitutions
+    deep, inside strings too). An argument that looks like one, such as `:log info
+    reboot`, therefore counts; quote it (`:log info "reboot"`) to keep the marker.
+  - `/import verbose=yes` gives no location, so on `rest-api` and `native-api`
+    `Script Error:` after its `#line N` echo is the sign. An `:error` message with
+    a `#line N` line of its own is missed.
+  - `mac-telnet` has no marker yet, and `api` on `/execute` sends the caller's
+    script as written.
+  - Starting a background job with `:execute` is a success once the job starts.
 - Output is *string*-shaped for script-mode; richer parsing is a future
   concern. The envelope must still distinguish RouterOS errors from successful
   runs (a 200 with a RouterOS error string is still an error — see
@@ -308,20 +352,24 @@ no-PTY/clean-output grounding.
 Before 7.26beta3, RouterOS sometimes sends exit 0 for a script that failed
 (#741). It happens when the script is the first to use some menus since boot,
 such as `/radius`, `/file` or `/tool/netwatch`, or uses them again after about
-25 seconds idle. The 7.26beta3 changelog lists the fix; 7.25.3 and 7.24.8 do not
-have it.
+25 seconds idle. A busy CPU causes it too: on CHR 7.20.8, 7.24.8 and 7.25.3, all
+30 failures tried under load had exit 0, and none of 30 when idle. The 7.26beta3
+changelog lists the fix; 7.25.3 and 7.24.8 do not have it.
 
-So `execute` does not rely on the exit status alone. RouterOS ends its closing
-error line with a bare LF and everything a script prints with CRLF (CHR 7.21.4,
-7.24.8, 7.25.3 and 7.26rc4). Output that ends with a bare LF means the command
-failed: the envelope is the same as with exit 1, with `context.exitCode: 0`. A
-top-level `:return <value>` counts as a failure too, because RouterOS ends it
-with exit 1.
+So `execute` does not rely on the exit status alone. With exit 0, output without
+the end marker (#756) means that the command failed. The envelope is the same as with exit
+1, with `context.exitCode: 0`. That includes a script that crashes the console,
+which prints no error at all before 7.26 (on 7.26rc4 it hangs until
+`--timeout`), and a failed `/system/backup/save` or `load` on 7.20.8.
 
-With exit 0 and a CRLF ending, `execute` still matches the text against known
-RouterOS errors, as on the other transports. So a script that catches an error
-and prints it last can be reported as failed, for example `no such item
-(/system/script/run; line 1)`.
+A command sent without the marker is judged by how its output ends. RouterOS
+ends its closing error line with a bare LF and everything a script prints with
+CRLF (CHR 7.21.4, 7.24.8, 7.25.3 and 7.26rc4), so a bare LF is a failure. With a
+CRLF ending, `execute` still matches the text against known RouterOS errors, so
+a stored script that prints a caught error last can be reported as failed.
+
+A top-level `:return <value>` counts as a failure over SSH, because RouterOS ends
+it with exit 1.
 
 `ssh-key` stores a private key **path**, never private key material. The resolved
 path may appear in `meta.settings.sshKey` with its source, so an issue report
@@ -384,7 +432,8 @@ scopes (`:if … do={…}`) and command substitutions (`[…]`) count; stored bo
 (`source={…}`, `:global f do={…}`) do not, and a `/menu { … }` prefix is
 navigation, not a statement. A single refused statement did not
 run and stays silent, including one fed by a lone substitution
-(`remove [find …]`) or wrapped in a menu block.
+(`remove [find …]`) or wrapped in a menu block. A refused loop body did not run
+either, but over SSH it still carries the warning.
 
 ## CMR clients through their controller (`--cmr`)
 
