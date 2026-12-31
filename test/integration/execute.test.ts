@@ -1211,7 +1211,7 @@ describeFast("a script that stops without a location (R8, #756)", () => {
 						[':put ":return 5"; :put (1 / 0)', "division by zero"],
 						[':put "\\$[:return 5]"; :put (1 / 0)', "division by zero"],
 						[':put "return $[:len abc]"; :put (1 / 0)', "division by zero"],
-						[":if (false) do={:return 5}; /quit", "interrupted"],
+						[":put a; /quit", "interrupted"],
 						...(routerOsAtLeast(chr.state.version, PRINT_ORDER_BY_SINCE)
 							? ([
 									[

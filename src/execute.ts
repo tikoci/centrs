@@ -1488,7 +1488,7 @@ function routerOsFailureFromResult(
 				: undefined;
 		if (known || result.reachedEnd === undefined) return known;
 		const text = result.ret ?? "";
-		return mayHaveReturned(script, text)
+		return mayHaveReturned(script)
 			? undefined
 			: mapRouterOsEarlyStop(text, { context });
 	};

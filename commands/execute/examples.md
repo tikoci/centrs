@@ -853,7 +853,7 @@ RouterOS adds the address, refuses the queue, and gives no location:
 `transport/write-outcome-unknown` warning. The same goes for
 `/snmp/community/add name=c addresses=zz`, `:local a 5; :set ($a->1) 5`,
 `:put ":return 5"; :put (1 / 0)`, `:put "\$[:return 5]"; :put (1 / 0)` and
-`:if (false) do={:return 5}; /quit`, and from 7.24
+`/quit`, and from 7.24
 `/interface/print order-by=a,b,c,d`.
 
 These stay `ok: true`, with the output RouterOS gives: `:put "division by zero"`,

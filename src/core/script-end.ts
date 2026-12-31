@@ -56,27 +56,27 @@ export function endMarkerFor(
 		return undefined;
 	}
 	if (via === "ssh") {
-		const restarts = hasWord(wordsIn(scriptCode(script)), RESTARTS);
-		if (restarts || runsOtherCode(script)) return undefined;
+		const words = wordsIn(scriptCode(script));
+		if (
+			hasWord(words, RESTARTS) ||
+			(hasWord(words, PACKAGE) && hasWord(words, PACKAGE_RESTARTS)) ||
+			runsOtherCode(script)
+		) {
+			return undefined;
+		}
 	}
 	return newEndMarker();
 }
 
 /**
- * Whether `script` may have ended early without failing, when it returned
- * `text` without its marker. `:put a; :return 5` returns `a` and `5`, and a
- * stored script that ends in `:return` does the same. A `:return` that did not
- * run, or that ended only a function, is not told apart here.
- *
- * A `/quit` ends a script too, prints `interrupted` last, and is a failure. A
- * script that has that text itself could have returned it.
+ * Whether `script` may have ended early without failing. `:put a; :return 5`
+ * returns `a` and `5` without the marker, and a stored script that ends in
+ * `:return` does the same. A `:return` that did not run, or that ended only a
+ * function, is not told apart here.
  */
-export function mayHaveReturned(script: string, text: string): boolean {
+export function mayHaveReturned(script: string): boolean {
 	const words = wordsIn(scriptCode(script));
-	if (runsStoredCode(words)) return true;
-	if (!hasWord(words, RETURN)) return false;
-	const quit = hasWord(words, QUIT) && /(?:^|\n)interrupted\s*$/.test(text);
-	return !quit || script.includes("interrupted");
+	return hasWord(words, RETURN) || runsStoredCode(words);
 }
 
 export interface ScriptEnd {
@@ -133,18 +133,25 @@ function trimLineBreaks(text: string): string {
 type CommandName = readonly [name: string, shortest: number];
 
 const RETURN: readonly CommandName[] = [["return", 3]];
-const QUIT: readonly CommandName[] = [["quit", 2]];
 const IMPORT: readonly CommandName[] = [["import", 2]];
-const PARSE: readonly CommandName[] = [["parse", 2]];
+/** `:parse`, and `/system/script/environment`, which holds every global. */
+const OTHER_CODE: readonly CommandName[] = [
+	["parse", 2],
+	["environment", 2],
+];
 const SCRIPT: readonly CommandName[] = [["script", 3]];
 const RUN: readonly CommandName[] = [["run", 2]];
 const RESTARTS: readonly CommandName[] = [
 	["reboot", 3],
 	["shutdown", 2],
 	["reset-configuration", 4],
-	["install", 3],
-	["downgrade", 3],
-	["apply-changes", 3],
+];
+const PACKAGE: readonly CommandName[] = [["package", 2]];
+/** In `/system/package`, where `a` is enough for `apply-changes`. */
+const PACKAGE_RESTARTS: readonly CommandName[] = [
+	["install", 1],
+	["downgrade", 1],
+	["apply-changes", 1],
 ];
 
 // cspell:ignore retu glo
@@ -193,70 +200,49 @@ function runsStoredCode(words: ReadonlySet<string>): boolean {
 }
 
 /**
- * Whether `script` may run code that is not in its own text: stored code, code
- * it builds with `:parse`, or a function that is not certainly its own.
- * `:global f; $f` runs what an earlier script stored.
+ * Whether `script` may run code that is not in its own text. That is stored
+ * code, code it builds with `:parse`, or a function in a global variable that
+ * it does not define: `:global f; $f` runs what an earlier script stored. Such
+ * a function can be copied to any other name first, so any call counts.
  */
 export function runsOtherCode(script: string): boolean {
 	const code = scriptCode(script);
 	const words = wordsIn(code);
-	if (runsStoredCode(words) || hasWord(words, PARSE)) return true;
-	const own = ownFunctions(code);
-	return [...code.matchAll(FUNCTION_CALL)].some(
-		({ 1: name, index }) =>
-			name === undefined || index < (own.get(name) ?? Number.POSITIVE_INFINITY),
+	return (
+		runsStoredCode(words) ||
+		hasWord(words, OTHER_CODE) ||
+		(FUNCTION_CALL.test(code) && readsOuterGlobal(code))
 	);
 }
 
-/** `$f`, `$"f"` or `($a->"f")` where code goes. A quoted name is not kept. */
+/** `$f`, `$"f"` or `($a->"f")` where code goes. */
 const FUNCTION_CALL =
-	/(?:^|[;{[\n]|(?<![\w-])(?:do|else|on-error|command|time)[ \t=])[^\S\n]*(?:\$(?:([\w-]+)|"")|\()/gi;
-/** A variable declared or set, and what follows its name. */
-const ASSIGNMENT =
-	/(?<![\w$=-])(glo[a-z]*|loc[a-z]*|set)[^\S\n]+([\w-]+|"")[^\S\n]*(do[^\S\n]*(?:=[^\S\n]*)?\{|[;}\]\n]|$)?/gi;
+	/(?:^|[;{[\n]|(?<![\w-])(?:do|else|on-error|command|time|onerror[^\S\n]+[\w-]+[^\S\n]+in)[ \t=])[^\S\n]*[$(]/i;
+/** `:global f`, then `do={` or the end of the statement if either follows. */
+const GLOBAL =
+	/(?<![\w$=-])gl[a-z]*[^\S\n]+([\w-]+|"")[^\S\n]*(do[^\S\n]*(?:=[^\S\n]*)?\{|[;}\]\n]|$)?/gi;
 
 /**
- * The functions that `code` certainly defines itself, each with the offset of
- * its definition: a `do={…}` outside any block, with nothing in the script that
- * could give the name another value.
+ * Whether `code` declares a global without a value, which gives it the one that
+ * is already there. Not after a `do={…}` for it outside any block.
  */
-function ownFunctions(code: string): ReadonlyMap<string, number> {
-	const own = new Map<string, number>();
-	const globals = new Set<string>();
-	const declared = new Set<string>();
-	const unsure = new Set<string>();
+function readsOuterGlobal(code: string): boolean {
+	const own = new Set<string>();
 	let depth = 0;
 	let at = 0;
-	for (const {
-		0: match,
-		1: verb = "",
-		2: name = "",
-		3: next,
-		index,
-	} of code.matchAll(ASSIGNMENT)) {
+	for (const { 1: name = "", 2: next, index } of code.matchAll(GLOBAL)) {
+		if (next === undefined) continue;
+		if (!/^do/i.test(next)) {
+			if (!own.has(name)) return true;
+			continue;
+		}
 		for (; at < index; at++) {
 			if ("{[(".includes(code[at] ?? "")) depth++;
 			else if ("}])".includes(code[at] ?? "")) depth--;
 		}
-		const isGlobal = /^g/i.test(verb);
-		if (/^do/i.test(next ?? "")) {
-			if (depth === 0 && !own.has(name)) {
-				own.set(name, index + match.length);
-				if (isGlobal) globals.add(name);
-			}
-		} else if (isGlobal && next !== undefined) declared.add(name);
-		else unsure.add(name);
+		if (depth === 0 && name !== '""') own.add(name);
 	}
-	for (const name of own.keys()) {
-		if (
-			unsure.has(name) ||
-			unsure.has('""') ||
-			(declared.has(name) && !globals.has(name))
-		) {
-			own.delete(name);
-		}
-	}
-	return own;
+	return false;
 }
 
 /** Substitutions nested deeper than this are kept whole, strings included. */

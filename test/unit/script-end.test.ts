@@ -42,6 +42,9 @@ describe("endMarkerFor (#756)", () => {
 		"/system/script/add name=x policy=read,reboot comment=reboot",
 		"/ip address add comment=x\n:local f do={:return 1}; :put [$f]",
 		":global f do={:put 1}; :global f; $f",
+		":global address; /ip/address/add address=$address",
+		":local f do={:put 1}; :foreach i in={1;2} do={$f}",
+		"/app/print",
 		"# c:\\",
 		":put a\n# c:\\",
 		':put "run \\$[/system reboot]"',
@@ -99,6 +102,12 @@ describe("endMarkerFor (#756)", () => {
 		":global g; :global f do={:put 1}; :set f $g; $f",
 		":global g; :global f do={:put 1}; :global f $g; $f",
 		":global f; :if (true) do=$f",
+		":global g; :local f do={:put 1}; :set $f $g; $f",
+		":global g; :local f do={:put 1}; :foreach f in={$g} do={$f}",
+		":global g; :local h do={[$1]}; $h $g",
+		":local f do={ :global g; $g }; $f",
+		":local f [/system/script/environment/get g value]; $f",
+		":put a; /system/package/a",
 		':global a; [($a->"f")]',
 		// Not a restart, but not told apart.
 		":log info shutdown",
@@ -128,9 +137,7 @@ describe("mayHaveReturned (#756)", () => {
 		"/certificate; /import x.rsc",
 		// Not a return, but not told apart.
 		"/system/script/print; :log info run",
-	])("%j can", (script) =>
-		expect(mayHaveReturned(script, "a\r\n5")).toBe(true),
-	);
+	])("%j can", (script) => expect(mayHaveReturned(script)).toBe(true));
 
 	test.each([
 		':put ":return 5"; :put (1 / 0)',
@@ -148,22 +155,7 @@ describe("mayHaveReturned (#756)", () => {
 		"/put return",
 		"/system/script/print; :put run",
 		'/x add on-event=":return 5"',
-	])("%j cannot", (script) =>
-		expect(mayHaveReturned(script, "a\r\n5")).toBe(false),
-	);
-
-	test("a /quit does not count as a return", () => {
-		const script = ":if (false) do={:return 5}; /quit";
-		expect(mayHaveReturned(script, "a\r\ninterrupted")).toBe(false);
-		expect(mayHaveReturned(script, "a\r\n5")).toBe(true);
-		for (const returned of [
-			':return "interrupted"',
-			':return "interrupted"; /quit',
-			':if (false) do={/quit}; :return "interrupted"',
-		]) {
-			expect(mayHaveReturned(returned, "interrupted"), returned).toBe(true);
-		}
-	});
+	])("%j cannot", (script) => expect(mayHaveReturned(script)).toBe(false));
 
 	test("a long script is read in linear time", () => {
 		const start = performance.now();
@@ -181,18 +173,26 @@ describe("mayHaveReturned (#756)", () => {
 			" ",
 			"\t:",
 			":local f do ",
-			":set f ",
+			":global f;",
+			":global f do={",
+			"onerror e ",
 			"do=",
 			"{",
 			"# ",
 		]) {
 			const script = `:put 1;${piece.repeat(20_000)}`;
-			mayHaveReturned(script, "a");
+			mayHaveReturned(script);
 			endMarkerFor(script, "ssh");
 			runsOtherCode(script);
 		}
 		// One long run after a word that can start a match.
-		for (const start of [":put a;", ":local f do", "put", "$f;do"]) {
+		for (const start of [
+			":put a;",
+			":global f do",
+			"put",
+			"$f;do",
+			"onerror",
+		]) {
 			for (const long of [" ".repeat(200_000), `# ${"x".repeat(200_000)}`]) {
 				endMarkerFor(`${start} ${long}z`, "ssh");
 			}

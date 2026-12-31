@@ -139,17 +139,16 @@ selection**, examples F1–F5). `romon` and `winbox-terminal` remain
     `/system/script/run`. `:put a; :return 5` skips the marker and is a success.
     An error without a location in a stored or imported script is therefore
     missed, and so is a `:return` without a value on 7.20.8. So is a `/quit` in a
-    script that also runs stored code, or that has both a `:return` and the text
-    `interrupted`. Over SSH a
-    top-level `:return` is a failure ([SSH exit status](#ssh-exit-status)).
+    script like this, because `:return "interrupted"` gives the same reply. Over
+    SSH a top-level `:return` is a failure ([SSH exit status](#ssh-exit-status)).
   - A script that is sent without the marker: one that ends in `\` and a line
     break, or continues into a comment at its end; one with an unbalanced quote or
     bracket (only with `--validate=false`); and, over SSH, one that runs stored
-    code (`/import`, `/system/script/run`), code from `:parse`, a function that it
-    does not define itself with a `do={…}` outside any block before the call, or a command that restarts the router (`reboot`,
-    `shutdown`, `reset-configuration`, `install`, `downgrade`, `apply-changes`). A
-    restart is a success over SSH, but with a statement after it RouterOS prints
-    `interrupted`.
+    code (`/import`, `/system/script/run`), code from `:parse`, a function when it
+    also reads a global that it does not define (`:global f; $f`), or a command
+    that restarts the router (`reboot`, `shutdown`, `reset-configuration`,
+    `install`, `downgrade`, `apply-changes`). A restart is a success over SSH, but
+    with a statement after it RouterOS prints `interrupted`.
   - These commands are found by name, in any spelling or abbreviation and wherever
     they appear outside strings and comments. An argument that looks like one,
     such as `:log info reboot`, therefore counts; quote it
