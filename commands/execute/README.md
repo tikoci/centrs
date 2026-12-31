@@ -32,7 +32,9 @@ selection**, examples F1–F5). `romon` and `winbox-terminal` remain
   column M)`, examples V4 and V10) is read from the REST/native `ret` *and* the
   console output. A bare line rejects by its shape, whatever its words, and only
   when it is the whole reply, because an accepted return echoes the strings in
-  the script (#755). That check is necessary, not sufficient: value-type errors pass
+  the script (#755). A string that holds a wrapped form, such as
+  `(evl bad parameter x`, looks the same as a real one, so it is still refused.
+  That check is necessary, not sufficient: value-type errors pass
   it, and the `/console/inspect request=child` / server re-validation semantic
   checks are separate. Command-level `request=completion` is deliberately not
   used: it hangs REST and closes native API on RouterOS 7.12.2 (GH#343), while

@@ -544,6 +544,38 @@ describe("parse-oracle.json (GH#230 frozen fixtures, CHR 7.23.3)", () => {
 		}
 	});
 
+	// #755 review. The replies are CHR 7.26rc4's; the second script is one line.
+	test.each([
+		[
+			':put "bad command name wrong (line 7 column 99)"; /container print',
+			"(evl /putmessage=bad command name wrong (line 7 column 99));(<%% bad command name container (line 1 column 52) container;print)",
+			52,
+		],
+		[
+			'/container print; :put "(evl bad parameter example (line 3 column 4))"',
+			"(<%% bad command name container (line 1 column 2) container;print);(evl /putmessage=(evl bad parameter example (line 3 column 4)))",
+			2,
+		],
+	])(
+		"the rejection is read apart from printed text: %s",
+		(cli, raw, column) => {
+			try {
+				classifyParseResult(raw, cli, "rest-api");
+				throw new Error("expected classifyParseResult to throw");
+			} catch (error) {
+				expect((error as CentrsError).code).toBe("validation/package-missing");
+				expect((error as CentrsError).position).toEqual({ line: 1, column });
+				expect((error as CentrsError).context?.["detail"]).toBe(raw);
+			}
+		},
+	);
+
+	test("a reply of two lines is no bare rejection for either helper (#755)", () => {
+		const raw = "bad parameter\nfoo (line 1 column 1)";
+		expect(isParseRejection(raw)).toBe(false);
+		expect(() => classifyParseResult(raw, "/x")).not.toThrow();
+	});
+
 	for (const fx of oracle.positionFixtures) {
 		test(`parse-oracle position: ${fx.caption}`, () => {
 			expect(parseRouterOsPosition(fx.raw)).toEqual({

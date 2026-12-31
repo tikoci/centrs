@@ -897,11 +897,19 @@ export function parseScriptFor(cli: string): string {
  *      REST, native API, SSH and MAC-Telnet on CHR 7.20.8, 7.24.8, 7.25.3 and
  *      7.26rc4.
  */
-const WRAPPED_BAD_PARAMETER = /\(evl\s+bad parameter\s+(\S+)/i;
-const WRAPPED_BAD_COMMAND = /\(<%%\s*bad command name\b/i;
-const BARE_BAD_PARAMETER =
-	/^\s*bad parameter\s+(\S+)[^\r\n]*\(line \d+ column \d+\)\s*$/i;
-const BARE_DIAGNOSTIC = /^\s*[a-z][^\r\n]*\(line \d+ column \d+\)\s*$/i;
+const WRAPPED_DIAGNOSTIC =
+	/\((?:evl\s+bad parameter\s+(\S+)|<%%\s*bad command name\b)/i;
+const BARE_DIAGNOSTIC =
+	/^\s*(?:bad parameter[ \t]+(\S+)|[a-z])[^\r\n]*\(line \d+ column \d+\)\s*$/i;
+
+/**
+ * The rejection in a `:parse` return, with a bad parameter's name in group 1.
+ * With several, the first counts: a script can print the text of a wrapped one
+ * after the statement RouterOS rejected.
+ */
+function matchRejection(output: string): RegExpMatchArray | null {
+	return output.match(WRAPPED_DIAGNOSTIC) ?? output.match(BARE_DIAGNOSTIC);
+}
 
 /**
  * Whether the printed value of `:parse` carries a rejection, by the same
@@ -911,11 +919,7 @@ const BARE_DIAGNOSTIC = /^\s*[a-z][^\r\n]*\(line \d+ column \d+\)\s*$/i;
  * legacy observations (#498).
  */
 export function isParseRejection(output: string): boolean {
-	return (
-		WRAPPED_BAD_PARAMETER.test(output) ||
-		WRAPPED_BAD_COMMAND.test(output) ||
-		BARE_DIAGNOSTIC.test(output)
-	);
+	return matchRejection(output) !== null;
 }
 
 /**
@@ -940,26 +944,23 @@ export function classifyParseResult(
 	cli: string,
 	via: string = "mac-telnet",
 ): void {
-	const unknown =
-		output.match(WRAPPED_BAD_PARAMETER) ?? output.match(BARE_BAD_PARAMETER);
-	const rejected =
-		unknown ??
-		output.match(WRAPPED_BAD_COMMAND) ??
-		output.match(BARE_DIAGNOSTIC);
+	const rejected = matchRejection(output);
 	if (!rejected) return;
+	const diagnostic = output.slice(rejected.index);
+	const parameter = rejected[1];
 	// The `:parse` rejection carries RouterOS's authoritative byte offset
 	// (`… (line N column M)`); surface it as the structured `error.position`.
 	// Text in a string before the rejection can look like an offset too (GH#755).
-	const position = parseRouterOsPosition(output.slice(rejected.index));
-	if (unknown) {
+	const position = parseRouterOsPosition(diagnostic);
+	if (parameter !== undefined) {
 		throw new CentrsError({
 			code: "validation/unknown-attribute",
-			summary: `RouterOS rejected the parameter "${cleanToken(unknown[1] ?? "")}" while parsing the command.`,
+			summary: `RouterOS rejected the parameter "${cleanToken(parameter)}" while parsing the command.`,
 			remediation:
 				"Remove or rename the attribute; check it against the RouterOS path's parameters.",
 			context: {
 				command: cli,
-				parameter: cleanToken(unknown[1] ?? ""),
+				parameter: cleanToken(parameter),
 				validationSource: `:put [:parse ...] over ${via}`,
 				detail: output,
 			},
@@ -967,7 +968,7 @@ export function classifyParseResult(
 		});
 	}
 	// An absent menu reads as a syntax error; name it instead (GH#361).
-	const absent = absentMenuError(cli, output, position, via);
+	const absent = absentMenuError(cli, output, position, via, diagnostic);
 	if (absent) throw absent;
 	throw new CentrsError({
 		code: "validation/syntax",
