@@ -46,6 +46,7 @@ import { routerOsStringLiteral } from "./core/routeros-string.ts";
 import {
 	endMarkerFor,
 	mayHaveReturned,
+	runsJob,
 	runsOtherCode,
 } from "./core/script-end.ts";
 import { toYaml } from "./core/yaml.ts";
@@ -1471,9 +1472,9 @@ function routerOsFailureFromResult(
 	result: ProtocolExecuteResult,
 	resolved: ResolvedExecuteRequest,
 ): CentrsError | undefined {
-	if (result.reachedEnd) return undefined;
 	const via = resolved.via.value;
 	const script = resolved.command;
+	if (result.reachedEnd && !runsJob(script)) return undefined;
 	const failure = (context: Record<string, unknown>) => {
 		const known =
 			typeof result.ret === "string"
@@ -1486,7 +1487,7 @@ function routerOsFailureFromResult(
 						script,
 					})
 				: undefined;
-		if (known || result.reachedEnd === undefined) return known;
+		if (known || result.reachedEnd !== false) return known;
 		const text = result.ret ?? "";
 		return mayHaveReturned(script)
 			? undefined

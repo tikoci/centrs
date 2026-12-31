@@ -65,6 +65,7 @@ describe("endMarkerFor (#756)", () => {
 		// A comment line does not end the statement it continues.
 		":put a \\\n# note",
 		":put a \\\n# note\n",
+		"# before\r:put a \\\r# after",
 		":put a\\",
 		":put a }",
 		"{ :put a",
@@ -108,6 +109,10 @@ describe("endMarkerFor (#756)", () => {
 		":local f do={ :global g; $g }; $f",
 		":local f [/system/script/environment/get g value]; $f",
 		":put a; /system/package/a",
+		":global\\ g; $g",
+		":global \\\n# note\ng; $g",
+		":global g\\ ; $g",
+		":global g;\\ $g",
 		':global a; [($a->"f")]',
 		// Not a restart, but not told apart.
 		":log info shutdown",
@@ -176,6 +181,8 @@ describe("mayHaveReturned (#756)", () => {
 			":global f;",
 			":global f do={",
 			"onerror e ",
+			"\\ ",
+			"do =",
 			"do=",
 			"{",
 			"# ",
@@ -241,7 +248,7 @@ describe("dropCutMarker (#756)", () => {
 		["section-centrs-", "section-centrs-"],
 		["a\r\nb-centrs-end-", "a\r\nb-centrs-end-"],
 		["centrs-end-", ""],
-		["b centrs-end-0", "b "],
+		["b centrs-end-0", "b centrs-end-0"],
 		["a\r\ncentrs-end-9", "a\r\ncentrs-end-9"],
 		["a", "a"],
 	])("%j", (text, rest) => expect(dropCutMarker(text, MARKER)).toBe(rest));
@@ -450,6 +457,16 @@ for (const [via, start] of [
 				const { envelope } = await run(command, () => "x\r\ndivision by zero");
 				expect(envelope.ok, command).toBe(false);
 			}
+		});
+
+		test("a failed job's error fails a script that ran to its end (#743)", async () => {
+			const job = (text: string) =>
+				run(":put [:execute {:error boom} as-string]", (sent) =>
+					replyToEnd(sent, text),
+				);
+			const failed = (await job("boom (:error; line 1)")).envelope;
+			expect(!failed.ok && failed.error.code).toBe("routeros/command-failed");
+			expect((await job("success")).envelope.ok).toBe(true);
 		});
 
 		test("a script that stops without text fails", async () => {

@@ -1212,6 +1212,7 @@ describeFast("a script that stops without a location (R8, #756)", () => {
 						[':put "\\$[:return 5]"; :put (1 / 0)', "division by zero"],
 						[':put "return $[:len abc]"; :put (1 / 0)', "division by zero"],
 						[":put a; /quit", "interrupted"],
+						[":put [:execute {:error boom} as-string]", "boom (:error"],
 						...(routerOsAtLeast(chr.state.version, PRINT_ORDER_BY_SINCE)
 							? ([
 									[
@@ -1254,6 +1255,7 @@ describeFast("a script that stops without a location (R8, #756)", () => {
 					[":put before; :return 5", "before\r\n5"],
 					[":put before; :retu 5", "before\r\n5"],
 					[":put before; /system/script/run i756", "before\r\nstored\r\n5"],
+					[":put [:execute {:put a} as-string]", "a"],
 					["/system\\ script run i756", "stored\r\n5"],
 					[':return "interrupted"; /quit', "interrupted"],
 					[':if (false) do={/quit}; :return "interrupted"', "interrupted"],

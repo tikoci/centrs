@@ -50,8 +50,9 @@ export function endMarkerFor(
 	script: string,
 	via: "rest-api" | "native-api" | "ssh",
 ): string | undefined {
-	if (/\\\s*$/.test(maskComments(script))) return undefined;
-	const { defects, discardFrom } = segmentStatements(script);
+	const lines = toLf(script);
+	if (/\\\s*$/.test(maskComments(lines))) return undefined;
+	const { defects, discardFrom } = segmentStatements(lines);
 	if (discardFrom !== undefined || hasStructuralDefect(defects)) {
 		return undefined;
 	}
@@ -77,6 +78,14 @@ export function endMarkerFor(
 export function mayHaveReturned(script: string): boolean {
 	const words = wordsIn(scriptCode(script));
 	return hasWord(words, RETURN) || runsStoredCode(words);
+}
+
+/**
+ * Whether `script` runs a job with `:execute`. With `as-string` RouterOS returns
+ * a failed job's error as text, and the script itself goes on to its end.
+ */
+export function runsJob(script: string): boolean {
+	return hasWord(wordsIn(scriptCode(script)), EXECUTE);
 }
 
 export interface ScriptEnd {
@@ -110,15 +119,14 @@ export function readScriptEnd(
 
 /**
  * Output cut off by a timeout, without the start of a marker that was still
- * arriving. A piece without any of the random part can be output: it is removed
- * only as a line of its own, and not when shorter than `centrs-`.
+ * arriving. Only a piece that starts a line is removed, and not one shorter than
+ * `centrs-`: anything else can be output.
  */
 export function dropCutMarker(text: string, marker: string): string {
 	for (let length = marker.length - 1; length >= "centrs-".length; length--) {
 		if (!text.endsWith(marker.slice(0, length))) continue;
 		const rest = text.slice(0, -length);
-		const random = length > "centrs-end-".length;
-		return random || rest === "" || rest.endsWith("\n") ? rest : text;
+		return rest === "" || rest.endsWith("\n") ? rest : text;
 	}
 	return text;
 }
@@ -139,6 +147,7 @@ const OTHER_CODE: readonly CommandName[] = [
 	["parse", 2],
 	["environment", 2],
 ];
+const EXECUTE: readonly CommandName[] = [["execute", 3]];
 const SCRIPT: readonly CommandName[] = [["script", 3]];
 const RUN: readonly CommandName[] = [["run", 2]];
 const RESTARTS: readonly CommandName[] = [
@@ -217,10 +226,10 @@ export function runsOtherCode(script: string): boolean {
 
 /** `$f`, `$"f"` or `($a->"f")` where code goes. */
 const FUNCTION_CALL =
-	/(?:^|[;{[\n]|(?<![\w-])(?:do|else|on-error|command|time|onerror[^\S\n]+[\w-]+[^\S\n]+in)[ \t=])[^\S\n]*[$(]/i;
+	/(?:^|[;{[\n]|(?<![\w-])(?:do|else|on-error|command|time|onerror[\s\\]+[\w-]+[\s\\]+in)[ \t=\\])(?:[^\S\n]|\\)*[$(]/i;
 /** `:global f`, then `do={` or the end of the statement if either follows. */
 const GLOBAL =
-	/(?<![\w$=-])gl[a-z]*[^\S\n]+([\w-]+|"")[^\S\n]*(do[^\S\n]*(?:=[^\S\n]*)?\{|[;}\]\n]|$)?/gi;
+	/(?<![\w$=-])gl[a-z]*[\s\\]+([\w-]+|"")(?:[^\S\n]|\\)*(do[^\S\n]*(?:=[^\S\n]*)?\{|[;}\]\n]|$)?/gi;
 
 /**
  * Whether `code` declares a global without a value, which gives it the one that
@@ -254,10 +263,12 @@ const MAX_SUBSTITUTION_DEPTH = 16;
  * `:put "$[:return 5]"` returns 5, and `"\$[:return 5]"` is only text.
  */
 function scriptCode(script: string): string {
-	return codeOf(maskComments(script.replace(/\r\n?/g, "\n")), 0).replace(
-		/\\\n/g,
-		" ",
-	);
+	return codeOf(maskComments(toLf(script)), 0).replace(/\\\n/g, " ");
+}
+
+/** RouterOS ends a line, and so a comment, at a CR as well. */
+function toLf(script: string): string {
+	return script.replace(/\r\n?/g, "\n");
 }
 
 function codeOf(masked: string, depth: number): string {

@@ -111,7 +111,9 @@ selection**, examples F1–F5). `romon` and `winbox-terminal` remain
   marker, over `rest-api`, `native-api` and `ssh`. RouterOS stops a script at
   its first uncaught error, so the marker shows that the script ran to its end.
   - **Marker printed: success**, whatever the text says. A caught error that the
-    script prints last is output.
+    script prints last is output. The exception is a script with `:execute`: with
+    `as-string`, RouterOS returns a failed job's error as text, so text that
+    matches a known error is still a failure (#743).
   - **Marker missing: failure.** Text that matches a known error keeps that
     error's code, and anything else is `routeros/command-failed`. All of the
     output is in `context.detail` (`context.output` over SSH). A script with
@@ -126,11 +128,10 @@ selection**, examples F1–F5). `romon` and `winbox-terminal` remain
     warning, unless the script runs stored or `:parse`d code, which can return the
     same text later. SSH does not make this distinction, so it still warns.
   - The marker is taken out of all output, errors and size limits, along with the
-    line breaks before it. If a timeout cuts it before its random part, a piece can
-    stay in `partialOutput`: `centrs` or less, or one that is not on a line of its
-    own. Validation and error positions
-    use the command as written, and `meta.operation.request.command` shows it that
-    way.
+    line breaks before it. If a timeout cuts it, a piece can stay in
+    `partialOutput`: `centrs` or less, or one that is not on a line of its own.
+    Validation and error positions use the command as written, and
+    `meta.operation.request.command` shows it that way.
 - **When the marker cannot decide (#756).** In these cases the older rules apply.
   SSH has [its own](#ssh-exit-status); on `rest-api` and `native-api`, text that
   matches a known error, or ends with the command that failed, such as
