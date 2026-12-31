@@ -1186,6 +1186,14 @@ describeFast("a script that stops without a location (R8, #756)", () => {
 				command: '/system/script/add name=i756 source=":put stored; :return 5"',
 			});
 			expectExecuteSuccess(saved, "rest-api");
+			const job = await executeEnvelope({
+				...login,
+				...targets["rest-api"],
+				via: "rest-api",
+				command:
+					'/system/script/add name=i756-job source=":put [:execute {:error boom} as-string]"; :global i756job do={:put [:execute {:error boom} as-string]}',
+			});
+			expectExecuteSuccess(job, "rest-api");
 			for (const via of ["rest-api", "native-api"] as const) {
 				const run = async (command: string) => {
 					const envelope = await executeEnvelope({
@@ -1212,7 +1220,6 @@ describeFast("a script that stops without a location (R8, #756)", () => {
 						[':put "\\$[:return 5]"; :put (1 / 0)', "division by zero"],
 						[':put "return $[:len abc]"; :put (1 / 0)', "division by zero"],
 						[":put a; /quit", "interrupted"],
-						[":put [:execute {:error boom} as-string]", "boom (:error"],
 						...(routerOsAtLeast(chr.state.version, PRINT_ORDER_BY_SINCE)
 							? ([
 									[
@@ -1243,6 +1250,32 @@ describeFast("a script that stops without a location (R8, #756)", () => {
 					)) as unknown[];
 					expect(rows).toHaveLength(1);
 				}
+				// A job that fails, in a script that runs to its end.
+				const list = `i756-${via}-job`;
+				for (const failing of [
+					`:local out [:execute {:error boom} as-string]; /ip/firewall/address-list/add list=${list} address=192.0.2.9; :put $out`,
+					":put a; /system/script/run i756-job",
+					':local f [:parse ":put [:execute {:error boom} as-string]"]; $f',
+					":global i756job; $i756job",
+				]) {
+					const envelope = await run(failing);
+					const failed = expectExecuteFailure(
+						envelope,
+						via,
+						"routeros/command-failed",
+					);
+					expect(failed.error.context?.["detail"], failing).toContain("boom");
+					expect(
+						failed.error.context?.["partialRunPossible"],
+						failing,
+					).toBeUndefined();
+					expect(envelope.warnings, failing).toEqual([]);
+				}
+				expect(
+					(await chr.rest(
+						`/ip/firewall/address-list?list=${list}`,
+					)) as unknown[],
+				).toHaveLength(1);
 				for (const [command, ret] of [
 					[':put "division by zero"', "division by zero"],
 					[":onerror e in={:error boom} do={:put $e}", "boom (:error; line 1)"],

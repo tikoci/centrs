@@ -46,7 +46,7 @@ import { routerOsStringLiteral } from "./core/routeros-string.ts";
 import {
 	endMarkerFor,
 	mayHaveReturned,
-	runsJob,
+	mayRunJob,
 	runsOtherCode,
 } from "./core/script-end.ts";
 import { toYaml } from "./core/yaml.ts";
@@ -1474,7 +1474,7 @@ function routerOsFailureFromResult(
 ): CentrsError | undefined {
 	const via = resolved.via.value;
 	const script = resolved.command;
-	if (result.reachedEnd && !runsJob(script)) return undefined;
+	if (result.reachedEnd && !mayRunJob(script)) return undefined;
 	const failure = (context: Record<string, unknown>) => {
 		const known =
 			typeof result.ret === "string"
@@ -1494,7 +1494,9 @@ function routerOsFailureFromResult(
 			: mapRouterOsEarlyStop(text, { context });
 	};
 	const error = failure({ via });
-	if (!error || !runsRawText(resolved) || via === "mac-telnet") return error;
+	// At the marker it is a job's error, and every statement here has run.
+	if (!error || result.reachedEnd) return error;
+	if (!runsRawText(resolved) || via === "mac-telnet") return error;
 	// Without the gate RouterOS can refuse the script itself, before any of it
 	// runs. Code the script runs from elsewhere can return the same text later.
 	if (

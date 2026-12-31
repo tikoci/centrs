@@ -38,7 +38,7 @@ describe("endMarkerFor (#756)", () => {
 		":put é",
 		'/system/backup/load name=x password="reboot"',
 		":do { :put 1 } while=(false)",
-		":put reboot; /put reboot; put shutdown; :local install",
+		":put reboot; /put reboot; put shutdown; :pu reboot; :local install",
 		"/system/script/add name=x policy=read,reboot comment=reboot",
 		"/ip address add comment=x\n:local f do={:return 1}; :put [$f]",
 		":global f do={:put 1}; :global f; $f",
@@ -467,6 +467,21 @@ for (const [via, start] of [
 			const failed = (await job("boom (:error; line 1)")).envelope;
 			expect(!failed.ok && failed.error.code).toBe("routeros/command-failed");
 			expect((await job("success")).envelope.ok).toBe(true);
+			// The job can also be in code that the script does not show.
+			for (const command of [
+				"/system/script/run x",
+				'[[:parse ":put 1"]]',
+				":global f; $f",
+				`${WRITE}:put [:execute {:error boom} as-string]`,
+			]) {
+				const { envelope } = await run(command, (sent) =>
+					replyToEnd(sent, "boom (:error; line 1)"),
+				);
+				expect(envelope.ok, command).toBe(false);
+				// The script itself ran to its end.
+				expect(JSON.stringify(envelope)).not.toContain("partialRunPossible");
+				expect(envelope.warnings).toEqual([]);
+			}
 		});
 
 		test("a script that stops without text fails", async () => {

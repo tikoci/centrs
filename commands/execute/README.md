@@ -111,9 +111,11 @@ selection**, examples F1–F5). `romon` and `winbox-terminal` remain
   marker, over `rest-api`, `native-api` and `ssh`. RouterOS stops a script at
   its first uncaught error, so the marker shows that the script ran to its end.
   - **Marker printed: success**, whatever the text says. A caught error that the
-    script prints last is output. The exception is a script with `:execute`: with
-    `as-string`, RouterOS returns a failed job's error as text, so text that
-    matches a known error is still a failure (#743).
+    script prints last is output. The exception is a script that may run
+    `:execute`, itself or in stored code, `:parse`d code or a function from a
+    global it does not define: with `as-string`, RouterOS returns a failed job's
+    error as text, so text that matches a known error is still a failure (#743).
+    It has no `partialRunPossible`, because the script itself ran to its end.
   - **Marker missing: failure.** Text that matches a known error keeps that
     error's code, and anything else is `routeros/command-failed`. All of the
     output is in `context.detail` (`context.output` over SSH). A script with

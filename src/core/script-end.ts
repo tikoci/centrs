@@ -81,11 +81,12 @@ export function mayHaveReturned(script: string): boolean {
 }
 
 /**
- * Whether `script` runs a job with `:execute`. With `as-string` RouterOS returns
- * a failed job's error as text, and the script itself goes on to its end.
+ * Whether `script` may run a job with `:execute`, itself or in code that is not
+ * in its text. With `as-string` RouterOS returns a failed job's error as text,
+ * and the script goes on to its end.
  */
-export function runsJob(script: string): boolean {
-	return hasWord(wordsIn(scriptCode(script)), EXECUTE);
+export function mayRunJob(script: string): boolean {
+	return hasWord(wordsIn(scriptCode(script)), EXECUTE) || runsOtherCode(script);
 }
 
 export interface ScriptEnd {
@@ -182,7 +183,7 @@ function hasWord(
  * `/certificate import` runs no script.
  */
 const NOT_A_COMMAND =
-	/(^|[;{[\n])[^\S\n]*(?:[:/][^\S\n]*)?(?:(?:put|global|local)[^\S\n]+[\w-]+|certificate(?:[^\S\n]+|\/)import(?![\w-]))/gi;
+	/(^|[;{[\n])[^\S\n]*(?:[:/][^\S\n]*)?(?:(?:put?|gl[a-z]*|loc[a-z]*)[^\S\n]+[\w-]+|certificate(?:[^\S\n]+|\/)import(?![\w-]))/gi;
 /** Not `$name`, `name=`, `=value`, or a later value in a list. */
 const WORD = /(?<![\w$=,!.-])[a-z][\w-]*(?![\w=-])/gi;
 
