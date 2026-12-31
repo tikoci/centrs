@@ -18,7 +18,11 @@ import {
 	lastRouterOsText,
 	mapRouterOsResultError,
 } from "../core/routeros-errors.ts";
-import { endMarkerStatement, readScriptEnd } from "../core/script-end.ts";
+import {
+	dropCutMarker,
+	endMarkerStatement,
+	readScriptEnd,
+} from "../core/script-end.ts";
 import { CentrsError } from "../errors.ts";
 import {
 	countExecutableStatements,
@@ -498,7 +502,10 @@ export class SshExecClient {
 				// Only the requested command (the call that tracks dispatch) may
 				// still be running; a check before it was all that ran.
 				throw options.onSent
-					? this.timeoutError(result)
+					? this.timeoutError({
+							...result,
+							stdout: endMarker ? dropCutMarker(stdout, endMarker) : stdout,
+						})
 					: this.checkTimeoutError(result);
 			}
 			// No sign the session reached RouterOS. OpenSSH's own connect

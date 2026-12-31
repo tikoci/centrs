@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { lastRouterOsText } from "../../src/core/routeros-errors.ts";
 import {
+	dropCutMarker,
 	endMarkerFor,
 	endMarkerStatement,
-	mayReturnEarly,
+	mayHaveReturned,
 	readScriptEnd,
 } from "../../src/core/script-end.ts";
 import type { CentrsError } from "../../src/errors.ts";
@@ -36,6 +37,13 @@ describe("endMarkerFor (#756)", () => {
 		":put é",
 		'/system/backup/load name=x password="reboot"',
 		":do { :put 1 } while=(false)",
+		":put reboot; :log info shutdown",
+		"# c:\\",
+		":put a\n# c:\\",
+		':put "run \\$[/system reboot]"',
+		":global f do={ :global f; [$f] }; $f",
+		":local f do={:put $1}; $f x; :put [$f y]",
+		":put $f",
 	])("%j carries one on every transport", (script) => {
 		for (const via of ["rest-api", "native-api", "ssh"] as const) {
 			expect(endMarkerFor(script, via)).toBeDefined();
@@ -47,6 +55,9 @@ describe("endMarkerFor (#756)", () => {
 	test.each([
 		":put a \\\n",
 		":put a \\\r\n\r\n",
+		// A comment line does not end the statement it continues.
+		":put a \\\n# note",
+		":put a \\\n# note\n",
 		":put a\\",
 		":put a }",
 		"{ :put a",
@@ -68,13 +79,21 @@ describe("endMarkerFor (#756)", () => {
 		"/system/script/run nightly",
 		"/system script; run nightly",
 		"/import setup.rsc",
+		"/system\nreboot",
+		":if (true) do={ /system reboot }",
+		':put "$[/system reboot]"',
+		':local f [:parse "/system/reboot"]; $f',
+		'[[:parse "/system/reboot"]]',
+		":global f; $f",
+		":global f; :put [$f 1]",
+		':global "f"; $"f"',
 	])("%j can restart the router, so SSH sends it as written", (script) => {
 		expect(endMarkerFor(script, "ssh")).toBeUndefined();
 		expect(endMarkerFor(script, "rest-api")).toBeDefined();
 	});
 });
 
-describe("mayReturnEarly (#756)", () => {
+describe("mayHaveReturned (#756)", () => {
 	test.each([
 		":put a; :return 5",
 		"return 5",
@@ -86,7 +105,13 @@ describe("mayReturnEarly (#756)", () => {
 		"/system script\nrun x",
 		"/import x.rsc",
 		":put a; imp x.rsc",
-	])("%j can", (script) => expect(mayReturnEarly(script)).toBe(true));
+		"/system; /return 5",
+		"/ system script { run x }",
+		"/ip address; .. .. system script run x",
+		':put "a $[:len "b $[:return 5]"]"',
+	])("%j can", (script) =>
+		expect(mayHaveReturned(script, "a\r\n5")).toBe(true),
+	);
 
 	test.each([
 		':put ":return 5"; :put (1 / 0)',
@@ -97,13 +122,39 @@ describe("mayReturnEarly (#756)", () => {
 		"/system/script/print",
 		"/queue/simple/add name=q target=zz",
 		":put $return",
-	])("%j cannot", (script) => expect(mayReturnEarly(script)).toBe(false));
+		":local return 5",
+		':put "\\$[:return 5]"',
+		':put "return $[:len abc]"',
+		":put script; :put run",
+		"/system/script/print; :put run",
+		'/x add on-event=":return 5"',
+	])("%j cannot", (script) =>
+		expect(mayHaveReturned(script, "a\r\n5")).toBe(false),
+	);
+
+	test("a /quit does not count as a return", () => {
+		const script = ":if (false) do={:return 5}; /quit";
+		expect(mayHaveReturned(script, "a\r\ninterrupted")).toBe(false);
+		expect(mayHaveReturned(script, "a\r\n5")).toBe(true);
+		expect(mayHaveReturned(':return "interrupted"', "interrupted")).toBe(true);
+	});
 
 	test("a long script is read in linear time", () => {
 		const start = performance.now();
-		for (const piece of ['"a";', ":put $[", "im ", "\\\n", '\\"', "\n"]) {
+		for (const piece of [
+			'"a";',
+			'"$[a]";',
+			"$[",
+			";$f",
+			"a ",
+			":put $[",
+			"im ",
+			"\\\n",
+			'\\"',
+			"\n",
+		]) {
 			const script = `:put 1;${piece.repeat(20_000)}`;
-			mayReturnEarly(script);
+			mayHaveReturned(script, "a");
 			endMarkerFor(script, "ssh");
 		}
 		expect(performance.now() - start).toBeLessThan(3_000);
@@ -142,6 +193,16 @@ describe("readScriptEnd (#756)", () => {
 	});
 });
 
+describe("dropCutMarker (#756)", () => {
+	test.each([
+		["a\r\ncentrs-end-0123", "a\r\n"],
+		["a\r\ncentrs-", "a\r\n"],
+		["a\r\ncentrs", "a\r\ncentrs"],
+		["a\r\ncentrs-end-9", "a\r\ncentrs-end-9"],
+		["a", "a"],
+	])("%j", (text, rest) => expect(dropCutMarker(text, MARKER)).toBe(rest));
+});
+
 describe("lastRouterOsText", () => {
 	test.each([
 		[
@@ -152,6 +213,7 @@ describe("lastRouterOsText", () => {
 			"a\r\nFailed to save system configuration backup\r\ninterrupted",
 			"Failed to save system configuration backup interrupted",
 		],
+		["a\r\ninterrupted", "interrupted"],
 		["interrupted", "interrupted"],
 		["before\r\ncannot make shallow copy", "cannot make shallow copy"],
 		["  only indented", "only indented"],
@@ -223,7 +285,7 @@ for (const [via, start] of [
 		async function run(
 			command: string,
 			reply: Run,
-			extra: { maxResultsBytes?: number } = {},
+			extra: { maxResultsBytes?: number; validate?: boolean } = {},
 		) {
 			const sent: string[] = [];
 			const envelope = await executeEnvelope(
@@ -301,6 +363,44 @@ for (const [via, start] of [
 				"routeros/permission-denied",
 			);
 			expect(envelope.warnings).toEqual([]);
+		});
+
+		test("a script RouterOS refuses to parse applied nothing", async () => {
+			const text = "expected command name (line 2 column 7)";
+			const off = { validate: false };
+			const refused = await run(`${WRITE}\n:put (`, () => text, off);
+			expect(refused.script).toBe(`${WRITE}\n:put (`);
+			const wrong = await run(
+				`${WRITE}\nnosuch`,
+				() => "bad command name nosuch (line 2 column 1)",
+				off,
+			);
+			expect(!wrong.envelope.ok && wrong.envelope.error.context).toMatchObject({
+				detail: "bad command name nosuch (line 2 column 1)",
+			});
+			for (const { envelope } of [refused, wrong]) {
+				expect(JSON.stringify(envelope)).not.toContain("partialRunPossible");
+				expect(envelope.warnings).toEqual([]);
+			}
+			// The same text from a `:parse` that ran after the write.
+			const later = await run(
+				`${WRITE}[:parse "nosuch"]`,
+				() => "bad command name nosuch (line 1 column 1)",
+				off,
+			);
+			expect(later.envelope.warnings.map((w) => w.code)).toEqual([
+				"transport/write-outcome-unknown",
+			]);
+		});
+
+		test("escaped or literal text is not a :return", async () => {
+			for (const command of [
+				':put "\\$[:return 5]"; :put (1 / 0)',
+				':put "return $[:len abc]"; :put (1 / 0)',
+			]) {
+				const { envelope } = await run(command, () => "x\r\ndivision by zero");
+				expect(envelope.ok, command).toBe(false);
+			}
 		});
 
 		test("a script that stops without text fails", async () => {
@@ -452,6 +552,14 @@ describe("SshExecClient with an end marker (#756)", () => {
 		})) as CentrsError;
 		expect(error.code).toBe("transport/timeout");
 		expect(error.context?.["partialOutput"]).toBe("a");
+	});
+
+	test("a timeout inside the marker leaves no piece of it", async () => {
+		const error = (await run(`before\r\n${MARKER.slice(0, 15)}`, {
+			exitCode: 143,
+			timedOut: true,
+		})) as CentrsError;
+		expect(error.context?.["partialOutput"]).toBe("before");
 	});
 
 	test("a script with no output that times out still ran", async () => {

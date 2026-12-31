@@ -43,7 +43,11 @@ import {
 	mapRouterOsResultError,
 } from "./core/routeros-errors.ts";
 import { routerOsStringLiteral } from "./core/routeros-string.ts";
-import { endMarkerFor, mayReturnEarly } from "./core/script-end.ts";
+import {
+	endMarkerFor,
+	mayHaveReturned,
+	runsOtherCode,
+} from "./core/script-end.ts";
 import { toYaml } from "./core/yaml.ts";
 import {
 	CentrsError,
@@ -1482,13 +1486,23 @@ function routerOsFailureFromResult(
 						script,
 					})
 				: undefined;
-		if (known || result.reachedEnd === undefined || mayReturnEarly(script)) {
-			return known;
-		}
-		return mapRouterOsEarlyStop(result.ret ?? "", { context });
+		if (known || result.reachedEnd === undefined) return known;
+		const text = result.ret ?? "";
+		return mayHaveReturned(script, text)
+			? undefined
+			: mapRouterOsEarlyStop(text, { context });
 	};
 	const error = failure({ via });
 	if (!error || !runsRawText(resolved) || via === "mac-telnet") return error;
+	// Without the gate RouterOS can refuse the script itself, before any of it
+	// runs. Code the script runs from elsewhere can return the same text later.
+	if (
+		!resolved.validate.value &&
+		!runsOtherCode(script) &&
+		/^[^\r\n]*\(line \d+ column \d+\)\s*$/.test(result.ret ?? "")
+	) {
+		return error;
+	}
 	// The statements before the failing one ran, as on SSH (#576). A refused
 	// loop body did not: its first pass is refused too (#549).
 	const loopsRepeat = error.code !== "routeros/permission-denied";

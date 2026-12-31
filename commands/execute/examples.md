@@ -852,13 +852,15 @@ RouterOS adds the address, refuses the queue, and gives no location:
 `error.context.detail`, `partialRunPossible: true`, and the
 `transport/write-outcome-unknown` warning. The same goes for
 `/snmp/community/add name=c addresses=zz`, `:local a 5; :set ($a->1) 5`,
-`:put ":return 5"; :put (1 / 0)` and `/quit`.
+`:put ":return 5"; :put (1 / 0)`, `:put "\$[:return 5]"; :put (1 / 0)` and
+`:if (false) do={:return 5}; /quit`, and from 7.24
+`/interface/print order-by=a,b,c,d`.
 
 These stay `ok: true`, with the output RouterOS gives: `:put "division by zero"`,
 a caught error printed last (`:onerror e in={:error boom} do={:put $e}`),
-`:put ""`, `:put before; :return 5`, and a script that ends in `\` and a line
-break. `test/integration/execute.test.ts` runs R8 on both transports. See
-the [README](README.md) for how `execute` tells.
+`:put ""`, `:put before; :return 5`, and a script that ends in `\` and a line break,
+with or without a comment after it. `test/integration/execute.test.ts` runs R8 on
+both transports. See the [README](README.md) for how `execute` tells.
 
 ## Target selection (fan-out)
 

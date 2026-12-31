@@ -553,16 +553,22 @@ function scriptFailureRule({
 
 /**
  * The last message in a script's output, on one line. Some errors continue in
- * indented lines under the first, and a failed `/system/backup/save` with a
- * statement after it prints `interrupted` under its message (CHR 7.20.8).
+ * indented lines under the first, and a failed `/system/backup/save` or `load`
+ * with a statement after it prints `interrupted` under its `Failed to …`
+ * message (CHR 7.20.8).
  */
 export function lastRouterOsText(output: string): string {
 	const lines = output.trimEnd().split(/\r?\n/);
 	let from = lines.length - 1;
-	if (lines[from] === "interrupted") from--;
+	if (
+		lines[from] === "interrupted" &&
+		/^Failed to /.test(lines[from - 1] ?? "")
+	) {
+		from--;
+	}
 	while (from > 0 && /^\s/.test(lines[from] ?? "")) from--;
 	return lines
-		.slice(Math.max(from, 0))
+		.slice(from)
 		.map((line) => line.trim())
 		.join(" ");
 }

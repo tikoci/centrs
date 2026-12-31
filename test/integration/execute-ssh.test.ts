@@ -483,6 +483,7 @@ describeFast("execute over ssh (per-command ssh host)", () => {
 				[":onerror e in={:error boom} do={:put $e}", "boom (:error; line 1)"],
 				[':put ""', ""],
 				[":put a; # end", "a"],
+				[":put a \\\n# note", "a"],
 				[':put "a\\n"', "a"],
 			] as const) {
 				const ran = await executeEnvelope({ ...base, command, yes: true });

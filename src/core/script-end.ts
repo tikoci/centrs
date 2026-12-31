@@ -18,6 +18,7 @@ import { hasStructuralDefect } from "../explain/defects.ts";
 import {
 	maskComments,
 	scanQuotedString,
+	scanStringInterpolation,
 	segmentStatements,
 } from "../explain/segment.ts";
 
@@ -36,39 +37,50 @@ export function endMarkerStatement(marker: string): string {
  * The marker to send with `script`, or `undefined` when it must be sent as
  * written.
  *
- * - A script that ends in `\` continues into whatever follows it.
+ * - A script that ends in a `\` continuation, a comment after it included, takes
+ *   whatever follows into its last statement.
  * - After a stray `}` RouterOS drops the rest, so the marker would never print.
  *   Other broken scripts are refused with a position, which an appended line
  *   would move. The gate refuses all of these; `--no-validate` does not.
  * - Over SSH, a command that restarts the router ends the session: exit 0 as
- *   written, but `interrupted` when a statement follows it. Stored code can
- *   hold such a command. REST answers HTTP 400 either way.
+ *   written, but `interrupted` when a statement follows it. Code that is not in
+ *   the script can hold such a command. REST answers HTTP 400 either way.
  */
 export function endMarkerFor(
 	script: string,
 	via: "rest-api" | "native-api" | "ssh",
 ): string | undefined {
-	if (/\\\s*$/.test(script)) return undefined;
+	if (/\\\s*$/.test(maskComments(script))) return undefined;
 	const { defects, discardFrom } = segmentStatements(script);
 	if (discardFrom !== undefined || hasStructuralDefect(defects)) {
 		return undefined;
 	}
 	if (via === "ssh") {
-		const code = scriptCode(script);
-		if (runsStoredCode(code) || namesCommand(code, RESTARTS)) return undefined;
+		const restarts = commandsIn(scriptCode(script)).some((words) =>
+			words.some((word) => names(word, RESTARTS)),
+		);
+		if (restarts || runsOtherCode(script)) return undefined;
 	}
 	return newEndMarker();
 }
 
 /**
- * Whether `script` can end early without failing: `:put a; :return 5` returns
- * `a` and `5`, and a stored script that ends in `:return` does the same. A
- * `:return` in a function body ends only the function, but it is not told
- * apart here.
+ * Whether `script` may have ended early without failing, when it returned
+ * `text` without its marker. `:put a; :return 5` returns `a` and `5`, and a
+ * stored script that ends in `:return` does the same. A `:return` in a function
+ * body ends only the function, but it is not told apart here. A `/quit` ends a
+ * script too, and is a failure.
  */
-export function mayReturnEarly(script: string): boolean {
-	const code = scriptCode(script);
-	return namesCommand(code, RETURN) || runsStoredCode(code);
+export function mayHaveReturned(script: string, text: string): boolean {
+	const commands = commandsIn(scriptCode(script));
+	const quit =
+		/(?:^|\n)interrupted\s*$/.test(text) &&
+		commands.some((words) => names(words[0], QUIT));
+	return (
+		!quit &&
+		(commands.some((words) => names(words[0], RETURN)) ||
+			runsStoredCode(commands))
+	);
 }
 
 export interface ScriptEnd {
@@ -100,16 +112,30 @@ export function readScriptEnd(
 	};
 }
 
+/**
+ * Output cut off by a timeout, without the start of a marker that was still
+ * arriving. A shorter piece than `centrs-` is left: it can be output.
+ */
+export function dropCutMarker(text: string, marker: string): string {
+	for (let length = marker.length - 1; length >= "centrs-".length; length--) {
+		if (text.endsWith(marker.slice(0, length))) return text.slice(0, -length);
+	}
+	return text;
+}
+
 function trimLineBreaks(text: string): string {
 	let end = text.length;
 	while (end > 0 && (text[end - 1] === "\n" || text[end - 1] === "\r")) end--;
 	return text.slice(0, end);
 }
 
-/** A command name, and the fewest letters RouterOS or this check accepts. */
+/** A command name, and the fewest letters this check takes for it. */
 type CommandName = readonly [name: string, shortest: number];
 
 const RETURN: readonly CommandName[] = [["return", 3]];
+const QUIT: readonly CommandName[] = [["quit", 2]];
+const IMPORT: readonly CommandName[] = [["import", 2]];
+const PARSE: readonly CommandName[] = [["parse", 2]];
 const SCRIPT: readonly CommandName[] = [["script", 3]];
 const RUN: readonly CommandName[] = [["run", 2]];
 const RESTARTS: readonly CommandName[] = [
@@ -121,41 +147,95 @@ const RESTARTS: readonly CommandName[] = [
 	["apply-changes", 3],
 ];
 
-/** `/import` and `:import` at the root, not `/certificate/import`. */
-const IMPORT =
-	/(?:^|[;{[(\n]|(?<![\w-])[:/])[^\S\n]*im(?:p(?:o(?:rt?)?)?)?(?![\w=-])/im;
-const WORD = /(?<![\w$.-])[a-z][a-z-]*(?![\w=-])/gi;
-
 // cspell:ignore retu
 /** RouterOS takes a command by any unambiguous prefix: `:retu 5`, `/sys reb`. */
-function namesCommand(code: string, names: readonly CommandName[]): boolean {
-	for (const [word] of code.matchAll(WORD)) {
-		const lower = word.toLowerCase();
-		if (
-			names.some(
-				([name, shortest]) =>
-					lower.length >= shortest && name.startsWith(lower),
-			)
-		) {
-			return true;
-		}
-	}
-	return false;
-}
-
-function runsStoredCode(code: string): boolean {
+function names(
+	word: string | undefined,
+	commands: readonly CommandName[],
+): boolean {
 	return (
-		IMPORT.test(code) || (namesCommand(code, SCRIPT) && namesCommand(code, RUN))
+		word !== undefined &&
+		commands.some(
+			([name, shortest]) => word.length >= shortest && name.startsWith(word),
+		)
 	);
 }
 
+const COMMAND =
+	/(?:^|[;{[\n])[^\S\n]*(:|\/|)[^\S\n]*((?:[a-z][\w-]*|\.\.)(?![\w=-])(?:[ \t/]+(?:[a-z][\w-]*|\.\.)(?![\w=-]))*)/gi;
+
 /**
- * `script` without comments and strings. A string with a `$[…]` or `$(…)` in it
- * is kept, because that part is code: `:put "$[:return 5]"` returns 5.
+ * The command at the start of each statement, block and substitution. The words
+ * after a `:command` are its arguments: `:put reboot` restarts nothing. After a
+ * menu path they can be either, so all are kept.
+ */
+function commandsIn(code: string): string[][] {
+	return [...code.matchAll(COMMAND)].map(([, sigil, text = ""]) => {
+		const words = text.toLowerCase().split(/[ \t/]+/);
+		return sigil === ":" ? words.slice(0, 1) : words;
+	});
+}
+
+/** `/import`, or `/system script run`, which can also go to the menu first. */
+function runsStoredCode(commands: readonly string[][]): boolean {
+	const inScript = commands.some((words) =>
+		words.some((word) => names(word, SCRIPT)),
+	);
+	return commands.some((words) => {
+		if (names(words[0], IMPORT)) return true;
+		const script = words.findIndex((word) => names(word, SCRIPT));
+		return script >= 0
+			? words.slice(script + 1).some((word) => names(word, RUN))
+			: inScript && names(words[0], RUN);
+	});
+}
+
+/**
+ * Whether `script` runs code that is not in its own text: stored code, code it
+ * builds with `:parse`, or a function it does not define with a literal
+ * `do={…}`. `:global f; $f` runs what an earlier script stored.
+ */
+export function runsOtherCode(script: string): boolean {
+	const code = scriptCode(script);
+	const commands = commandsIn(code);
+	if (
+		runsStoredCode(commands) ||
+		commands.some((words) => names(words[0], PARSE))
+	) {
+		return true;
+	}
+	const defined = new Set(
+		[...code.matchAll(FUNCTION_DEFINITION)].map(([, name]) => name),
+	);
+	return [...code.matchAll(FUNCTION_CALL)].some(
+		([, name]) => name === undefined || !defined.has(name),
+	);
+}
+
+const FUNCTION_DEFINITION =
+	/:(?:global|local)[ \t]+([\w-]+)[ \t]+do[ \t]*=?[ \t]*\{/gi;
+/** `$f` or `$"f"` where a command goes. A quoted name is not kept. */
+const FUNCTION_CALL = /(?:^|[;{[\n])[^\S\n]*\$(?:([\w-]+)|"")/g;
+
+/** Substitutions nested deeper than this are kept whole, strings included. */
+const MAX_SUBSTITUTION_DEPTH = 16;
+
+/**
+ * The code of `script`: no comments, and `""` for each string. A `$[…]` or
+ * `$(…)` in a string is code too, so each follows on a line of its own:
+ * `:put "$[:return 5]"` returns 5, and `"\$[:return 5]"` is only text.
  */
 function scriptCode(script: string): string {
-	const masked = maskComments(script);
-	const pieces: string[] = [];
+	return codeOf(maskComments(script.replace(/\r\n?/g, "\n")), 0).replace(
+		/\\\n/g,
+		" ",
+	);
+}
+
+function codeOf(masked: string, depth: number): string {
+	if (depth > MAX_SUBSTITUTION_DEPTH) return masked;
+	const code: string[] = [];
+	const inner: string[] = [];
 	let from = 0;
 	for (
 		let open = masked.indexOf('"');
@@ -163,13 +243,17 @@ function scriptCode(script: string): string {
 		open = masked.indexOf('"', from)
 	) {
 		const { end } = scanQuotedString(masked, open);
-		const literal = masked.slice(open, end);
-		pieces.push(
-			masked.slice(from, open),
-			/\$[[(]/.test(literal) ? literal : '""',
-		);
+		code.push(masked.slice(from, open), '""');
+		for (let i = open + 1; i < end; i++) {
+			if (masked[i] === "\\") i++;
+			else if (masked[i] === "$" && /[[(]/.test(masked[i + 1] ?? "")) {
+				const part = scanStringInterpolation(masked, i + 1, end);
+				inner.push("\n", codeOf(part.range.masked, depth + 1));
+				i = part.end;
+			}
+		}
 		from = Math.max(end, open + 1);
 	}
-	pieces.push(masked.slice(from));
-	return pieces.join("").replace(/\\\r?\n/g, " ");
+	code.push(masked.slice(from), ...inner);
+	return code.join("");
 }

@@ -10,6 +10,7 @@ import {
 	EXECUTE_AS_STRING_TRAPS_AT_SCRIPT_END_SINCE,
 	exampleIds,
 	isChrIntegrationEnabled,
+	PRINT_ORDER_BY_SINCE,
 	readEnv,
 	recordIntegrationEvidence,
 	routerOsAtLeast,
@@ -1208,7 +1209,17 @@ describeFast("a script that stops without a location (R8, #756)", () => {
 						],
 						[":local a 5; :set ($a->1) 5", "cannot make shallow copy"],
 						[':put ":return 5"; :put (1 / 0)', "division by zero"],
-						["/quit", "interrupted"],
+						[':put "\\$[:return 5]"; :put (1 / 0)', "division by zero"],
+						[':put "return $[:len abc]"; :put (1 / 0)', "division by zero"],
+						[":if (false) do={:return 5}; /quit", "interrupted"],
+						...(routerOsAtLeast(chr.state.version, PRINT_ORDER_BY_SINCE)
+							? ([
+									[
+										"/interface/print order-by=a,b,c,d",
+										"ambiguous value of value-name",
+									],
+								] as const)
+							: []),
 					] as const
 				).entries()) {
 					const list = `i756-${via}-${index}`;
@@ -1239,6 +1250,7 @@ describeFast("a script that stops without a location (R8, #756)", () => {
 					[":put *1A", "*1A"],
 					[":put a \\\n", "a"],
 					[":put a; # end", "a"],
+					[":put a \\\n# note", "a"],
 					[":put before; :return 5", "before\r\n5"],
 					[":put before; :retu 5", "before\r\n5"],
 					[":put before; /system/script/run i756", "before\r\nstored\r\n5"],

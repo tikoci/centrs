@@ -295,6 +295,9 @@ export const MNDP_RUNNING_TLV_SINCE = "7.20";
 export const MNDP_DISCOVER_INTERVAL_SINCE = "7.16";
 export const MNDP_TTL_TLV_SINCE = "7.24";
 
+/** `print order-by=` arrived in 7.24 (changelog); earlier versions refuse it. */
+export const PRINT_ORDER_BY_SINCE = "7.24";
+
 /**
  * How a `:parse` REJECTION reads, as an accepted set rather than one wording
  * (#296) — the `VALIDATION_REJECT_CODES` pattern applied to raw device text.

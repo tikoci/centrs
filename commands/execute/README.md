@@ -116,11 +116,18 @@ selection**, examples F1–F5). `romon` and `winbox-terminal` remain
     error's code, and anything else is `routeros/command-failed`. All of the
     output is in `context.detail` (`context.output` over SSH). A script with
     several statements also gets `context.partialRunPossible`, and a write the
-    `transport/write-outcome-unknown` warning. `/quit` skips the marker too, so it
-    is a failure.
+    `transport/write-outcome-unknown` warning. `/quit` skips the marker too, so a
+    script that ends with `interrupted` is a failure.
+  - With `--validate=false`, RouterOS can refuse the whole script before any of it
+    runs. On `rest-api` and `native-api`, a reply that is only an error with
+    `(line N column M)` is read that way, without `partialRunPossible` or the
+    warning, unless the script runs stored or `:parse`d code, which can return the
+    same text later. SSH does not make this distinction, so it still warns.
   - The marker is taken out of all output, errors and size limits, along with the
-    line breaks before it. Validation and error positions use the command as
-    written, and `meta.operation.request.command` shows it that way.
+    line breaks before it. If a timeout cuts it within its first six characters,
+    `centrs`, that piece stays in `partialOutput`. Validation and error positions
+    use the command as written, and `meta.operation.request.command` shows it that
+    way.
 - **When the marker cannot decide (#756).** In these cases the older rules apply.
   SSH has [its own](#ssh-exit-status); on `rest-api` and `native-api`, text that
   matches a known error, or ends with the command that failed, such as
@@ -131,11 +138,12 @@ selection**, examples F1–F5). `romon` and `winbox-terminal` remain
     missed, and so is a `:return` without a value on 7.20.8. Over SSH a
     top-level `:return` is a failure ([SSH exit status](#ssh-exit-status)).
   - A script that is sent without the marker: one that ends in `\` and a line
-    break; one with an unbalanced quote or bracket (only with
-    `--validate=false`); and, over SSH, one that runs stored code or names a
-    command that restarts the router (`reboot`, `shutdown`,
-    `reset-configuration`, `install`, `downgrade`, `apply-changes`). A restart
-    is a success over SSH, but with a statement after it RouterOS prints
+    break, or continues into a comment at its end; one with an unbalanced quote or
+    bracket (only with `--validate=false`); and, over SSH, one that runs stored
+    code (`/import`, `/system/script/run`, a function it does not define itself),
+    code from `:parse`, or a command that restarts the router (`reboot`,
+    `shutdown`, `reset-configuration`, `install`, `downgrade`, `apply-changes`). A
+    restart is a success over SSH, but with a statement after it RouterOS prints
     `interrupted`.
   - `/import verbose=yes` gives no location, so on `rest-api` and `native-api`
     `Script Error:` after its `#line N` echo is the sign. An `:error` message with
@@ -411,7 +419,8 @@ scopes (`:if … do={…}`) and command substitutions (`[…]`) count; stored bo
 (`source={…}`, `:global f do={…}`) do not, and a `/menu { … }` prefix is
 navigation, not a statement. A single refused statement did not
 run and stays silent, including one fed by a lone substitution
-(`remove [find …]`) or wrapped in a menu block.
+(`remove [find …]`) or wrapped in a menu block. A refused loop body did not run
+either, but over SSH it still carries the warning.
 
 ## CMR clients through their controller (`--cmr`)
 
