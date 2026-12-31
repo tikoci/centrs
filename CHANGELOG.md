@@ -302,9 +302,22 @@ to `@next`; `@latest` stays on 0.1.10.
   `api /execute` passed RouterOS's error text on as output unless it was one of
   a few known messages, so `:put before; :error boom` and `/import nosuch.rsc`
   exited 0. Returned text that ends with the failing command and line, such as
-  `(:error; line 1)`, is now a `routeros/*` error. A script that prints such text
-  last itself, such as a caught error, is reported as failed too. A command that
-  ends with `/log/print` is not, when the output ends with a log entry.
+  `(:error; line 1)`, is now a `routeros/*` error. In `api /execute`, a script
+  that prints such text last itself, such as a caught error, is reported as
+  failed too. A command that ends with `/log/print` is not, when the output ends
+  with a log entry.
+- **`execute` recognizes a script that stops at an error without a location**
+  (#756), over `rest-api`, `native-api` and `ssh`. Adding an address and then
+  `/queue/simple/add … target=zz` returned `ok: true` and exit 0 with only the
+  address added. `execute` now adds a last statement that prints a random marker,
+  and reports a script that does not reach it as failed, with
+  `context.partialRunPossible` and `transport/write-outcome-unknown` when earlier
+  statements may have changed the router. The marker never appears in results.
+  A caught error that a script prints last is now a success, and a script that
+  runs `/quit` is a failure on all three. `api /execute` and `mac-telnet` work
+  as before. `commands/execute/README.md` lists what is still missed.
+- `/system/backup/load` of a missing file on RouterOS 7.20.8 is
+  `routeros/command-failed`, not `routeros/unknown-path` (#756).
 
 - **A script that fails over SSH is no longer reported as `ok: true`** (#741).
   Before 7.26beta3, RouterOS sometimes sends exit 0 for a failed script, and

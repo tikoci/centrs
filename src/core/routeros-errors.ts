@@ -337,6 +337,18 @@ export const routerOsErrorRules: readonly RouterOsErrorRule[] = [
 		},
 	},
 	{
+		// `/system/backup/load` names a missing file, not a path (CHR 7.20.8).
+		code: "routeros/command-failed",
+		description: "RouterOS could not find a file the command named.",
+		test: /^\s*file not found\b/i,
+		build: (_match, raw) => ({
+			summary: `RouterOS command failed: ${raw.trim()}`,
+			remediation:
+				"Check the file name against `/file/print`, then run the command again.",
+			context: { failure: raw.trim() },
+		}),
+	},
+	{
 		// Bare path-shaped `<path> not found` (no `failure:` prefix). Placed AFTER
 		// `routeros/command-failed` so a `failure: <object> not found` command
 		// rejection is classified as a command failure, not a path mismatch.
@@ -537,6 +549,44 @@ function scriptFailureRule({
 		(rule) =>
 			rule.code !== "routeros/session-closed" && rule.resultTest?.test(message),
 	);
+}
+
+/**
+ * The last message in a script's output, on one line. Some errors continue in
+ * indented lines under the first, and a failed `/system/backup/save` with a
+ * statement after it prints `interrupted` under its message (CHR 7.20.8).
+ */
+export function lastRouterOsText(output: string): string {
+	const lines = output.trimEnd().split(/\r?\n/);
+	let from = lines.length - 1;
+	if (lines[from] === "interrupted") from--;
+	while (from > 0 && /^\s/.test(lines[from] ?? "")) from--;
+	return lines
+		.slice(Math.max(from, 0))
+		.map((line) => line.trim())
+		.join(" ");
+}
+
+/**
+ * A script RouterOS stopped before its end marker, with text that matches no
+ * known error (#756). RouterOS prints the error last, but a crashed console
+ * prints none, so the text can be ordinary output.
+ */
+export function mapRouterOsEarlyStop(
+	raw: string,
+	opts: MapRouterOsErrorOptions = {},
+): CentrsError {
+	const last = lastRouterOsText(raw);
+	return new CentrsError({
+		code: "routeros/command-failed",
+		summary: last
+			? `RouterOS stopped the script before its end. The last text it returned: ${last}`
+			: "RouterOS stopped the script before its end and returned no text.",
+		remediation:
+			"RouterOS stops a script at its first error, so the statements before that one have already run, and the ones after it have not. Check the router's state, then fix the failing statement.",
+		context: { detail: raw, ...opts.context },
+		causeData: raw,
+	});
 }
 
 /** A script stopped with a message no rule classifies. */

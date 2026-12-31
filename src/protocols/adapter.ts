@@ -21,6 +21,7 @@ import {
 	probeDeviceVersion,
 } from "../core/preflight.ts";
 import { mapRouterOsError } from "../core/routeros-errors.ts";
+import { endMarkerStatement, readScriptEnd } from "../core/script-end.ts";
 import { CentrsError } from "../errors.ts";
 import { formatEndpoint } from "./endpoint.ts";
 import type { RouterOsProtocol } from "./index.ts";
@@ -118,6 +119,12 @@ export interface ProtocolExecuteRequest {
 	/** Raw CLI line for the `/rest/execute` script fallback. */
 	script?: string;
 	/**
+	 * With `script`: print this as a last statement, take it out of `ret`, and
+	 * report it as `reachedEnd` (`../core/script-end.ts`, #756). Honored by
+	 * REST, native-api and SSH; SSH throws when the script did not reach it.
+	 */
+	endMarker?: string;
+	/**
 	 * Attribute values and reply strings are byte strings, one code unit per
 	 * byte (0–255), instead of UTF-8 text. RouterOS carries `/file` contents
 	 * as raw bytes on both wires, so this is how `transfer` moves arbitrary
@@ -133,6 +140,8 @@ export interface ProtocolExecuteResult {
 	records: Record<string, string>[];
 	/** Scalar `ret` value from `/rest/execute`, when present. */
 	ret?: string;
+	/** Whether the script ran to its `endMarker`; absent when none was sent. */
+	reachedEnd?: boolean;
 }
 
 /**
@@ -384,10 +393,10 @@ class RestAdapter implements ProtocolAdapter {
 		options?.onSent?.();
 		if (request.script !== undefined) {
 			const data = await this.restPost<unknown>("/execute", {
-				script: request.script,
+				script: markedScript(request.script, request.endMarker),
 				"as-string": "",
 			});
-			return normalizeRestExecute(data);
+			return readMarkedResult(normalizeRestExecute(data), request.endMarker);
 		}
 		const target = `${request.path.replace(/\/$/, "")}/${request.command}`;
 		if (request.binary) {
@@ -913,8 +922,12 @@ class NativeApiAdapter implements NativeApiConnector {
 		options?: ProtocolSendOptions,
 	): Promise<ProtocolExecuteResult> {
 		if (request.script !== undefined) {
-			return normalizeNativeExecute(
-				await this.executeScript(request.script, options),
+			const { script, endMarker } = request;
+			return readMarkedResult(
+				normalizeNativeExecute(
+					await this.executeScript(markedScript(script, endMarker), options),
+				),
+				endMarker,
 			);
 		}
 		const command: NativeApiCommand = {
@@ -1405,8 +1418,13 @@ class SshExecAdapter implements ProtocolAdapter {
 		// One `ssh` process spans connect, login and the command, so the client
 		// fires `onSent` from this invocation's evidence that it reached
 		// RouterOS, not before connecting. Without `onSent` this is a check.
-		const output = await this.client.exec(wire, options);
-		return { records: [], ret: output };
+		const { endMarker } = request;
+		const output = await this.client.exec(wire, { ...options, endMarker });
+		return {
+			records: [],
+			ret: output,
+			...(endMarker === undefined ? {} : { reachedEnd: true }),
+		};
 	}
 
 	apiRequest(): Promise<ProtocolApiResult> {
@@ -1472,6 +1490,22 @@ function restStyleRunData(records: readonly Record<string, string>[]): unknown {
 
 function exhaustiveApiVerb(verb: never): never {
 	throw new Error(`Unhandled api verb: ${String(verb)}`);
+}
+
+function markedScript(script: string, endMarker: string | undefined): string {
+	return endMarker === undefined
+		? script
+		: `${script}\n${endMarkerStatement(endMarker)}`;
+}
+
+function readMarkedResult(
+	result: ProtocolExecuteResult,
+	endMarker: string | undefined,
+): ProtocolExecuteResult {
+	if (endMarker === undefined) return result;
+	if (result.ret === undefined) return { ...result, reachedEnd: false };
+	const { text, reachedEnd } = readScriptEnd(result.ret, endMarker);
+	return { ...result, ret: text, reachedEnd };
 }
 
 /** Re-map an `as-string` native `/execute` reply into `ProtocolExecuteResult`,

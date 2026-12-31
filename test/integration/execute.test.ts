@@ -1160,6 +1160,112 @@ describeFast("a script that fails after printing (R5 to R7, #743)", () => {
 	}, 240_000);
 });
 
+// cspell:ignore retu
+describeFast("a script that stops without a location (R8, #756)", () => {
+	test("a script that stops early fails, and printed error text does not", async () => {
+		const started = await startIntegrationChr({}, { reuse: true });
+		const { chr } = started;
+		const auth = splitQuickChrAuth(
+			readEnv(started.env, "QUICKCHR_AUTH") ?? "admin:",
+		);
+		const login = {
+			username: auth.username,
+			password: auth.password,
+			yes: true,
+		};
+		const targets = {
+			"rest-api": { targetInput: chr.restUrl },
+			"native-api": { targetInput: "127.0.0.1", port: chr.ports.api },
+		};
+		try {
+			const saved = await executeEnvelope({
+				...login,
+				...targets["rest-api"],
+				via: "rest-api",
+				command: '/system/script/add name=i756 source=":put stored; :return 5"',
+			});
+			expectExecuteSuccess(saved, "rest-api");
+			for (const via of ["rest-api", "native-api"] as const) {
+				const run = async (command: string) => {
+					const envelope = await executeEnvelope({
+						...login,
+						...targets[via],
+						via,
+						command,
+					});
+					expect(JSON.stringify(envelope)).not.toContain("centrs-end-");
+					return envelope;
+				};
+				for (const [index, [failing, text]] of (
+					[
+						[
+							"/queue/simple/add name=i756 target=zz",
+							"invalid value for argument target:",
+						],
+						[
+							"/snmp/community/add name=i756 addresses=zz",
+							"invalid value for argument address:",
+						],
+						[":local a 5; :set ($a->1) 5", "cannot make shallow copy"],
+						[':put ":return 5"; :put (1 / 0)', "division by zero"],
+						["/quit", "interrupted"],
+					] as const
+				).entries()) {
+					const list = `i756-${via}-${index}`;
+					const envelope = await run(
+						`/ip/firewall/address-list/add list=${list} address=192.0.2.9; ${failing}`,
+					);
+					const failed = expectExecuteFailure(
+						envelope,
+						via,
+						"routeros/command-failed",
+					);
+					expect(failed.error.context?.["detail"], failing).toContain(text);
+					expect(failed.error.context?.["partialRunPossible"]).toBe(true);
+					expect(envelope.warnings.map((warning) => warning.code)).toContain(
+						"transport/write-outcome-unknown",
+					);
+					// The statement before the failing one ran, once.
+					const rows = (await chr.rest(
+						`/ip/firewall/address-list?list=${list}`,
+					)) as unknown[];
+					expect(rows).toHaveLength(1);
+				}
+				for (const [command, ret] of [
+					[':put "division by zero"', "division by zero"],
+					[":onerror e in={:error boom} do={:put $e}", "boom (:error; line 1)"],
+					[':put ""', ""],
+					[':put "a\\n\\n"', "a"],
+					[":put *1A", "*1A"],
+					[":put a \\\n", "a"],
+					[":put a; # end", "a"],
+					[":put before; :return 5", "before\r\n5"],
+					[":put before; :retu 5", "before\r\n5"],
+					[":put before; /system/script/run i756", "before\r\nstored\r\n5"],
+				] as const) {
+					const ok = expectExecuteSuccess(await run(command), via);
+					expect(ok.data, command).toEqual({
+						ret,
+						...(ret === "*1A" ? { ".id": ret } : {}),
+					});
+				}
+				await recordIntegrationEvidence({
+					quickChrName: chr.name,
+					routerosVersion: chr.state.version,
+					requestedChannel: started.requestedChannel,
+					requestedVersion: started.requestedVersion,
+					suite: "a script that stops without a location",
+					command: "execute",
+					protocol: via,
+					exampleIds: ["R8"],
+				});
+			}
+		} finally {
+			await chr.destroy();
+		}
+	}, 240_000);
+});
+
 describeFast("RouterOS drops a long /execute script's reply (R3, #639)", () => {
 	test("native-api: action timed out past ~60 s; a write carries write-outcome-unknown", async () => {
 		const started = await startIntegrationChr({}, { reuse: true });

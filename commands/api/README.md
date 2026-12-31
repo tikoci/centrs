@@ -162,7 +162,11 @@ gate is `/console/inspect` — **not** `:put [:parse]`:
   is normalized through the same grounded result table `execute` uses, so
   `no such item` fails the envelope with a `routeros/*` code while the stages
   stay `passed`. Ordinary output that merely contains a fault string is
-  unaffected — the result matchers are anchored, not substring.
+  unaffected — the result matchers are anchored, not substring. `api` sends the
+  script exactly as written, without the end marker `execute` adds, so it can
+  miss an error that RouterOS returns without a location, such as `cannot make
+  shallow copy`, and it reports a caught error printed last as a failure
+  ([execute](../execute/README.md), #756). Use `execute` when that matters.
 - Structured path requests are **not** offline-gated. The input is a path plus a
   body, not a CLI string, and an offline *path* gate collides with GH#211's
   unlisted-path decision. `meta.validation.stages[]` reports the offline stage

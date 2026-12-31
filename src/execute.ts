@@ -38,8 +38,12 @@ import {
 	isPreflightNoAnswer,
 	PARSE_CHECK,
 } from "./core/preflight-no-answer.ts";
-import { mapRouterOsResultError } from "./core/routeros-errors.ts";
+import {
+	mapRouterOsEarlyStop,
+	mapRouterOsResultError,
+} from "./core/routeros-errors.ts";
 import { routerOsStringLiteral } from "./core/routeros-string.ts";
+import { endMarkerFor, mayReturnEarly } from "./core/script-end.ts";
 import { toYaml } from "./core/yaml.ts";
 import {
 	CentrsError,
@@ -316,11 +320,7 @@ export async function runResolvedExecute(
 				trace.dispatched = true;
 			},
 		});
-		const routerOsFailure = routerOsFailureFromResult(
-			result,
-			resolved.via.value,
-			resolved.command,
-		);
+		const routerOsFailure = routerOsFailureFromResult(result, resolved);
 		if (routerOsFailure) {
 			throw routerOsFailure;
 		}
@@ -588,6 +588,15 @@ export function buildExecuteErrorEnvelope(
 	};
 }
 
+/** Whether `runCommand` sends the command as CLI text, not as one structured call. */
+function runsRawText(resolved: ResolvedExecuteRequest): boolean {
+	return (
+		resolved.via.value === "mac-telnet" ||
+		resolved.via.value === "ssh" ||
+		resolved.canonical.mode === "script"
+	);
+}
+
 /**
  * Whether the dispatch carried more than one statement (#549). Mirrors
  * `runCommand`: the consoles run the raw CLI text whatever the canonical mode,
@@ -597,11 +606,9 @@ export function buildExecuteErrorEnvelope(
  * A before a refused B, while stored bodies never run at dispatch.
  */
 function isMultiStatementDispatch(resolved: ResolvedExecuteRequest): boolean {
-	const runsRawText =
-		resolved.via.value === "mac-telnet" ||
-		resolved.via.value === "ssh" ||
-		resolved.canonical.mode === "script";
-	return runsRawText && countExecutableStatements(resolved.command) > 1;
+	return (
+		runsRawText(resolved) && countExecutableStatements(resolved.command) > 1
+	);
 }
 
 export function buildExecuteErrorEnvelopeFromResolved(
@@ -1057,18 +1064,18 @@ async function runCommand(
 	backend: ProtocolAdapter,
 	options: ProtocolSendOptions,
 ): Promise<ProtocolExecuteResult> {
-	if (resolved.via.value === "mac-telnet" || resolved.via.value === "ssh") {
-		// Console transports: run the raw CLI line and capture the console output
+	const via = resolved.via.value;
+	if (runsRawText(resolved)) {
+		// Console transports run the raw CLI line and capture the console output
 		// (structured path-POST / tagged talk do not apply). ssh runs it as a
-		// single `ssh host "<command>"`; mac-telnet drives the L2 console.
+		// single `ssh host "<command>"`; mac-telnet drives the L2 console, where
+		// the end marker is not measured.
+		const endMarker =
+			via === "rest-api" || via === "native-api" || via === "ssh"
+				? endMarkerFor(resolved.command, via)
+				: undefined;
 		return backend.execute(
-			{ path: "", command: "", script: resolved.command },
-			options,
-		);
-	}
-	if (resolved.canonical.mode === "script") {
-		return backend.execute(
-			{ path: "", command: "", script: resolved.command },
+			{ path: "", command: "", script: resolved.command, endMarker },
 			options,
 		);
 	}
@@ -1450,20 +1457,44 @@ function dataFromResult(result: ProtocolExecuteResult): unknown {
 	return result.records;
 }
 
+/**
+ * The failure a returned script text shows. Text that ends with the marker is
+ * a success whatever it says (#756). Without one, a known error decides; other
+ * text is a failure only when the marker is missing and the script has no way
+ * to end early.
+ */
 function routerOsFailureFromResult(
 	result: ProtocolExecuteResult,
-	via: RouterOsProtocol,
-	script: string,
+	resolved: ResolvedExecuteRequest,
 ): CentrsError | undefined {
-	if (typeof result.ret !== "string") return undefined;
-	return mapRouterOsResultError(result.ret, {
-		transport:
-			via === "rest-api" || via === "mac-telnet" || via === "ssh"
-				? via
-				: "native-api",
-		context: { via },
-		script,
-	});
+	if (result.reachedEnd) return undefined;
+	const via = resolved.via.value;
+	const script = resolved.command;
+	const failure = (context: Record<string, unknown>) => {
+		const known =
+			typeof result.ret === "string"
+				? mapRouterOsResultError(result.ret, {
+						transport:
+							via === "rest-api" || via === "mac-telnet" || via === "ssh"
+								? via
+								: "native-api",
+						context,
+						script,
+					})
+				: undefined;
+		if (known || result.reachedEnd === undefined || mayReturnEarly(script)) {
+			return known;
+		}
+		return mapRouterOsEarlyStop(result.ret ?? "", { context });
+	};
+	const error = failure({ via });
+	if (!error || !runsRawText(resolved) || via === "mac-telnet") return error;
+	// The statements before the failing one ran, as on SSH (#576). A refused
+	// loop body did not: its first pass is refused too (#549).
+	const loopsRepeat = error.code !== "routeros/permission-denied";
+	return countExecutableStatements(script, { loopsRepeat }) > 1
+		? failure({ via, partialRunPossible: true })
+		: error;
 }
 
 function applyMaxResultsBudget(

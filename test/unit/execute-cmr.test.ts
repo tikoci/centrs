@@ -26,6 +26,7 @@ import {
 } from "../../src/execute-cmr.ts";
 import { classifyParseResult } from "../../src/protocols/mac-telnet-console.ts";
 import { runCliCaptured as run } from "./cli-capture.ts";
+import { replyToEnd } from "./end-marker-reply.ts";
 import { HERMETIC_ENV } from "./hermetic-env.ts";
 
 /**
@@ -1658,7 +1659,7 @@ describe("the dashboard is found in the device's `:parse` return", () => {
 					]);
 				}
 				sent.push(script || new URL(req.url).pathname);
-				return Response.json({ ret: "ok" });
+				return Response.json({ ret: replyToEnd(script, "ok") });
 			},
 		});
 		return { server, sent };
