@@ -294,13 +294,16 @@ that keeps growing is being used as an issue.
   `/system/routerboard/upgrade` does not reboot; unbounded `/ping` and
   `/tool/*` are a different case (no `count=` or `duration=`).
 - **Lean, changes that undo themselves:** within one session, RouterOS can undo
-  a change: `/safe-mode/take`, the change, a check, then `/safe-mode/release`
-  only if the check passed. As one SSH command on a 7.25.3 CHR this undid a
-  firewall rule that cut off its own access: the router answered again about 8
-  seconds after the start, 5 of them the script's own wait. Without `release`, 90 changes were undone but
-  120 stayed, with no message, so a step has to confirm that safe mode is still
-  on before it relies on it. The experiment that settles versions, transports
-  and the fallback (a scheduled restore) is
+  a change. The order is `/safe-mode/take`, confirm that this session holds it,
+  the change, a check, confirm that it still holds it, then
+  `/safe-mode/release` if the check passed. Both confirmations are needed: a
+  refused `take` still exits 0, and past a limit RouterOS stops undoing without
+  a message (90 changes were undone, 120 stayed). As one SSH command on a 7.25.3
+  CHR, a firewall rule that cut off its own access was undone when the check
+  failed and ended the script. The router answered again about 8 seconds after
+  the start, 5 of them the script's own wait. A link that drops while the script
+  runs was not tried. The experiment that settles this, versions, transports and
+  the fallback (a scheduled restore) is
   [tikoci/quickchr#486](https://github.com/tikoci/quickchr/issues/486).
 - **Ready when:** the maintainer has reviewed this lean. The step-validation
   rule is then the first slice and amends the constitution.
@@ -344,10 +347,15 @@ that keeps growing is being used as an issue.
 - **Lean:** library first: one resolved, logged-in session (#401) and
   native-api tag multiplexing (#398), an array of retrieve requests in and an
   array of envelopes out. The CLI then gets attribute projection, `.query` and
-  several reads per call as flags. No query language. A result per read is the
-  part that joining commands with `;` lacks: on 7.25.3, one unknown menu is a
-  syntax error for the whole line, and nothing runs. SSH can share one login
-  too: eight commands at once over an OpenSSH `ControlMaster` ran in parallel.
+  several reads per call as flags. No query language.
+- **Measured on one 7.25.3 CHR with plain OpenSSH, not centrs**
+  ([commands and output](https://github.com/tikoci/centrs/pull/758#issuecomment-8267540346)):
+  joining reads with `;` gives no result per read when one of them doesn't
+  parse, such as an unknown menu: the whole line is a syntax error. Eight
+  commands ran in parallel over one login with `ControlMaster`. centrs can't
+  just adopt that: `execute --via ssh` sets `ControlPath=none`, because its
+  evidence that a write was sent comes from the login, and `retrieve` has no SSH
+  transport.
 - **Ready when:** now; native-api is the default (#588).
 - **Absorbed:** #398, #401.
 
@@ -397,8 +405,9 @@ that keeps growing is being used as an issue.
 
 ### MCP Apps for the person
 
-- **Question:** can a view made for one moment get a better answer from the
-  person than a line of text does? Agents already manage the commands. What
+- **Question:** an MCP App is an interactive tool result drawn in the chat. Can
+  one made for a single moment get a better answer from the person than a line
+  of text does? Agents already manage the commands. What
   goes wrong is on the other side: a prompt is accepted within seconds, or a
   cable goes into another port than the plan says.
 - **Lean, two candidate views**, both made when needed and thrown away, unlike a
@@ -412,16 +421,20 @@ that keeps growing is being used as an issue.
     routeros-muse's
     [`field-sheets`](https://github.com/tikoci/routeros-muse/blob/main/templates/network/.agents/skills/field-sheets/SKILL.md)
     skill.
-- **Lean, writes:** a tool with `visibility: ["app"]` must be left out of the
-  agent's list by the host
-  ([spec](https://github.com/modelcontextprotocol/ext-apps/blob/main/specification/2026-01-26/apps.mdx)),
-  so "Apply" can be a button that the agent can't press, where `confirm: true`
-  is a value it fills in itself. That only holds if the agent has no other write
-  access, such as a shell with the same login, and if the host follows the
-  spec. It is not what makes a change safe: that is the undo in Provisioning.
-- **Unknown:** which hosts draw them. In an earlier check T3 Code did for Codex
-  only (tikoci/app-t3code#29); recheck it, and Claude Code. Every view needs a
-  text result for the others.
+- **Lean, writes, after the read-only slice:** the host must leave a tool with
+  `visibility: ["app"]` out of the agent's list
+  ([spec](https://github.com/modelcontextprotocol/ext-apps/blob/main/specification/2026-01-26/apps.mdx)).
+  That hides the tool but approves nothing, and the host may skip asking the
+  user, so the app itself sends `confirm: true` only after the person clicks.
+  The CDB and validation gates apply to that write as to any other. It means
+  nothing while the agent has another way to write: `centrs_execute` with
+  `mcp=rw`, `centrs_devices`, which can set `mcp=rw` today (see Auth and
+  secrets), or a shell with the same login. The experiment has to close those.
+  Approval also doesn't make a change safe; the undo in Provisioning does that.
+- **Unknown:** which hosts draw them. T3 Code
+  [did for Codex only](https://github.com/tikoci/app-t3code/issues/29#issuecomment-6752053406)
+  when last checked; recheck it, and Claude Code. Every view needs a text result
+  for the others.
 - **First slice:** one read-only view, in an experiment rather than the released
   MCP server. Ask the same question as text and as a view, and compare the
   answers. Tables and topology come later, if at all.
