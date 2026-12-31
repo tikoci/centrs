@@ -1495,9 +1495,9 @@ function routerOsFailureFromResult(
 			: mapRouterOsEarlyStop(text, { context });
 	};
 	const error = failure({ via });
-	// At the marker it is a job's error, and every statement here has run.
-	if (!error || result.reachedEnd) return error;
-	if (!runsRawText(resolved) || via === "mac-telnet") return error;
+	// At the marker it is a job's error, and every statement here has run. A
+	// script sent without one can end the same way, so nothing more is known.
+	if (!error || result.reachedEnd !== false) return error;
 	// Without the gate RouterOS can refuse the script itself, before any of it
 	// runs. Code the script runs from elsewhere can return the same text later.
 	if (

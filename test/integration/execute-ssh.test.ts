@@ -491,6 +491,25 @@ describeFast("execute over ssh (per-command ssh host)", () => {
 				const ran = await executeEnvelope({ ...base, command, yes: true });
 				expect(ran.ok && ran.data, command).toEqual({ ret });
 			}
+			// A stored function's job fails, and the script goes on to its end. It
+			// is sent without the marker, so the failure does not say what ran.
+			for (const [command, ok] of [
+				[
+					":global i756job do={:return [:execute {:error boom} as-string]}",
+					true,
+				],
+				[
+					":global i756job; :local out [$i756job]; /system/note/set note=i756; :put $out",
+					false,
+				],
+			] as const) {
+				const ran = await executeEnvelope({ ...base, command, yes: true });
+				expect(ran.ok, command).toBe(ok);
+				expect(ran.warnings, command).toEqual([]);
+				if (ran.ok) continue;
+				expect(ran.error.code).toBe("routeros/command-failed");
+				expect(ran.error.context?.["partialRunPossible"]).toBeUndefined();
+			}
 			if (!routerOsAtLeast(version, SSH_FAILED_EXIT_STATUS_SINCE)) {
 				// A function that calls itself crashes the console, which prints no
 				// error and exits 0. On 7.26rc4 the session hangs instead.

@@ -850,10 +850,10 @@ RouterOS adds the address, refuses the queue, and gives no location:
 `invalid value for argument target:` and indented lines. Envelope: `ok: false`,
 `error.code=routeros/command-failed`, exit `1`, with that text in
 `error.context.detail`, `partialRunPossible: true`, and the
-`transport/write-outcome-unknown` warning. The same goes for
-`/snmp/community/add name=c addresses=zz`, `:local a 5; :set ($a->1) 5`,
-`:put ":return 5"; :put (1 / 0)`, `:put "\$[:return 5]"; :put (1 / 0)` and
-`/quit`, and from 7.24
+`transport/write-outcome-unknown` warning. The same goes when one of these
+takes the place of the queue command, after the address: `:local a 5; :set ($a->1) 5`,
+`/snmp/community/add name=c addresses=zz`, `:put ":return 5"; :put (1 / 0)`,
+`:put "\$[:return 5]"; :put (1 / 0)`, `/quit`, and from 7.24
 `/interface/print order-by=a,b,c,d`.
 
 These stay `ok: true`, with the output RouterOS gives: `:put "division by zero"`,

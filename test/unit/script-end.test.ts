@@ -103,6 +103,9 @@ describe("endMarkerFor (#756)", () => {
 		// Another definition, or none yet, when the function is called.
 		":if (false) do={:local f do={:put 1}}; :global f; $f",
 		":global f; $f; :global f do={:put 1}",
+		':put "$[:global f; $f]"; :global f do={:put 1}',
+		':put "a $[:put "$[:global f; $f]"]"; :global f do={:put 1}',
+		':put "$[:global f do={:put 1}]"; :global f; $f',
 		":local f do={:put 1}; :global f; $f",
 		":global g; :global f do={:put 1}; :set f $g; $f",
 		":global g; :global f do={:put 1}; :global f $g; $f",
@@ -491,6 +494,7 @@ for (const [via, start] of [
 				"/system/script/run x",
 				'[[:parse ":put 1"]]',
 				":global f; $f",
+				':put "$[:global f; $f]"; :global f do={:put 1}',
 				':put ([/system/ssh-exec command="x" as-value]->"output")',
 				':put ([/tool/fetch url="x" output=user as-value]->"data")',
 				`${WRITE}:put [:execute {:error boom} as-string]`,
@@ -555,6 +559,20 @@ for (const [via, start] of [
 			const { envelope, script } = await run(":put a \\\n", () => "a");
 			expect(script).toBe(":put a \\\n");
 			expect(envelope.ok && envelope.data).toEqual({ ret: "a" });
+		});
+
+		test("a failure without the marker does not say what ran", async () => {
+			const command = `:local out [:execute {:error boom} as-string]; ${WRITE}:put $out \\\n# end`;
+			const { envelope, script } = await run(
+				command,
+				() => "boom (:error; line 1)",
+			);
+			expect(script).toBe(command);
+			expect(!envelope.ok && envelope.error.code).toBe(
+				"routeros/command-failed",
+			);
+			expect(JSON.stringify(envelope)).not.toContain("partialRunPossible");
+			expect(envelope.warnings).toEqual([]);
 		});
 
 		test("the marker does not count toward the size limit", async () => {

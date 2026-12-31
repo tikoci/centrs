@@ -284,8 +284,8 @@ const MAX_SUBSTITUTION_DEPTH = 64;
 
 /**
  * The code of `script`: no comments, and `""` for each string. A `$[…]` or
- * `$(…)` in a string is code too, so each follows on a line of its own:
- * `:put "$[:return 5]"` returns 5, and `"\$[:return 5]"` is only text.
+ * `$(…)` in a string is code too, so each follows its string in brackets, where
+ * it runs: `:put "$[:return 5]"` returns 5, and `"\$[:return 5]"` is only text.
  */
 function scriptCode(script: string): string {
 	return codeOf(maskComments(toLf(script)), 0).replace(/\\\n/g, " ");
@@ -299,7 +299,6 @@ function toLf(script: string): string {
 function codeOf(masked: string, depth: number): string {
 	if (depth > MAX_SUBSTITUTION_DEPTH) return masked;
 	const code: string[] = [];
-	const inner: string[] = [];
 	let from = 0;
 	for (
 		let open = masked.indexOf('"');
@@ -312,12 +311,12 @@ function codeOf(masked: string, depth: number): string {
 			if (masked[i] === "\\") i++;
 			else if (masked[i] === "$" && /[[(]/.test(masked[i + 1] ?? "")) {
 				const part = scanStringInterpolation(masked, i + 1, end);
-				inner.push("\n", codeOf(part.range.masked, depth + 1));
+				code.push("[", codeOf(part.range.masked, depth + 1), "]");
 				i = part.end;
 			}
 		}
 		from = Math.max(end, open + 1);
 	}
-	code.push(masked.slice(from), ...inner);
+	code.push(masked.slice(from));
 	return code.join("");
 }

@@ -1257,6 +1257,10 @@ describeFast("a script that stops without a location (R8, #756)", () => {
 					":put a; /system/script/run i756-job",
 					':local f [:parse ":put [:execute {:error boom} as-string]"]; $f',
 					":global i756job; $i756job",
+					// Called before the script defines it again, the same way.
+					':put "$[:global i756job; $i756job]"; :global i756job do={:put [:execute {:error boom} as-string]}',
+					// Sent without the marker.
+					`:put [:execute {:error boom} as-string] \\\n# end`,
 					// Another router's error, here the CHR's own REST service.
 					`:local r [/tool/fetch url="http://127.0.0.1/rest/execute" http-method=post user=${auth.username} password="${auth.password}" http-header-field="Content-Type:application/json" http-data="{\\"script\\":\\":error boom\\",\\"as-string\\":\\"\\"}" output=user as-value]; :put ([:deserialize from=json value=($r->"data")]->"ret")`,
 				]) {
