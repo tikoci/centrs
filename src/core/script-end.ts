@@ -109,15 +109,21 @@ export interface ScriptEnd {
  * marker go too: how many RouterOS puts there depends on the last command, and
  * REST and the native API end no reply with one. Any other copy of the marker,
  * such as a command that prints the running script, is removed as well.
+ *
+ * `ending` holds the characters the transport takes off the end of a reply,
+ * which the marker has kept there.
  */
 export function readScriptEnd(
 	raw: string,
 	marker: string | undefined,
+	ending = LINE_BREAKS,
 ): ScriptEnd {
 	if (marker === undefined) return { text: raw };
-	const last = trimLineBreaks(raw);
+	const last = trimEnding(raw, LINE_BREAKS);
 	const reachedEnd = last.endsWith(marker);
-	const text = reachedEnd ? trimLineBreaks(last.slice(0, -marker.length)) : raw;
+	const text = reachedEnd
+		? trimEnding(last.slice(0, -marker.length), ending)
+		: raw;
 	return {
 		text: text
 			.replaceAll(endMarkerStatement(marker), "")
@@ -140,9 +146,13 @@ export function dropCutMarker(text: string, marker: string): string {
 	return text;
 }
 
-function trimLineBreaks(text: string): string {
+const LINE_BREAKS = "\r\n";
+/** What REST and the native API take off a reply; spaces stay (CHR 7.20.8 to 7.26rc4). */
+export const API_ENDING = "\t\r\n";
+
+function trimEnding(text: string, ending: string): string {
 	let end = text.length;
-	while (end > 0 && (text[end - 1] === "\n" || text[end - 1] === "\r")) end--;
+	while (end > 0 && ending.includes(text[end - 1] ?? " ")) end--;
 	return text.slice(0, end);
 }
 

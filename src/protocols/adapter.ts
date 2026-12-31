@@ -21,7 +21,11 @@ import {
 	probeDeviceVersion,
 } from "../core/preflight.ts";
 import { mapRouterOsError } from "../core/routeros-errors.ts";
-import { endMarkerStatement, readScriptEnd } from "../core/script-end.ts";
+import {
+	API_ENDING,
+	endMarkerStatement,
+	readScriptEnd,
+} from "../core/script-end.ts";
 import { CentrsError } from "../errors.ts";
 import { formatEndpoint } from "./endpoint.ts";
 import type { RouterOsProtocol } from "./index.ts";
@@ -1504,7 +1508,7 @@ function readMarkedResult(
 ): ProtocolExecuteResult {
 	if (endMarker === undefined) return result;
 	if (result.ret === undefined) return { ...result, reachedEnd: false };
-	const { text, reachedEnd } = readScriptEnd(result.ret, endMarker);
+	const { text, reachedEnd } = readScriptEnd(result.ret, endMarker, API_ENDING);
 	return { ...result, ret: text, reachedEnd };
 }
 

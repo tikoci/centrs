@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { lastRouterOsText } from "../../src/core/routeros-errors.ts";
 import {
+	API_ENDING,
 	dropCutMarker,
 	endMarkerFor,
 	endMarkerStatement,
@@ -232,6 +233,15 @@ describe("readScriptEnd (#756)", () => {
 				reachedEnd: true,
 			});
 		}
+	});
+
+	test("the APIs take tabs off the end too, and keep spaces", () => {
+		const read = (text: string) =>
+			readScriptEnd(`${text}\r\n${MARKER}`, MARKER, API_ENDING).text;
+		expect(read("a\tb\t")).toBe("a\tb");
+		expect(read("a\n\t\n")).toBe("a");
+		expect(read("a  \t ")).toBe("a  \t ");
+		expect(readScriptEnd(`a\t\r\n${MARKER}`, MARKER).text).toBe("a\t");
 	});
 
 	test("a reply without the marker is unchanged, its ending included", () => {

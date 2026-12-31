@@ -1284,6 +1284,9 @@ describeFast("a script that stops without a location (R8, #756)", () => {
 					[':put ""', ""],
 					[':put "a\\n\\n"', "a"],
 					[":put *1A", "*1A"],
+					// Trailing tabs go, as RouterOS does it, and spaces stay.
+					[':put "a\\tb\\t"', "a\tb"],
+					[':put "a\\t "', "a\t "],
 					[":put a \\\n", "a"],
 					[":put a; # end", "a"],
 					[":put a \\\n# note", "a"],

@@ -155,9 +155,9 @@ selection**, examples F1–F5). `romon` and `winbox-terminal` remain
     `install`, `downgrade`, `apply-changes`). A restart is a success over SSH, but
     with a statement after it RouterOS prints `interrupted`.
   - These commands are found by name, in any spelling or abbreviation and wherever
-    they appear outside strings and comments. An argument that looks like one,
-    such as `:log info reboot`, therefore counts; quote it
-    (`:log info "reboot"`) to keep the marker.
+    they appear outside strings and comments (and, more than 64 substitutions
+    deep, inside strings too). An argument that looks like one, such as `:log info
+    reboot`, therefore counts; quote it (`:log info "reboot"`) to keep the marker.
   - `/import verbose=yes` gives no location, so on `rest-api` and `native-api`
     `Script Error:` after its `#line N` echo is the sign. An `:error` message with
     a `#line N` line of its own is missed.

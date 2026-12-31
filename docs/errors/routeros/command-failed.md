@@ -32,4 +32,7 @@ imported file, do that on a later line of the file.
 
 `execute` can tell a caught error from a failure, except in a script that runs
 stored code (`/import` included) or returns another command's output, such as
-`:execute … as-string`. Those can get this error for text they print last.
+`:execute … as-string`. Those can get this error for text they print last, and so
+can a script that is sent without the end marker, such as one that ends in a `\`
+continuation. The [execute README](../../../commands/execute/README.md) lists the
+cases.
