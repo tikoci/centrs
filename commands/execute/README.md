@@ -111,11 +111,12 @@ selection**, examples F1–F5). `romon` and `winbox-terminal` remain
   marker, over `rest-api`, `native-api` and `ssh`. RouterOS stops a script at
   its first uncaught error, so the marker shows that the script ran to its end.
   - **Marker printed: success**, whatever the text says. A caught error that the
-    script prints last is output. The exception is a script that may run
-    `:execute`, itself or in stored code, `:parse`d code or a function from a
-    global it does not define: with `as-string`, RouterOS returns a failed job's
-    error as text, so text that matches a known error is still a failure (#743).
-    It has no `partialRunPossible`, because the script itself ran to its end.
+    script prints last is output. The exception is a script that may return
+    another command's output: with `:execute`, `/system/ssh-exec`, `/tool/fetch`
+    or `run-script`, itself or in stored code, `:parse`d code or a function from a
+    global it does not define. If that command fails, its error is only text to
+    the script, so text that matches a known error is still a failure (#743). It
+    has no `partialRunPossible`, because the script itself ran to its end.
   - **Marker missing: failure.** Text that matches a known error keeps that
     error's code, and anything else is `routeros/command-failed`. All of the
     output is in `context.detail` (`context.output` over SSH). A script with
@@ -144,12 +145,13 @@ selection**, examples F1–F5). `romon` and `winbox-terminal` remain
     missed, and so is a `:return` without a value on 7.20.8. So is a `/quit` in a
     script like this, because `:return "interrupted"` gives the same reply. Over
     SSH a top-level `:return` is a failure ([SSH exit status](#ssh-exit-status)).
-  - A script that is sent without the marker: one that ends in `\` and a line
-    break, or continues into a comment at its end; one with an unbalanced quote or
-    bracket (only with `--validate=false`); and, over SSH, one that runs stored
-    code (`/import`, `/system/script/run`), code from `:parse`, a function when it
-    also reads a global that it does not define (`:global f; $f`), or a command
-    that restarts the router (`reboot`, `shutdown`, `reset-configuration`,
+  - A script that is sent without the marker: one longer than 60,000 bytes (as
+    JSON), because RouterOS refuses requests over 64 KiB; one that ends in `\` and
+    a line break, or continues into a comment at its end; one with an unbalanced
+    quote or bracket (only with `--validate=false`); and, over SSH, one that runs
+    stored code (`/import`, `/system/script/run`), code from `:parse`, a function
+    when it also reads a global that it does not define (`:global f; $f`), or a
+    command that restarts the router (`reboot`, `shutdown`, `reset-configuration`,
     `install`, `downgrade`, `apply-changes`). A restart is a success over SSH, but
     with a statement after it RouterOS prints `interrupted`.
   - These commands are found by name, in any spelling or abbreviation and wherever

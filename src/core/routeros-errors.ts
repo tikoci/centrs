@@ -66,6 +66,8 @@ export interface MapRouterOsErrorOptions {
 	context?: Record<string, unknown>;
 	/** The script that returned the text; one that reads the log may end like a failure. */
 	script?: string;
+	/** Whether that script is known to have run to its end (#756). */
+	scriptEnded?: boolean;
 }
 
 /** What a rule's `build` step contributes to the resulting error. */
@@ -609,8 +611,9 @@ function scriptStoppedError(
 		summary: failure
 			? `RouterOS command failed: ${failure}`
 			: `RouterOS stopped the script with an error that has no message: \`${last}\`.`,
-		remediation:
-			"RouterOS stopped the script at this error, so the statements before it have already run. Check their effect, then fix the failing statement.",
+		remediation: opts.scriptEnded
+			? "The script itself ran to its end. The error is in the output of a command that it ran, such as an `:execute` job or a stored script. Fix that command."
+			: "RouterOS stopped the script at this error, so the statements before it have already run. Check their effect, then fix the failing statement.",
 		context: { detail: raw, failure, ...opts.context },
 		causeData: raw,
 	});

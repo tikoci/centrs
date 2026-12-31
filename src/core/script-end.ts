@@ -33,6 +33,9 @@ export function endMarkerStatement(marker: string): string {
 	return `:put "${marker}"`;
 }
 
+/** Well under the 65,464 bytes the APIs take and 65,510 over SSH (CHR 7.24.8). */
+const MAX_MARKED_BYTES = 60_000;
+
 /**
  * The marker to send with `script`, or `undefined` when it must be sent as
  * written.
@@ -42,6 +45,7 @@ export function endMarkerStatement(marker: string): string {
  * - After a stray `}` RouterOS drops the rest, so the marker would never print.
  *   Other broken scripts are refused with a position, which an appended line
  *   would move. The gate refuses all of these; `--no-validate` does not.
+ * - RouterOS refuses a request over 64 KiB, which the added line could reach.
  * - Over SSH, a command that restarts the router ends the session: exit 0 as
  *   written, but `interrupted` when a statement follows it. Code that is not in
  *   the script can hold such a command. REST answers HTTP 400 either way.
@@ -50,6 +54,10 @@ export function endMarkerFor(
 	script: string,
 	via: "rest-api" | "native-api" | "ssh",
 ): string | undefined {
+	// As JSON, because REST sends it that way and it is never shorter.
+	if (Buffer.byteLength(JSON.stringify(script)) > MAX_MARKED_BYTES) {
+		return undefined;
+	}
 	const lines = toLf(script);
 	if (/\\\s*$/.test(maskComments(lines))) return undefined;
 	const { defects, discardFrom } = segmentStatements(lines);
@@ -81,12 +89,12 @@ export function mayHaveReturned(script: string): boolean {
 }
 
 /**
- * Whether `script` may run a job with `:execute`, itself or in code that is not
- * in its text. With `as-string` RouterOS returns a failed job's error as text,
- * and the script goes on to its end.
+ * Whether `script` may run a command that returns another command's output, itself
+ * or in code that is not in its text. If that other command fails, its error is
+ * returned as text and the script goes on to its end.
  */
 export function mayRunJob(script: string): boolean {
-	return hasWord(wordsIn(scriptCode(script)), EXECUTE) || runsOtherCode(script);
+	return hasWord(wordsIn(scriptCode(script)), JOBS) || runsOtherCode(script);
 }
 
 export interface ScriptEnd {
@@ -148,7 +156,13 @@ const OTHER_CODE: readonly CommandName[] = [
 	["parse", 2],
 	["environment", 2],
 ];
-const EXECUTE: readonly CommandName[] = [["execute", 3]];
+/** `:execute … as-string`, and commands that run one on another host. */
+const JOBS: readonly CommandName[] = [
+	["execute", 3],
+	["ssh-exec", 4],
+	["fetch", 2],
+	["run-script", 5],
+];
 const SCRIPT: readonly CommandName[] = [["script", 3]];
 const RUN: readonly CommandName[] = [["run", 2]];
 const RESTARTS: readonly CommandName[] = [
@@ -256,7 +270,7 @@ function readsOuterGlobal(code: string): boolean {
 }
 
 /** Substitutions nested deeper than this are kept whole, strings included. */
-const MAX_SUBSTITUTION_DEPTH = 16;
+const MAX_SUBSTITUTION_DEPTH = 64;
 
 /**
  * The code of `script`: no comments, and `""` for each string. A `$[…]` or

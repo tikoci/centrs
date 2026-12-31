@@ -28,5 +28,8 @@ In `api /execute`, a script that catches an error and prints it
 last (`:onerror e in={…} do={:put $e}`) returns the same text as one that failed,
 so it gets this error too. So does an `/import verbose=yes` file that prints
 `Script Error:` last. Print something else last to show that it succeeded; in an
-imported file, do that on a later line of the file. `execute` can tell the two
-apart.
+imported file, do that on a later line of the file.
+
+`execute` can tell a caught error from a failure, except in a script that runs
+stored code (`/import` included) or returns another command's output, such as
+`:execute … as-string`. Those can get this error for text they print last.

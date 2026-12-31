@@ -485,6 +485,8 @@ describeFast("execute over ssh (per-command ssh host)", () => {
 				[":put a; # end", "a"],
 				[":put a \\\n# note", "a"],
 				[':put "a\\n"', "a"],
+				// The longest command RouterOS takes over SSH.
+				[`:local body "${"a".repeat(65_477)}"; :put [:len $body]`, "65477"],
 			] as const) {
 				const ran = await executeEnvelope({ ...base, command, yes: true });
 				expect(ran.ok && ran.data, command).toEqual({ ret });

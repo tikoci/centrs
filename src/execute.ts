@@ -1485,6 +1485,7 @@ function routerOsFailureFromResult(
 								: "native-api",
 						context,
 						script,
+						scriptEnded: result.reachedEnd === true,
 					})
 				: undefined;
 		if (known || result.reachedEnd !== false) return known;

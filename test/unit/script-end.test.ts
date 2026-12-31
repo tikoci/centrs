@@ -66,6 +66,9 @@ describe("endMarkerFor (#756)", () => {
 		":put a \\\n# note",
 		":put a \\\n# note\n",
 		"# before\r:put a \\\r# after",
+		// RouterOS refuses a request over 64 KiB; quotes are escaped in JSON.
+		`:local a "${"a".repeat(60_000)}"; :put b`,
+		`:put 1;${':put "a";'.repeat(5_500)}`,
 		":put a\\",
 		":put a }",
 		"{ :put a",
@@ -162,6 +165,12 @@ describe("mayHaveReturned (#756)", () => {
 		'/x add on-event=":return 5"',
 	])("%j cannot", (script) => expect(mayHaveReturned(script)).toBe(false));
 
+	test("a literal in deeply nested strings is not code", () => {
+		let value = '"return"';
+		for (let i = 0; i < 40; i++) value = `"$[:len ${value}]"`;
+		expect(mayHaveReturned(`:put ${value}; :put (1 / 0)`)).toBe(false);
+	});
+
 	test("a long script is read in linear time", () => {
 		const start = performance.now();
 		for (const piece of [
@@ -201,7 +210,7 @@ describe("mayHaveReturned (#756)", () => {
 			"onerror",
 		]) {
 			for (const long of [" ".repeat(200_000), `# ${"x".repeat(200_000)}`]) {
-				endMarkerFor(`${start} ${long}z`, "ssh");
+				runsOtherCode(`${start} ${long}z`);
 			}
 		}
 		expect(performance.now() - start).toBeLessThan(3_000);
@@ -472,13 +481,17 @@ for (const [via, start] of [
 				"/system/script/run x",
 				'[[:parse ":put 1"]]',
 				":global f; $f",
+				':put ([/system/ssh-exec command="x" as-value]->"output")',
+				':put ([/tool/fetch url="x" output=user as-value]->"data")',
 				`${WRITE}:put [:execute {:error boom} as-string]`,
 			]) {
 				const { envelope } = await run(command, (sent) =>
 					replyToEnd(sent, "boom (:error; line 1)"),
 				);
 				expect(envelope.ok, command).toBe(false);
-				// The script itself ran to its end.
+				expect(envelope.ok || envelope.error.remediation).toContain(
+					"ran to its end",
+				);
 				expect(JSON.stringify(envelope)).not.toContain("partialRunPossible");
 				expect(envelope.warnings).toEqual([]);
 			}

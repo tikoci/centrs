@@ -1257,6 +1257,8 @@ describeFast("a script that stops without a location (R8, #756)", () => {
 					":put a; /system/script/run i756-job",
 					':local f [:parse ":put [:execute {:error boom} as-string]"]; $f',
 					":global i756job; $i756job",
+					// Another router's error, here the CHR's own REST service.
+					`:local r [/tool/fetch url="http://127.0.0.1/rest/execute" http-method=post user=${auth.username} password="${auth.password}" http-header-field="Content-Type:application/json" http-data="{\\"script\\":\\":error boom\\",\\"as-string\\":\\"\\"}" output=user as-value]; :put ([:deserialize from=json value=($r->"data")]->"ret")`,
 				]) {
 					const envelope = await run(failing);
 					const failed = expectExecuteFailure(
@@ -1289,6 +1291,8 @@ describeFast("a script that stops without a location (R8, #756)", () => {
 					[":put before; :retu 5", "before\r\n5"],
 					[":put before; /system/script/run i756", "before\r\nstored\r\n5"],
 					[":put [:execute {:put a} as-string]", "a"],
+					// RouterOS takes 65,464 bytes here, so there is no room for more.
+					[`:local body "${"a".repeat(65_431)}"; :put [:len $body]`, "65431"],
 					["/system\\ script run i756", "stored\r\n5"],
 					[':return "interrupted"; /quit', "interrupted"],
 					[':if (false) do={/quit}; :return "interrupted"', "interrupted"],
