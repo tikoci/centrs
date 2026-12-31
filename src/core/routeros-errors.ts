@@ -562,7 +562,9 @@ export function lastRouterOsText(output: string): string {
 	let from = lines.length - 1;
 	if (
 		lines[from] === "interrupted" &&
-		/^Failed to /.test(lines[from - 1] ?? "")
+		/^Failed to (?:save|restore) system configuration/.test(
+			lines[from - 1] ?? "",
+		)
 	) {
 		from--;
 	}

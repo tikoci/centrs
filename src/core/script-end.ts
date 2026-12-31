@@ -56,9 +56,7 @@ export function endMarkerFor(
 		return undefined;
 	}
 	if (via === "ssh") {
-		const restarts = commandsIn(scriptCode(script)).some((words) =>
-			words.some((word) => names(word, RESTARTS)),
-		);
+		const restarts = hasWord(wordsIn(scriptCode(script)), RESTARTS);
 		if (restarts || runsOtherCode(script)) return undefined;
 	}
 	return newEndMarker();
@@ -67,20 +65,18 @@ export function endMarkerFor(
 /**
  * Whether `script` may have ended early without failing, when it returned
  * `text` without its marker. `:put a; :return 5` returns `a` and `5`, and a
- * stored script that ends in `:return` does the same. A `:return` in a function
- * body ends only the function, but it is not told apart here. A `/quit` ends a
- * script too, and is a failure.
+ * stored script that ends in `:return` does the same. A `:return` that did not
+ * run, or that ended only a function, is not told apart here.
+ *
+ * A `/quit` ends a script too, prints `interrupted` last, and is a failure. A
+ * script that has that text itself could have returned it.
  */
 export function mayHaveReturned(script: string, text: string): boolean {
-	const commands = commandsIn(scriptCode(script));
-	const quit =
-		/(?:^|\n)interrupted\s*$/.test(text) &&
-		commands.some((words) => names(words[0], QUIT));
-	return (
-		!quit &&
-		(commands.some((words) => names(words[0], RETURN)) ||
-			runsStoredCode(commands))
-	);
+	const words = wordsIn(scriptCode(script));
+	if (runsStoredCode(words)) return true;
+	if (!hasWord(words, RETURN)) return false;
+	const quit = hasWord(words, QUIT) && /(?:^|\n)interrupted\s*$/.test(text);
+	return !quit || script.includes("interrupted");
 }
 
 export interface ScriptEnd {
@@ -114,11 +110,15 @@ export function readScriptEnd(
 
 /**
  * Output cut off by a timeout, without the start of a marker that was still
- * arriving. A shorter piece than `centrs-` is left: it can be output.
+ * arriving. A piece without any of the random part can be output: it is removed
+ * only as a line of its own, and not when shorter than `centrs-`.
  */
 export function dropCutMarker(text: string, marker: string): string {
 	for (let length = marker.length - 1; length >= "centrs-".length; length--) {
-		if (text.endsWith(marker.slice(0, length))) return text.slice(0, -length);
+		if (!text.endsWith(marker.slice(0, length))) continue;
+		const rest = text.slice(0, -length);
+		const random = length > "centrs-end-".length;
+		return random || rest === "" || rest.endsWith("\n") ? rest : text;
 	}
 	return text;
 }
@@ -147,75 +147,117 @@ const RESTARTS: readonly CommandName[] = [
 	["apply-changes", 3],
 ];
 
-// cspell:ignore retu
+// cspell:ignore retu glo
 /** RouterOS takes a command by any unambiguous prefix: `:retu 5`, `/sys reb`. */
-function names(
-	word: string | undefined,
+function hasWord(
+	words: ReadonlySet<string>,
 	commands: readonly CommandName[],
 ): boolean {
-	return (
-		word !== undefined &&
-		commands.some(
-			([name, shortest]) => word.length >= shortest && name.startsWith(word),
-		)
-	);
+	return commands.some(([name, shortest]) => {
+		for (let length = shortest; length <= name.length; length++) {
+			if (words.has(name.slice(0, length))) return true;
+		}
+		return false;
+	});
 }
 
-const COMMAND =
-	/(?:^|[;{[\n])[^\S\n]*(:|\/|)[^\S\n]*((?:[a-z][\w-]*|\.\.)(?![\w=-])(?:[ \t/]+(?:[a-z][\w-]*|\.\.)(?![\w=-]))*)/gi;
-
 /**
- * The command at the start of each statement, block and substitution. The words
- * after a `:command` are its arguments: `:put reboot` restarts nothing. After a
- * menu path they can be either, so all are kept.
+ * The bare word that `:put`, `:global` or `:local` takes is not a command, and
+ * `/certificate import` runs no script.
  */
-function commandsIn(code: string): string[][] {
-	return [...code.matchAll(COMMAND)].map(([, sigil, text = ""]) => {
-		const words = text.toLowerCase().split(/[ \t/]+/);
-		return sigil === ":" ? words.slice(0, 1) : words;
-	});
+const NOT_A_COMMAND =
+	/(^|[;{[\n])[^\S\n]*(?:[:/][^\S\n]*)?(?:(?:put|global|local)[^\S\n]+[\w-]+|certificate(?:[^\S\n]+|\/)import(?![\w-]))/gi;
+/** Not `$name`, `name=`, `=value`, or a later value in a list. */
+const WORD = /(?<![\w$=,!.-])[a-z][\w-]*(?![\w=-])/gi;
+
+/**
+ * Every word in `code` that could be a command. RouterOS has many spellings for
+ * one (`/system\ script run`, `/system; script; run`), so this does not work out
+ * which words are. An argument such as `:log info reboot` counts too, and then
+ * the script is judged without the marker.
+ */
+function wordsIn(code: string): ReadonlySet<string> {
+	return new Set(
+		code
+			.replace(NOT_A_COMMAND, "$1")
+			.match(WORD)
+			?.map((word) => word.toLowerCase()),
+	);
 }
 
-/** `/import`, or `/system script run`, which can also go to the menu first. */
-function runsStoredCode(commands: readonly string[][]): boolean {
-	const inScript = commands.some((words) =>
-		words.some((word) => names(word, SCRIPT)),
+/** `/import` or `/system script run`. */
+function runsStoredCode(words: ReadonlySet<string>): boolean {
+	return (
+		hasWord(words, IMPORT) || (hasWord(words, SCRIPT) && hasWord(words, RUN))
 	);
-	return commands.some((words) => {
-		if (names(words[0], IMPORT)) return true;
-		const script = words.findIndex((word) => names(word, SCRIPT));
-		return script >= 0
-			? words.slice(script + 1).some((word) => names(word, RUN))
-			: inScript && names(words[0], RUN);
-	});
 }
 
 /**
- * Whether `script` runs code that is not in its own text: stored code, code it
- * builds with `:parse`, or a function it does not define with a literal
- * `do={…}`. `:global f; $f` runs what an earlier script stored.
+ * Whether `script` may run code that is not in its own text: stored code, code
+ * it builds with `:parse`, or a function that is not certainly its own.
+ * `:global f; $f` runs what an earlier script stored.
  */
 export function runsOtherCode(script: string): boolean {
 	const code = scriptCode(script);
-	const commands = commandsIn(code);
-	if (
-		runsStoredCode(commands) ||
-		commands.some((words) => names(words[0], PARSE))
-	) {
-		return true;
-	}
-	const defined = new Set(
-		[...code.matchAll(FUNCTION_DEFINITION)].map(([, name]) => name),
-	);
+	const words = wordsIn(code);
+	if (runsStoredCode(words) || hasWord(words, PARSE)) return true;
+	const own = ownFunctions(code);
 	return [...code.matchAll(FUNCTION_CALL)].some(
-		([, name]) => name === undefined || !defined.has(name),
+		({ 1: name, index }) =>
+			name === undefined || index < (own.get(name) ?? Number.POSITIVE_INFINITY),
 	);
 }
 
-const FUNCTION_DEFINITION =
-	/:(?:global|local)[ \t]+([\w-]+)[ \t]+do[ \t]*=?[ \t]*\{/gi;
-/** `$f` or `$"f"` where a command goes. A quoted name is not kept. */
-const FUNCTION_CALL = /(?:^|[;{[\n])[^\S\n]*\$(?:([\w-]+)|"")/g;
+/** `$f`, `$"f"` or `($a->"f")` where code goes. A quoted name is not kept. */
+const FUNCTION_CALL =
+	/(?:^|[;{[\n]|(?<![\w-])(?:do|else|on-error|command|time)[ \t=])[^\S\n]*(?:\$(?:([\w-]+)|"")|\()/gi;
+/** A variable declared or set, and what follows its name. */
+const ASSIGNMENT =
+	/(?<![\w$=-])(glo[a-z]*|loc[a-z]*|set)[^\S\n]+([\w-]+|"")[^\S\n]*(do[^\S\n]*(?:=[^\S\n]*)?\{|[;}\]\n]|$)?/gi;
+
+/**
+ * The functions that `code` certainly defines itself, each with the offset of
+ * its definition: a `do={…}` outside any block, with nothing in the script that
+ * could give the name another value.
+ */
+function ownFunctions(code: string): ReadonlyMap<string, number> {
+	const own = new Map<string, number>();
+	const globals = new Set<string>();
+	const declared = new Set<string>();
+	const unsure = new Set<string>();
+	let depth = 0;
+	let at = 0;
+	for (const {
+		0: match,
+		1: verb = "",
+		2: name = "",
+		3: next,
+		index,
+	} of code.matchAll(ASSIGNMENT)) {
+		for (; at < index; at++) {
+			if ("{[(".includes(code[at] ?? "")) depth++;
+			else if ("}])".includes(code[at] ?? "")) depth--;
+		}
+		const isGlobal = /^g/i.test(verb);
+		if (/^do/i.test(next ?? "")) {
+			if (depth === 0 && !own.has(name)) {
+				own.set(name, index + match.length);
+				if (isGlobal) globals.add(name);
+			}
+		} else if (isGlobal && next !== undefined) declared.add(name);
+		else unsure.add(name);
+	}
+	for (const name of own.keys()) {
+		if (
+			unsure.has(name) ||
+			unsure.has('""') ||
+			(declared.has(name) && !globals.has(name))
+		) {
+			own.delete(name);
+		}
+	}
+	return own;
+}
 
 /** Substitutions nested deeper than this are kept whole, strings included. */
 const MAX_SUBSTITUTION_DEPTH = 16;

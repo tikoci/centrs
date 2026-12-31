@@ -1254,6 +1254,9 @@ describeFast("a script that stops without a location (R8, #756)", () => {
 					[":put before; :return 5", "before\r\n5"],
 					[":put before; :retu 5", "before\r\n5"],
 					[":put before; /system/script/run i756", "before\r\nstored\r\n5"],
+					["/system\\ script run i756", "stored\r\n5"],
+					[':return "interrupted"; /quit', "interrupted"],
+					[':if (false) do={/quit}; :return "interrupted"', "interrupted"],
 				] as const) {
 					const ok = expectExecuteSuccess(await run(command), via);
 					expect(ok.data, command).toEqual({

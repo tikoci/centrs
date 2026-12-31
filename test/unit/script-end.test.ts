@@ -6,6 +6,7 @@ import {
 	endMarkerStatement,
 	mayHaveReturned,
 	readScriptEnd,
+	runsOtherCode,
 } from "../../src/core/script-end.ts";
 import type { CentrsError } from "../../src/errors.ts";
 import { executeEnvelope } from "../../src/execute.ts";
@@ -37,7 +38,10 @@ describe("endMarkerFor (#756)", () => {
 		":put é",
 		'/system/backup/load name=x password="reboot"',
 		":do { :put 1 } while=(false)",
-		":put reboot; :log info shutdown",
+		":put reboot; /put reboot; put shutdown; :local install",
+		"/system/script/add name=x policy=read,reboot comment=reboot",
+		"/ip address add comment=x\n:local f do={:return 1}; :put [$f]",
+		":global f do={:put 1}; :global f; $f",
 		"# c:\\",
 		":put a\n# c:\\",
 		':put "run \\$[/system reboot]"',
@@ -87,6 +91,17 @@ describe("endMarkerFor (#756)", () => {
 		":global f; $f",
 		":global f; :put [$f 1]",
 		':global "f"; $"f"',
+		"/system\\ reboot",
+		// Another definition, or none yet, when the function is called.
+		":if (false) do={:local f do={:put 1}}; :global f; $f",
+		":global f; $f; :global f do={:put 1}",
+		":local f do={:put 1}; :global f; $f",
+		":global g; :global f do={:put 1}; :set f $g; $f",
+		":global g; :global f do={:put 1}; :global f $g; $f",
+		":global f; :if (true) do=$f",
+		':global a; [($a->"f")]',
+		// Not a restart, but not told apart.
+		":log info shutdown",
 	])("%j can restart the router, so SSH sends it as written", (script) => {
 		expect(endMarkerFor(script, "ssh")).toBeUndefined();
 		expect(endMarkerFor(script, "rest-api")).toBeDefined();
@@ -109,6 +124,10 @@ describe("mayHaveReturned (#756)", () => {
 		"/ system script { run x }",
 		"/ip address; .. .. system script run x",
 		':put "a $[:len "b $[:return 5]"]"',
+		"/system\\ script run x",
+		"/certificate; /import x.rsc",
+		// Not a return, but not told apart.
+		"/system/script/print; :log info run",
 	])("%j can", (script) =>
 		expect(mayHaveReturned(script, "a\r\n5")).toBe(true),
 	);
@@ -126,6 +145,7 @@ describe("mayHaveReturned (#756)", () => {
 		':put "\\$[:return 5]"',
 		':put "return $[:len abc]"',
 		":put script; :put run",
+		"/put return",
 		"/system/script/print; :put run",
 		'/x add on-event=":return 5"',
 	])("%j cannot", (script) =>
@@ -136,7 +156,13 @@ describe("mayHaveReturned (#756)", () => {
 		const script = ":if (false) do={:return 5}; /quit";
 		expect(mayHaveReturned(script, "a\r\ninterrupted")).toBe(false);
 		expect(mayHaveReturned(script, "a\r\n5")).toBe(true);
-		expect(mayHaveReturned(':return "interrupted"', "interrupted")).toBe(true);
+		for (const returned of [
+			':return "interrupted"',
+			':return "interrupted"; /quit',
+			':if (false) do={/quit}; :return "interrupted"',
+		]) {
+			expect(mayHaveReturned(returned, "interrupted"), returned).toBe(true);
+		}
 	});
 
 	test("a long script is read in linear time", () => {
@@ -152,10 +178,24 @@ describe("mayHaveReturned (#756)", () => {
 			"\\\n",
 			'\\"',
 			"\n",
+			" ",
+			"\t:",
+			":local f do ",
+			":set f ",
+			"do=",
+			"{",
+			"# ",
 		]) {
 			const script = `:put 1;${piece.repeat(20_000)}`;
 			mayHaveReturned(script, "a");
 			endMarkerFor(script, "ssh");
+			runsOtherCode(script);
+		}
+		// One long run after a word that can start a match.
+		for (const start of [":put a;", ":local f do", "put", "$f;do"]) {
+			for (const long of [" ".repeat(200_000), `# ${"x".repeat(200_000)}`]) {
+				endMarkerFor(`${start} ${long}z`, "ssh");
+			}
 		}
 		expect(performance.now() - start).toBeLessThan(3_000);
 	});
@@ -198,6 +238,10 @@ describe("dropCutMarker (#756)", () => {
 		["a\r\ncentrs-end-0123", "a\r\n"],
 		["a\r\ncentrs-", "a\r\n"],
 		["a\r\ncentrs", "a\r\ncentrs"],
+		["section-centrs-", "section-centrs-"],
+		["a\r\nb-centrs-end-", "a\r\nb-centrs-end-"],
+		["centrs-end-", ""],
+		["b centrs-end-0", "b "],
 		["a\r\ncentrs-end-9", "a\r\ncentrs-end-9"],
 		["a", "a"],
 	])("%j", (text, rest) => expect(dropCutMarker(text, MARKER)).toBe(rest));
@@ -214,6 +258,11 @@ describe("lastRouterOsText", () => {
 			"Failed to save system configuration backup interrupted",
 		],
 		["a\r\ninterrupted", "interrupted"],
+		["Failed to connect\r\ninterrupted", "interrupted"],
+		[
+			"Failed to restore system configuration\r\ninterrupted",
+			"Failed to restore system configuration interrupted",
+		],
 		["interrupted", "interrupted"],
 		["before\r\ncannot make shallow copy", "cannot make shallow copy"],
 		["  only indented", "only indented"],

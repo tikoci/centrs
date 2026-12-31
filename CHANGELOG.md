@@ -312,10 +312,12 @@ to `@next`; `@latest` stays on 0.1.10.
   address added. `execute` now adds a last statement that prints a random marker,
   and reports a script that does not reach it as failed, with
   `context.partialRunPossible` and `transport/write-outcome-unknown` when earlier
-  statements may have changed the router. The marker never appears in results.
-  A caught error that a script prints last is now a success, and a script that
-  runs `/quit` is a failure on all three. `api /execute` and `mac-telnet` work
-  as before. `commands/execute/README.md` lists what is still missed.
+  statements may have changed the router. The marker is removed from results. A
+  caught error that a script prints last is now a success, and `/quit` is a
+  failure on all three. Scripts that can end early without failing, such as with
+  `:return` over `rest-api` and `native-api`, keep the earlier rules, and
+  `api /execute` and `mac-telnet` work as before. `commands/execute/README.md`
+  lists these cases and what is still missed.
 - `/system/backup/load` of a missing file on RouterOS 7.20.8 is
   `routeros/command-failed`, not `routeros/unknown-path` (#756).
 
