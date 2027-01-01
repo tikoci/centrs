@@ -52,16 +52,18 @@ interface AbsentPath {
 	segment: string;
 }
 
+/** `diagnostic` is `output` from the rejection on, without text echoed before it. */
 export function absentMenuError(
 	cli: string,
 	output: string,
 	position: RouterOsErrorPosition | undefined,
 	via: string,
+	diagnostic: string,
 ): CentrsError | undefined {
 	if (position === undefined) return undefined;
 	const offset = offsetOf(cli, position);
 	if (offset === undefined) return undefined;
-	const absent = locateAbsentPath(cli, output, offset);
+	const absent = locateAbsentPath(cli, diagnostic, offset);
 	if (absent === undefined) return undefined;
 
 	const segments = expandAbbreviations(absent.segments);
@@ -140,10 +142,10 @@ function offsetOf(
 
 function locateAbsentPath(
 	cli: string,
-	output: string,
+	diagnostic: string,
 	offset: number,
 ): AbsentPath | undefined {
-	const named = output.match(BAD_COMMAND_NAME);
+	const named = diagnostic.match(BAD_COMMAND_NAME);
 	if (named) {
 		const segment = named[1] as string;
 		if (cli.slice(offset, offset + segment.length) !== segment)
@@ -152,7 +154,8 @@ function locateAbsentPath(
 			? slashRun(cli, offset, offset + segment.length)
 			: spaceSpelling(cli, offset, segment);
 	}
-	if (!BARE_SYNTAX_ERROR.test(output) || cli[offset] !== "/") return undefined;
+	if (!BARE_SYNTAX_ERROR.test(diagnostic) || cli[offset] !== "/")
+		return undefined;
 	let start = offset;
 	while (start > 0 && NAME.test(cli[start - 1] as string)) start--;
 	if (start === offset || cli[start - 1] !== "/") return undefined;

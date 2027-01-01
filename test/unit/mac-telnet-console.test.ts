@@ -484,6 +484,98 @@ describe("parse-oracle.json (GH#230 frozen fixtures, CHR 7.23.3)", () => {
 		}
 	});
 
+	// #755: replies captured on CHR 7.20.8, 7.24.8, 7.25.3 and 7.26rc4, the same
+	// over REST, native API, SSH and MAC-Telnet.
+	test.each([
+		["expected , (line 1 column 45)", 1, 45],
+		["expected - (line 1 column 44)", 1, 44],
+		["expected , (line 3 column 45)", 3, 45],
+		["bad mode value x (line 1 column 50)", 1, 50],
+		["expected values-to-hash value (line 1 column 65)", 1, 65],
+		["missing closing brace (line 1 column 9)", 1, 9],
+		["missing value for where (line 1 column 24)", 1, 24],
+		["expected , (line 1 column 45)\r\n", 1, 45],
+	])(
+		"a whole reply that is a diagnostic is a rejection: %j",
+		(raw, line, column) => {
+			expect(isParseRejection(raw)).toBe(true);
+			try {
+				classifyParseResult(raw, "/x", "rest-api");
+				throw new Error("expected classifyParseResult to throw");
+			} catch (error) {
+				expect((error as CentrsError).code).toBe("validation/syntax");
+				expect((error as CentrsError).position).toEqual({ line, column });
+			}
+		},
+	);
+
+	// #755: an accepted return echoes strings with their line breaks, so a line
+	// of one can be a complete diagnostic. Comments are not echoed.
+	// cspell:ignore localdo
+	test.each([
+		["(evl /putmessage=expected , (line 1 column 45))"],
+		["(evl /putmessage=first\nexpected value (line 1 column 45)\nlast)"],
+		["(evl /putmessage=first\r\nexpected value (line 1 column 45)\r\nlast)"],
+		["(evl /putmessage=first\nexpected , (line 1 column 45)\nlast)"],
+		["(evl /putmessage=first\nmissing value (line 1 column 45)\nlast)"],
+		["(evl /putmessage=first\nbad parameter foo (line 1 column 45)\nlast)"],
+		["(evl /putmessage=\nexpected , (line 1 column 45)\n)"],
+		[
+			"(evl /localdo=;(evl / (evl /putmessage=\nsyntax error (line 1 column 45)\n));name=$f)",
+		],
+		["(evl /putmessage=a)"],
+		["/"],
+		["/ip/address/;(evl /ip/address/print);/ip/route/;(evl /ip/route/print)"],
+	])("diagnostic text inside an accepted reply is not a verdict: %j", (raw) => {
+		expect(isParseRejection(raw)).toBe(false);
+		expect(() => classifyParseResult(raw, ":put x", "rest-api")).not.toThrow();
+	});
+
+	test("a rejection's position is its own, not one a string holds (#755)", () => {
+		try {
+			classifyParseResult(
+				"(evl /putmessage=x\nexpected value (line 1 column 45)\ny);(evl bad parameter nope (line 3 column 27) /ip/address/add)",
+				':put "x\nexpected value (line 1 column 45)\ny"; /ip/address/add nope=1',
+			);
+			throw new Error("expected classifyParseResult to throw");
+		} catch (error) {
+			expect((error as CentrsError).code).toBe("validation/unknown-attribute");
+			expect((error as CentrsError).position).toEqual({ line: 3, column: 27 });
+		}
+	});
+
+	// #755 review. The replies are CHR 7.26rc4's; the second script is one line.
+	test.each([
+		[
+			':put "bad command name wrong (line 7 column 99)"; /container print',
+			"(evl /putmessage=bad command name wrong (line 7 column 99));(<%% bad command name container (line 1 column 52) container;print)",
+			52,
+		],
+		[
+			'/container print; :put "(evl bad parameter example (line 3 column 4))"',
+			"(<%% bad command name container (line 1 column 2) container;print);(evl /putmessage=(evl bad parameter example (line 3 column 4)))",
+			2,
+		],
+	])(
+		"the rejection is read apart from printed text: %s",
+		(cli, raw, column) => {
+			try {
+				classifyParseResult(raw, cli, "rest-api");
+				throw new Error("expected classifyParseResult to throw");
+			} catch (error) {
+				expect((error as CentrsError).code).toBe("validation/package-missing");
+				expect((error as CentrsError).position).toEqual({ line: 1, column });
+				expect((error as CentrsError).context?.["detail"]).toBe(raw);
+			}
+		},
+	);
+
+	test("a reply of two lines is no bare rejection for either helper (#755)", () => {
+		const raw = "bad parameter\nfoo (line 1 column 1)";
+		expect(isParseRejection(raw)).toBe(false);
+		expect(() => classifyParseResult(raw, "/x")).not.toThrow();
+	});
+
 	for (const fx of oracle.positionFixtures) {
 		test(`parse-oracle position: ${fx.caption}`, () => {
 			expect(parseRouterOsPosition(fx.raw)).toEqual({
