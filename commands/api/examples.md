@@ -224,6 +224,17 @@ output in `error.context.detail`. A failed `/import … verbose=yes` is one too,
 `centrs execute` ([R5 to R7](../execute/examples.md)), and the native API gives the
 same results.
 
+### 16g. An `/execute` script that stops without saying where is a failure (#762)
+
+```bash
+centrs api $R execute -X POST -f script=':local a 5; :set ($a->1) 5' --username $U --password $P --yes
+```
+
+Envelope: `ok: false`, `error.code=routeros/command-failed`. RouterOS returns only
+`cannot make shallow copy`; the end marker shows that the script stopped there. The
+same words as output, such as `:put "division by zero"`, a caught error printed last
+and `:put before; :return 5` stay `ok: true`. The native API gives the same results.
+
 ### 17. `--via rest-api --stream` is rejected
 
 ```bash
@@ -563,7 +574,9 @@ With validation enabled and no `nope` certificate, syntax validation passes but
 RouterOS rejects the value at runtime. The sole terminal envelope is `ok: false`,
 `routeros/invalid-value`, and `meta.operation.stream.stopReason=routeros-error`; the CLI exits nonzero.
 Ordinary stdout such as `:put "status: no such item appears in ordinary output"`
-still completes successfully with its text in `data.done.ret`.
+still completes successfully with its text in `data.done.ret`. The end marker (16g)
+works here too: `:local a 5; :set ($a->1) 5` fails the summary, and a script that
+`--duration` stopped is `ok: true` with `stopReason=duration-elapsed`.
 
 ### L15. An addressed listen reports its deletion; a projection hides it
 

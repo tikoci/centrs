@@ -162,11 +162,16 @@ gate is `/console/inspect` — **not** `:put [:parse]`:
   is normalized through the same grounded result table `execute` uses, so
   `no such item` fails the envelope with a `routeros/*` code while the stages
   stay `passed`. Ordinary output that merely contains a fault string is
-  unaffected — the result matchers are anchored, not substring. `api` sends the
-  script exactly as written, without the end marker `execute` adds, so it can
-  miss an error that RouterOS returns without a location, such as `cannot make
-  shallow copy`, and it reports a caught error printed last as a failure
-  ([execute](../execute/README.md), #756). Use `execute` when that matters.
+  unaffected — the result matchers are anchored, not substring. `api` adds the
+  same end marker to the script as `execute`, and the same code decides whether
+  it failed (#762): an error that RouterOS returns without a location, such as
+  `cannot make shallow copy`, is a failure, and a caught error printed last is
+  not. The [execute README](../execute/README.md) has the rules and what is still
+  missed. The marker is taken out of all results, `--stream` included, and
+  `meta.operation.request` shows the script as written. A streamed script that
+  `--duration` or Ctrl-C stopped is not a failure. `execute` sends a single
+  command as a structured request where it can, so its error code for that command
+  can differ from the one `api` gives for the same text as a script.
 - Structured path requests are **not** offline-gated. The input is a path plus a
   body, not a CLI string, and an offline *path* gate collides with GH#211's
   unlisted-path decision. `meta.validation.stages[]` reports the offline stage

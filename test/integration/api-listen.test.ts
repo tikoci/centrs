@@ -553,6 +553,33 @@ describeFast("api --stream against CHR (native-api)", () => {
 			});
 			expect(scriptOutput.every((e) => e.ok)).toBe(true);
 			expect(summaryData(scriptOutput.at(-1)).stopReason).toBe("completed");
+			// The end marker (#762): an error without a location fails the summary,
+			// and a script that --duration stopped is not a failure.
+			const streamScript = async (script: string, duration?: string) => {
+				const lines = await collect({
+					...nativeBase,
+					endpoint: "execute",
+					method: "POST",
+					fields: { script },
+					yes: true,
+					duration,
+				});
+				expect(JSON.stringify(lines)).not.toContain("centrs-end-");
+				return lines.at(-1);
+			};
+			expect(await streamScript(":local a 5; :set ($a->1) 5")).toMatchObject({
+				ok: false,
+				error: { code: "routeros/command-failed" },
+			});
+			expect(
+				await streamScript(":onerror e in={:error boom} do={:put $e}"),
+			).toMatchObject({ ok: true });
+			expect(
+				await streamScript(":put a; :delay 20s; :put b", "1500"),
+			).toMatchObject({
+				ok: true,
+				data: { stopReason: "duration-elapsed" },
+			});
 
 			await recordIntegrationEvidence({
 				suite: "api --stream against CHR (native-api)",

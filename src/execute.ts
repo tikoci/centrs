@@ -325,7 +325,11 @@ export async function runResolvedExecute(
 				trace.dispatched = true;
 			},
 		});
-		const routerOsFailure = routerOsFailureFromResult(result, resolved);
+		const routerOsFailure = scriptFailureFromResult(result, {
+			via: resolved.via.value,
+			script: resolved.command,
+			validated: resolved.validate.value,
+		});
 		if (routerOsFailure) {
 			throw routerOsFailure;
 		}
@@ -1469,14 +1473,13 @@ function dataFromResult(result: ProtocolExecuteResult): unknown {
  * The failure a returned script text shows. Text that ends with the marker is
  * a success whatever it says (#756). Without one, a known error decides; other
  * text is a failure only when the marker is missing and the script has no way
- * to end early.
+ * to end early. `api` on `/execute` decides here too (#762).
  */
-function routerOsFailureFromResult(
-	result: ProtocolExecuteResult,
-	resolved: ResolvedExecuteRequest,
+export function scriptFailureFromResult(
+	result: Pick<ProtocolExecuteResult, "ret" | "reachedEnd">,
+	sent: { via: RouterOsProtocol; script: string; validated: boolean },
 ): CentrsError | undefined {
-	const via = resolved.via.value;
-	const script = resolved.command;
+	const { via, script, validated } = sent;
 	if (result.reachedEnd && !mayRunJob(script)) return undefined;
 	const failure = (context: Record<string, unknown>) => {
 		const known =
@@ -1504,7 +1507,7 @@ function routerOsFailureFromResult(
 	// Without the gate RouterOS can refuse the script itself, before any of it
 	// runs. Code the script runs from elsewhere can return the same text later.
 	if (
-		!resolved.validate.value &&
+		!validated &&
 		!runsOtherCode(script) &&
 		/^[^\r\n]*\(line \d+ column \d+\)\s*$/.test(result.ret ?? "")
 	) {

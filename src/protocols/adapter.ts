@@ -178,6 +178,11 @@ export interface ProtocolApiRequest {
 	proplist?: readonly string[];
 	/** Raw console line for the `/execute` script form (`run`); when set, `path`/`attributes` are ignored. */
 	script?: string;
+	/**
+	 * With `script`: as {@link ProtocolExecuteRequest.endMarker}. `stream` takes it
+	 * out of the `!done` attributes and reports `reachedEnd` to `onDone`.
+	 */
+	endMarker?: string;
 	/** `print` only: send the menu's `listen` command instead (the literal `<menu>/listen` endpoint). */
 	listen?: boolean;
 }
@@ -199,6 +204,8 @@ export interface ProtocolStreamReply {
 export interface ProtocolApiResult {
 	/** REST returns the body verbatim (array / object / scalar); native re-maps `!re` records to the same rest-style shape. */
 	data: unknown;
+	/** Whether the script ran to its `endMarker`; absent when none was sent. */
+	reachedEnd?: boolean;
 }
 
 /**
@@ -229,8 +236,11 @@ export interface ProtocolListenOptions {
 	cancelGraceMs?: number;
 	/** Fired when that wait expires without the router's acknowledgement. */
 	onCancelUnacknowledged?: () => void;
-	/** Attributes carried by the command's terminal `!done`, not a row frame. */
-	onDone?: (attributes: Record<string, string>) => void;
+	/**
+	 * Attributes carried by the command's terminal `!done`, not a row frame, and
+	 * whether a script ran to its `endMarker` (absent when none was sent).
+	 */
+	onDone?: (attributes: Record<string, string>, reachedEnd?: boolean) => void;
 	/**
 	 * Every reply (`re`, `empty`, `trap`, `done`), called synchronously in wire
 	 * order as it arrives, before the generator yields it. Concurrent streams
@@ -479,11 +489,14 @@ class RestAdapter implements ProtocolAdapter {
 					// Sync script run: `as-string` makes `/rest/execute` block and return the
 					// captured output rather than scheduling an async job (CHR-grounded).
 					const body = await this.requestRest("POST", "/execute", {
-						script: request.script,
+						script: markedScript(request.script, request.endMarker),
 						"as-string": "",
 					});
-					const result = normalizeRestExecute(body);
-					return { data: result.ret ?? result.records };
+					const { ret, records, reachedEnd } = readMarkedResult(
+						normalizeRestExecute(body),
+						request.endMarker,
+					);
+					return { data: ret ?? records, reachedEnd };
 				}
 				return {
 					data: await this.requestRest("POST", base, {
@@ -855,7 +868,10 @@ function nativeCommandFor(request: ProtocolApiRequest): NativeApiCommand {
 						: `${base}/${request.verb}`,
 		attributes:
 			request.script !== undefined
-				? { script: request.script, "as-string": "" }
+				? {
+						script: markedScript(request.script, request.endMarker),
+						"as-string": "",
+					}
 				: { ...request.attributes },
 	};
 	if (request.verb === "set" || request.verb === "remove") {
@@ -1016,17 +1032,23 @@ class NativeApiAdapter implements NativeApiConnector {
 			}
 			case "remove":
 				return { data: restStyleMutationData(records) };
-			case "run":
+			case "run": {
+				if (request.script !== undefined) {
+					const { ret, reachedEnd } = readMarkedResult(
+						normalizeNativeExecute(records),
+						request.endMarker,
+					);
+					return { data: ret ?? restStyleRunData(records), reachedEnd };
+				}
 				return {
 					data:
-						request.script !== undefined
-							? restStyleRunData(records)
-							: // A scalar command answers in `!done` alone, which REST
-								// returns as one object (`{"ret": …}`).
-								replies.length === 1 && replies[0]?.type === "!done"
-								? (records[0] ?? records)
-								: records,
+						// A scalar command answers in `!done` alone, which REST
+						// returns as one object (`{"ret": …}`).
+						replies.length === 1 && replies[0]?.type === "!done"
+							? (records[0] ?? records)
+							: records,
 				};
+			}
 			default:
 				return exhaustiveApiVerb(request.verb);
 		}
@@ -1059,15 +1081,26 @@ class NativeApiAdapter implements NativeApiConnector {
 	): AsyncGenerator<ProtocolStreamReply> {
 		if (options.signal?.aborted) return;
 		const session = await this.connect();
-		const { onReply } = options;
+		const { onReply, onDone } = options;
+		const readDone = (attributes: Record<string, string>) =>
+			readMarkedDone(attributes, request.endMarker);
 		for await (const reply of session.listen(nativeCommandFor(request), {
 			...options,
 			cancelGraceMs: options.cancelGraceMs ?? this.config.timeoutMs,
+			onDone: onDone
+				? (done) => {
+						const { attributes, reachedEnd } = readDone(done);
+						onDone(attributes, reachedEnd);
+					}
+				: undefined,
 			onReply: onReply
 				? (reply) =>
 						onReply({
 							type: reply.type.slice(1) as ProtocolTappedReply["type"],
-							attributes: { ...reply.attributes },
+							attributes:
+								reply.type === "!done"
+									? readDone(reply.attributes).attributes
+									: { ...reply.attributes },
 						})
 				: undefined,
 		})) {
@@ -1518,6 +1551,21 @@ function readMarkedResult(
 	if (result.ret === undefined) return { ...result, reachedEnd: false };
 	const { text, reachedEnd } = readScriptEnd(result.ret, endMarker, API_ENDING);
 	return { ...result, ret: text, reachedEnd };
+}
+
+/** {@link readMarkedResult} for the `!done` that ends a streamed script. */
+function readMarkedDone(
+	done: Record<string, string>,
+	endMarker: string | undefined,
+): { attributes: Record<string, string>; reachedEnd?: boolean } {
+	const { ret, reachedEnd } = readMarkedResult(
+		{ records: [], ret: done["ret"] },
+		endMarker,
+	);
+	return {
+		attributes: ret === undefined ? { ...done } : { ...done, ret },
+		reachedEnd,
+	};
 }
 
 /** Re-map an `as-string` native `/execute` reply into `ProtocolExecuteResult`,

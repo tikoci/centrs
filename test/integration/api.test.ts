@@ -448,6 +448,44 @@ describeFast("api against CHR (rest-api)", () => {
 					via,
 				);
 				expect(String(log.data)).toMatch(/\(:error; line 1\)$/);
+
+				// 16g (#762). The end marker tells an error without a location from
+				// output with the same words, and never shows in the envelope.
+				const write = `/ip/firewall/address-list/add list=i762-${via} address=192.0.2.9; `;
+				for (const [command, known] of [
+					[`${write}/queue/simple/add name=i762 target=zz`, "invalid value"],
+					[":local a 5; :set ($a->1) 5", ""],
+					[":put before; /quit", "before\r\ninterrupted"],
+				] as const) {
+					const stopped = await run(command);
+					expect(JSON.stringify(stopped)).not.toContain("centrs-end-");
+					expect(
+						String(
+							expectApiFailure(stopped, "routeros/command-failed").error
+								.context?.["detail"],
+						),
+						command,
+					).toContain(known);
+					if (command.startsWith(write)) {
+						expect(stopped.warnings.map((warning) => warning.code)).toEqual([
+							"transport/write-outcome-unknown",
+						]);
+					}
+				}
+				for (const [command, output] of [
+					[':put "division by zero"', "division by zero"],
+					[":put before; :return 5", "before\r\n5"],
+					[
+						":onerror e in={:error boom} do={:put $e}",
+						expect.stringContaining("boom"),
+					],
+					[":local a 5", ""],
+				] as const) {
+					expect(
+						expectApiSuccess(await run(command), via).data,
+						command,
+					).toEqual(output);
+				}
 			}
 
 			// 16b. The /execute script is gated offline, and the gate opens no
@@ -631,6 +669,7 @@ describeFast("api against CHR (rest-api)", () => {
 					"16d",
 					"16e",
 					"16f",
+					"16g",
 					"23",
 				],
 			});

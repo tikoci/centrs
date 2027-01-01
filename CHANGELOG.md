@@ -302,10 +302,8 @@ to `@next`; `@latest` stays on 0.1.10.
   `api /execute` passed RouterOS's error text on as output unless it was one of
   a few known messages, so `:put before; :error boom` and `/import nosuch.rsc`
   exited 0. Returned text that ends with the failing command and line, such as
-  `(:error; line 1)`, is now a `routeros/*` error. In `api /execute`, a script
-  that prints such text last itself, such as a caught error, is reported as
-  failed too. A command that ends with `/log/print` is not, when the output ends
-  with a log entry.
+  `(:error; line 1)`, is now a `routeros/*` error. A command that ends with
+  `/log/print` is not, when the output ends with a log entry.
 - **`execute` recognizes a script that stops at an error without a location**
   (#756), over `rest-api`, `native-api` and `ssh`. Adding an address and then
   `/queue/simple/add … target=zz` returned `ok: true` and exit 0 with only the
@@ -315,9 +313,12 @@ to `@next`; `@latest` stays on 0.1.10.
   statements may have changed the router. The marker is removed from results. A
   caught error that a script prints last is now a success, and `/quit` is a
   failure on all three. Scripts that can end early without failing, such as with
-  `:return` over `rest-api` and `native-api`, keep the earlier rules, and
-  `api /execute` works as before. `commands/execute/README.md`
-  lists these cases and what is still missed.
+  `:return` over `rest-api` and `native-api`, keep the earlier rules.
+  `commands/execute/README.md` lists these cases and what is still missed.
+- **`api /execute` recognizes the same script failures as `execute`** (#762), over
+  `rest-api`, `native-api` and `--stream`. It now adds the end marker of #756 and
+  uses the same rules, so `:local a 5; :set ($a->1) 5` is no longer `ok: true`, and
+  a caught error that a script prints last is a success.
 - **`execute --via mac-telnet` recognizes a command that RouterOS refused**
   (#761). A terminal prints an error like any other output, so commands such as
   `/interface/ethernet/set ether1 mtu=99999999` and `:put before; :error boom`

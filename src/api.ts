@@ -55,7 +55,7 @@ import {
 	type ParsedQuery,
 	parseQueries,
 } from "./core/query.ts";
-import { mapRouterOsResultError } from "./core/routeros-errors.ts";
+import { endMarkerFor } from "./core/script-end.ts";
 import { toYaml } from "./core/yaml.ts";
 import {
 	CentrsError,
@@ -65,6 +65,7 @@ import {
 } from "./errors.ts";
 import {
 	promptForWriteConfirmation,
+	scriptFailureFromResult,
 	validateRouterOsScript,
 } from "./execute.ts";
 import { countExecutableStatements } from "./explain/segment.ts";
@@ -408,7 +409,7 @@ export async function runResolvedApi(
 	// running either validation stage. In particular, `/execute` must reject
 	// extra body fields deterministically instead of letting live `:parse`
 	// surface an unrelated transport or authentication failure first.
-	const protocolRequest = buildProtocolApiRequest(resolved);
+	const protocolRequest = protocolRequestToSend(resolved);
 	const backend = openTransport(resolved);
 
 	let validation: EnvelopeValidationMeta;
@@ -428,9 +429,7 @@ export async function runResolvedApi(
 		}
 
 		const result = await backend.apiRequest(
-			resolved === request
-				? protocolRequest
-				: buildProtocolApiRequest(resolved),
+			resolved === request ? protocolRequest : protocolRequestToSend(resolved),
 			{
 				onSent: () => {
 					trace.dispatched = true;
@@ -458,29 +457,39 @@ export async function runResolvedApi(
  * runtime.
  *
  * `as-string` makes the console's own text the reply body, so a rejected
- * script comes back as an ordinary 200/`!done` carrying `no such item`. Both
- * adapters surface that text as `data`, so without this the caller-addressed
- * `/execute` would report a failure as `ok: true` — exactly the shape
- * `execute` normalizes in `routerOsFailureFromResult`. Structured path
- * requests are untouched: their faults already arrive as HTTP >=400 or a
- * `!trap`, and their `data` is a record, not console text.
+ * script comes back as an ordinary 200/`!done` carrying `no such item`. The
+ * decision is the one `execute` makes ({@link scriptFailureFromResult}).
+ * Structured path requests are untouched: their faults already arrive as HTTP
+ * >=400 or a `!trap`, and their `data` is a record, not console text.
  */
 function apiRouterOsFailureFromResult(
 	resolved: ResolvedApiRequest,
-	result: ProtocolApiResult,
+	{ data, reachedEnd }: ProtocolApiResult,
 ): CentrsError | undefined {
-	if (!resolved.scriptMode || typeof result.data !== "string") {
-		return undefined;
-	}
+	if (!resolved.scriptMode) return undefined;
+	return scriptFailureFromResult(
+		{ ret: typeof data === "string" ? data : undefined, reachedEnd },
+		{
+			via: resolved.via.value,
+			script: scriptOf(resolved) ?? "",
+			validated: resolved.validate.value,
+		},
+	);
+}
+
+/** The request to send: a `/execute` script gets its end marker (#762). */
+function protocolRequestToSend(
+	resolved: ResolvedApiRequest,
+): ProtocolApiRequest {
+	const request = buildProtocolApiRequest(resolved);
 	const via = resolved.via.value;
-	return mapRouterOsResultError(result.data, {
-		transport:
-			via === "rest-api" || via === "mac-telnet" || via === "ssh"
-				? via
-				: "native-api",
-		context: { via },
-		script: scriptOf(resolved) ?? "",
-	});
+	if (
+		request.script !== undefined &&
+		(via === "rest-api" || via === "native-api")
+	) {
+		request.endMarker = endMarkerFor(request.script, via);
+	}
+	return request;
 }
 
 /**
@@ -586,6 +595,7 @@ async function* streamResolvedApi(
 	let stopReason: ApiStreamStopReason | undefined;
 	let cancelUnacknowledged = false;
 	let done: Record<string, string> | undefined;
+	let scriptReachedEnd: boolean | undefined;
 	const cancellationWarnings = (): Warning[] =>
 		cancelUnacknowledged
 			? [
@@ -623,7 +633,7 @@ async function* streamResolvedApi(
 		// A consumer may return immediately after this line; keep it inside
 		// the session cleanup scope, just like every wire reply.
 		yield streamStartedEnvelope(resolved, validation, tips);
-		const protocolRequest = buildProtocolApiRequest(resolved);
+		const protocolRequest = protocolRequestToSend(resolved);
 		for await (const reply of backend.stream(protocolRequest, {
 			signal: controller.signal,
 			onReply: (tapped) => {
@@ -638,8 +648,9 @@ async function* streamResolvedApi(
 			onCancelUnacknowledged: () => {
 				cancelUnacknowledged = true;
 			},
-			onDone: (attributes) => {
+			onDone: (attributes, reachedEnd) => {
 				done = attributes;
+				scriptReachedEnd = reachedEnd;
 				clearTimeout(durationTimer);
 			},
 		})) {
@@ -660,6 +671,12 @@ async function* streamResolvedApi(
 		}
 		const routerOsFailure = apiRouterOsFailureFromResult(resolved, {
 			data: done?.["ret"],
+			// A script that centrs stopped did not fail: its marker is missing
+			// because of `/cancel`.
+			reachedEnd:
+				stopReason !== undefined && !scriptReachedEnd
+					? undefined
+					: scriptReachedEnd,
 		});
 		if (routerOsFailure) throw routerOsFailure;
 		yield streamSummaryEnvelope(
