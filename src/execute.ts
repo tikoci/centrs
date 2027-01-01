@@ -1073,10 +1073,13 @@ async function runCommand(
 	if (runsRawText(resolved)) {
 		// Console transports run the raw CLI line and capture the console output
 		// (structured path-POST / tagged talk do not apply). ssh runs it as a
-		// single `ssh host "<command>"`; mac-telnet drives the L2 console, where
-		// the end marker is not measured.
+		// single `ssh host "<command>"`; mac-telnet drives the L2 console, which
+		// can carry the end marker only after the gate (`consoleScript`).
 		const endMarker =
-			via === "rest-api" || via === "native-api" || via === "ssh"
+			via === "rest-api" ||
+			via === "native-api" ||
+			via === "ssh" ||
+			(via === "mac-telnet" && resolved.validate.value)
 				? endMarkerFor(resolved.command, via)
 				: undefined;
 		return backend.execute(

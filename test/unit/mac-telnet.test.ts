@@ -771,6 +771,32 @@ describe("mac-telnet session terminal + lifecycle", () => {
 		expect(new TextDecoder().decode(payload)).toBe("ls\n");
 	});
 
+	test("a long input goes in pieces, each after the last one's ACK (#761)", () => {
+		const { transport, session } = ready();
+		const text = "x".repeat(2_500);
+		const sent = () =>
+			transport.sent.map((packet) =>
+				new TextDecoder().decode(packet.subarray(MAC_TELNET_HEADER_LEN)),
+			);
+		const ack = (counter: number) =>
+			session.handlePacket(
+				serverPacket(MacTelnetPacketType.ack, 0x1234, counter),
+			);
+		// Everything before the long input is acknowledged.
+		session.sendInput(Uint8Array.of(0x20));
+		const base = decodeHeader(transport.last()).counter + 1;
+		ack(base);
+		transport.clear();
+		session.sendInput(new TextEncoder().encode(text));
+		expect(sent()).toHaveLength(1);
+		expect(sent()[0]).toHaveLength(1024);
+		session.sendInput(new TextEncoder().encode("\r"));
+		expect(sent()).toHaveLength(1);
+		for (const size of [1024, 2048, 2500, 2501]) ack(base + size);
+		expect(sent().join("")).toBe(`${text}\r`);
+		expect(sent().map((piece) => piece.length)).toEqual([1024, 1024, 452, 1]);
+	});
+
 	test("sendInput before ready throws", () => {
 		const transport = new FakeMacTelnetTransport();
 		const session = new MacTelnetSession({

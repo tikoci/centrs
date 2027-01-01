@@ -56,6 +56,13 @@ export const MAC_TELNET_RETRANSMIT_SCHEDULE_MS: readonly number[] = [
 	15, 20, 30, 50, 90, 170, 330, 660, 1000,
 ];
 /**
+ * The most terminal input put in one datagram. RouterOS does not answer one
+ * larger than an Ethernet frame (a 2,000-byte script got no reply on CHR 7.25.3
+ * over the layer-2 lab), so a longer input is sent in pieces.
+ */
+const MAC_TELNET_MAX_INPUT_BYTES = 1024;
+
+/**
  * Idle window before an empty-ACK keepalive is sent. The reference client sends
  * one after ~10s of inactivity and the server drops a session after ~15s
  * (`MT_CONNECTION_TIMEOUT`), so keep it under that ceiling.
@@ -814,6 +821,8 @@ export class MacTelnetSession {
 	private readonly sessionKey: number;
 	private state: SessionState = "init";
 	private outCounter = 0;
+	/** Pieces of a long input still to send, each after the last one's ACK. */
+	private readonly inputQueue: Uint8Array[] = [];
 	private lastInCounter: number | null = null;
 	private mtweiKeypair: MtweiKeypair | undefined;
 	/** Counter last sent in an ACK, re-sent verbatim as the empty-ACK keepalive. */
@@ -944,6 +953,7 @@ export class MacTelnetSession {
 		this.maxOutAck = Math.max(this.maxOutAck, header.counter);
 		if (this.pending && this.maxOutAck >= this.pending.ackTarget) {
 			this.pending = undefined;
+			this.sendQueuedInput();
 		}
 		if (this.state !== "session-start-sent") {
 			return;
@@ -1178,7 +1188,24 @@ export class MacTelnetSession {
 			});
 		}
 		// Terminal data is raw PLAINDATA (no control header).
-		this.sendData([bytes]);
+		if (
+			bytes.length <= MAC_TELNET_MAX_INPUT_BYTES &&
+			this.inputQueue.length === 0
+		) {
+			this.sendData([bytes]);
+			return;
+		}
+		for (let at = 0; at < bytes.length; at += MAC_TELNET_MAX_INPUT_BYTES) {
+			this.inputQueue.push(bytes.subarray(at, at + MAC_TELNET_MAX_INPUT_BYTES));
+		}
+		this.sendQueuedInput();
+	}
+
+	/** Only one frame is retransmitted at a time, so the next waits for its ACK. */
+	private sendQueuedInput(): void {
+		if (this.pending || this.state !== "ready") return;
+		const next = this.inputQueue.shift();
+		if (next) this.sendData([next]);
 	}
 
 	/** Send END and close the session. */

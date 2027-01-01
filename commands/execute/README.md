@@ -6,7 +6,7 @@ CLI-shaped commands — there is no separate `update` command.
 
 Status: `rest-api`, `native-api`, `mac-telnet`, and `ssh` are `CHR-passed` (see
 `docs/MATRIX.md` and `commands/execute/examples.md`, examples 1–11 over REST,
-12–19 over the native API, 20–22 over mac-telnet, and S1–S7 over ssh, green via
+12–19 over the native API, 20–24 over mac-telnet, and S1–S7 over ssh, green via
 `bun run test:integration`), including multi-target fan-out (see **Target
 selection**, examples F1–F5). `romon` and `winbox-terminal` remain
 `not-started`.
@@ -111,8 +111,8 @@ selection**, examples F1–F5). `romon` and `winbox-terminal` remain
   passed validation history while failing the overall envelope.
 - **How `execute` knows that a script failed (#756).** Many RouterOS errors look
   like ordinary output, so `execute` adds a last statement that prints a random
-  marker, over `rest-api`, `native-api` and `ssh`. RouterOS stops a script at
-  its first uncaught error, so the marker shows that the script ran to its end.
+  marker, on every transport. RouterOS stops a script at its first uncaught
+  error, so the marker shows that the script ran to its end.
   - **Marker printed: success**, whatever the text says. A caught error that the
     script prints last is output. The exception is a script that may return
     another command's output: with `:execute`, `/system/ssh-exec`, `/tool/fetch`
@@ -139,10 +139,10 @@ selection**, examples F1–F5). `romon` and `winbox-terminal` remain
     Validation and error positions use the command as written, and
     `meta.operation.request.command` shows it that way.
 - **When the marker cannot decide (#756).** In these cases the older rules apply.
-  SSH has [its own](#ssh-exit-status); on `rest-api` and `native-api`, text that
-  matches a known error, or ends with the command that failed, such as
-  `boom (:error; line 1)`, is a failure (#743), and any other text is a success.
-  - A script on `rest-api` or `native-api` that uses `:return`, `/import` or
+  SSH has [its own](#ssh-exit-status); on the others, text that matches a known
+  error, or ends with the command that failed, such as `boom (:error; line 1)`, is
+  a failure (#743), and any other text is a success.
+  - A script on `rest-api`, `native-api` or `mac-telnet` that uses `:return`, `/import` or
     `/system/script/run`. `:put a; :return 5` skips the marker and is a success.
     An error without a location in a stored or imported script is therefore
     missed, and so is a `:return` without a value on 7.20.8. So is a `/quit` in a
@@ -164,8 +164,13 @@ selection**, examples F1–F5). `romon` and `winbox-terminal` remain
   - `/import verbose=yes` gives no location, so on `rest-api` and `native-api`
     `Script Error:` after its `#line N` echo is the sign. An `:error` message with
     a `#line N` line of its own is missed.
-  - `mac-telnet` has no marker yet, and `api` on `/execute` sends the caller's
-    script as written.
+  - Over `mac-telnet`, a failed `/import` prints `Cannot open import file, …` or
+    `Script Error: …`, and either is a failure (#761). That includes a file that
+    ends in `:return 5`, for which RouterOS prints `Script Error: 5`. An `:error` in
+    a script that `/system/script/run` starts prints only its own text and is missed.
+  - Over `mac-telnet`, a script sent with `--validate=false` carries no marker
+    ([why](#mac-telnet-l2-validation)).
+  - `api` on `/execute` sends the caller's script without the marker (#762).
   - Starting a background job with `:execute` is a success once the job starts.
 - Output is *string*-shaped for script-mode; richer parsing is a future
   concern. The envelope must still distinguish RouterOS errors from successful
@@ -660,7 +665,7 @@ macOS needs `SO_REUSEPORT`; mcast works on Linux/CI). Grounding: quickchr
 
 `execute / mac-telnet` is now **`CHR-passed`** end to end over real L2 against
 stock CHR 7.23.1 (`test/integration/mac-telnet-console.test.ts` +
-`mactelnet-l2-bridge.ts`, examples 20–22): `executeEnvelope` resolves a MAC
+`mactelnet-l2-bridge.ts`, examples 20–24): `executeEnvelope` resolves a MAC
 target, the `MacTelnetAdapter` opens a `MacTelnetConsole` over a UDP datagram
 transport, and reads, writes (REST-verified), and validation-rejects all work.
 
@@ -674,6 +679,23 @@ How it is wired:
   runs the **raw CLI line** over the console (no structured path-POST / tagged
   talk); the `MacTelnetAdapter` reports `retrieve`/`inspect` as
   `transport/capability-unsupported` (mac-telnet is execute/terminal only).
+- **A script runs as one block (#761).** A terminal has no exit status, and runs
+  each line it is given on its own: a marker on the last line prints even after a
+  failure, and a `:local` is gone on the next line. So `consoleScript` in
+  `src/core/script-end.ts` sends `{`, the script, the end marker (#756) and `}`,
+  and the script stops at its first error.
+  On CHR 7.20.8, 7.25.3 and 7.26rc4, each of 632 commands that fail on a terminal
+  left the marker out. The block is only for a script that passed the gate: with a
+  syntax error inside it, the console prints the error and then the marker too.
+  Another interactive console, such as the WinBox terminal, can use the same
+  function.
+- **Long scripts.** Input over 1,024 bytes goes in several datagrams, because
+  RouterOS gave no reply to one larger than an Ethernet frame. The console is slow
+  to read many lines: 4 KB of short lines took about 5 s and 8 KB about 20 s (CHR
+  7.20.8 and 7.25.3), so raise `--timeout`, or use `transfer` and `/import`.
+- **A command that asks a question times out.** `/system/reboot` prints `Reboot,
+  yes? [y/N]:` on a terminal, also from a stored script, and centrs does not
+  answer it.
 - **Validation is one console `:parse`.** Over the console, `:put [:parse "<cmd>"]`
   prints both `syntax error` and `bad parameter <name>`, so a single gate covers
   syntax **and** the unknown-attribute (name-level) check — no `/console/inspect`

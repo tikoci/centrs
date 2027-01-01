@@ -316,8 +316,16 @@ to `@next`; `@latest` stays on 0.1.10.
   caught error that a script prints last is now a success, and `/quit` is a
   failure on all three. Scripts that can end early without failing, such as with
   `:return` over `rest-api` and `native-api`, keep the earlier rules, and
-  `api /execute` and `mac-telnet` work as before. `commands/execute/README.md`
+  `api /execute` works as before. `commands/execute/README.md`
   lists these cases and what is still missed.
+- **`execute --via mac-telnet` recognizes a command that RouterOS refused**
+  (#761). A terminal prints an error like any other output, so commands such as
+  `/interface/ethernet/set ether1 mtu=99999999` and `:put before; :error boom`
+  returned `ok: true` and exit 0. `execute` now uses the end marker of #756 here
+  too. **Behavior change:** a script of several lines runs as one script, as on the
+  other transports. It stops at its first error, where it used to go on with the
+  next line, and a `:local` is known on the lines after it. A script longer than
+  about 1,400 bytes no longer times out without running.
 - `/system/backup/load` of a missing file on RouterOS 7.20.8 is
   `routeros/command-failed`, not `routeros/unknown-path` (#756).
 

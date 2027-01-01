@@ -23,7 +23,9 @@ import {
 import { mapRouterOsError } from "../core/routeros-errors.ts";
 import {
 	API_ENDING,
+	consoleScript,
 	endMarkerStatement,
+	readConsoleScriptEnd,
 	readScriptEnd,
 } from "../core/script-end.ts";
 import { CentrsError } from "../errors.ts";
@@ -125,7 +127,7 @@ export interface ProtocolExecuteRequest {
 	/**
 	 * With `script`: print this as a last statement, take it out of `ret`, and
 	 * report it as `reachedEnd` (`../core/script-end.ts`, #756). Honored by
-	 * REST, native-api and SSH; SSH throws when the script did not reach it.
+	 * every transport; SSH throws when the script did not reach it.
 	 */
 	endMarker?: string;
 	/**
@@ -1265,8 +1267,14 @@ class MacTelnetAdapter implements ProtocolAdapter {
 		}
 		const console = await this.open();
 		options?.onSent?.();
-		const { output } = await console.run(cli);
-		return { records: [], ret: output };
+		const { endMarker } = request;
+		if (endMarker === undefined) {
+			const { output } = await console.run(cli);
+			return { records: [], ret: output };
+		}
+		const { output } = await console.run(consoleScript(cli, endMarker), cli);
+		const { text, reachedEnd } = readConsoleScriptEnd(output, endMarker);
+		return { records: [], ret: text, reachedEnd };
 	}
 
 	apiRequest(): Promise<ProtocolApiResult> {
