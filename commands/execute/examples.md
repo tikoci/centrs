@@ -3,7 +3,7 @@
 Each numbered example is an executable spec, run against a CHR 7.23 router booted
 by `@tikoci/quickchr`: `test/integration/execute.test.ts` covers examples 1–11
 over REST and 12–19 over the native API; `test/integration/mac-telnet-console.test.ts`
-covers examples 20–22 over mac-telnet (real L2 via the `socket-connect` bridge).
+covers examples 20–24 over mac-telnet (real L2 via the `socket-connect` bridge).
 If a line here is not exercised by a test, the test file is wrong; if a line
 passes only with `validate=false`, the **implementation** is wrong (see
 `docs/CONSTITUTION.md`).
@@ -280,7 +280,7 @@ is a **single console `:put [:parse …]`** — it reports both `syntax error` a
 at once (no `/console/inspect` table parsing). The console opens through a
 first-login license screen (auto-answered) and a ~10s terminal-negotiation stall;
 **a successful write prints nothing** over the console (no `.id`/`ret`, unlike
-REST/native). Examples 20–22 are green via `bun run test:integration`
+REST/native). Examples 20–24 are green via `bun run test:integration`
 (`test/integration/mac-telnet-console.test.ts`, CHR 7.23.1) over the real L2
 bridge; the console reader is also exercised directly in the same test.
 
@@ -322,6 +322,33 @@ centrs execute $MAC '/ip/address/add address=198.51.100.41/32 interface=ether1 n
 Envelope: `ok: false`, `error.code=validation/unknown-attribute`,
 `meta.via=mac-telnet`, and no address is added — the console `:parse` gate
 catches `no-such-arg` before any mutation.
+
+### 23. A refused command over mac-telnet is a failure (#761)
+
+```bash
+centrs execute $MAC '/ip/firewall/address-list/add list=mt761 address=192.0.2.9; /queue/simple/add name=q target=zz' --via mac-telnet --host $MT_HOST --port $MT_PORT --username $U --password $P --yes --json
+```
+
+RouterOS adds the address and refuses the queue. A terminal has no exit status,
+so `execute` tells from its [end marker](README.md#mac-telnet-l2-validation).
+Envelope: `ok: false`, `error.code=routeros/command-failed`, exit `1`, with the
+text in `error.context.detail`, `partialRunPossible: true`, and the
+`transport/write-outcome-unknown` warning. These fail too:
+`/interface/ethernet/set ether1 mtu=99999999`, `/system/clock/set date=foo`,
+`:put before; :error boom` and `/import nosuch.rsc`.
+
+These stay `ok: true`, with the output RouterOS gives: `:put "division by zero"`,
+a caught error printed last, `:put ""`, and `:put before; :return 5`.
+
+### 24. Several lines run as one script over mac-telnet (#761)
+
+```bash
+centrs execute $MAC $':local x "division by zero"\n:put $x' --via mac-telnet --host $MT_HOST --port $MT_PORT --username $U --password $P --yes
+```
+
+Envelope: `ok: true`, `data.ret` is `division by zero`. The lines share `$x`, and
+with `:put a`, `:error boom` and `:put c` on three lines, the script stops at the
+error and `c` is not printed.
 
 ## ssh (`--via ssh`)
 

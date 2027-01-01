@@ -11,7 +11,8 @@ string in `context.detail`.
   `boom (:error; line 1)`, or `Cannot open import file, file does not exist
   (:import; line 1)`)
 - `Script Error: <msg>`: a line of an `/import` file failed. With `verbose=yes`
-  there is no location, and the `#line N` echo above it shows which line it was
+  there is no location, and the `#line N` echo above it shows which line it was.
+  Over `mac-telnet`, `Script Error: 5` is a file that ended in `:return 5`
 - Any other text, when `execute` finds that the script stopped before its end
   (for example, `cannot make shallow copy`). A script that ran `/quit` ends with
   `interrupted`

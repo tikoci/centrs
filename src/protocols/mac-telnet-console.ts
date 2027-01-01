@@ -539,15 +539,18 @@ export class MacTelnetConsole {
 		this.buffer = "";
 	}
 
-	/** Run one CLI command and return its clean output. */
-	async run(cli: string): Promise<ConsoleCommandResult> {
+	/**
+	 * Run one CLI command and return its clean output. `shown` is the command as
+	 * errors name it, when what is sent is not what the caller wrote.
+	 */
+	async run(cli: string, shown = cli): Promise<ConsoleCommandResult> {
 		this.assertOpen();
 		this.buffer = "";
 		this.session.sendInput(enc.encode(`${cli}\r`));
 		await this.waitFor(
 			(buffer) => this.endsWithPrompt(buffer) || PAGER_RE.test(buffer),
 			this.options.commandTimeoutMs,
-			`running over mac-telnet: ${cli}`,
+			`running over mac-telnet: ${shown}`,
 		);
 		if (PAGER_RE.test(this.buffer)) {
 			// Left redraws a live pager but does nothing at an empty prompt.

@@ -12,6 +12,8 @@
  * command that restarts the router. This module decides which scripts can
  * carry one and what a missing one means. Measured on CHR 7.20.8, 7.24.8,
  * 7.25.3 and 7.26rc4, and over SSH on 6.49.24 too.
+ *
+ * An interactive console needs one more step, {@link consoleScript} (#761).
  */
 
 import { hasStructuralDefect } from "../explain/defects.ts";
@@ -52,7 +54,7 @@ const MAX_MARKED_BYTES = 60_000;
  */
 export function endMarkerFor(
 	script: string,
-	via: "rest-api" | "native-api" | "ssh",
+	via: "rest-api" | "native-api" | "ssh" | "mac-telnet",
 ): string | undefined {
 	// As JSON, because REST sends it that way and it is never shorter.
 	if (Buffer.byteLength(JSON.stringify(script)) > MAX_MARKED_BYTES) {
@@ -95,6 +97,29 @@ export function mayHaveReturned(script: string): boolean {
  */
 export function mayRunJob(script: string): boolean {
 	return hasWord(wordsIn(scriptCode(script)), JOBS) || runsOtherCode(script);
+}
+
+/**
+ * `script` and its end marker as one block for an interactive console, such as
+ * MAC-Telnet (#761). A console runs each line it is given on its own, so a
+ * marker on a line after the script prints even when the script failed. In a
+ * block the first error stops everything, and a `:local` reaches the next line.
+ *
+ * Only for a script that passed the `:parse` gate: with a syntax error inside,
+ * the console prints the error, drops the block and then runs the marker line.
+ */
+export function consoleScript(script: string, marker: string): string {
+	return `{\n${script}\n${endMarkerStatement(marker)}\n}`;
+}
+
+/**
+ * Read what a console printed for a {@link consoleScript}, its echo and prompts
+ * already removed. The marker is on a row of its own, so exactly one line break
+ * before it is not the script's output.
+ */
+export function readConsoleScriptEnd(raw: string, marker: string): ScriptEnd {
+	const { text, reachedEnd } = readScriptEnd(raw, marker, "");
+	return { text: reachedEnd ? text.replace(/\r?\n$/, "") : text, reachedEnd };
 }
 
 export interface ScriptEnd {

@@ -577,13 +577,39 @@ describe("mapRouterOsResultError", () => {
 		expect(performance.now() - start).toBeLessThan(1_000);
 	});
 
-	test("the location alone proves nothing over ssh or mac-telnet (#743)", () => {
-		for (const transport of ["ssh", "mac-telnet"] as const) {
-			expect(
-				mapRouterOsResultError("before\r\ninner (:error; line 1)", {
-					transport,
-				}),
-			).toBeUndefined();
+	test("the location alone proves nothing over ssh (#743)", () => {
+		expect(
+			mapRouterOsResultError("before\r\ninner (:error; line 1)", {
+				transport: "ssh",
+			}),
+		).toBeUndefined();
+	});
+
+	// On a console only an import or a job gives a location (#761).
+	test("over mac-telnet the location is a job's or an import's failure", () => {
+		const text =
+			"a\nvalue of mtu out of range (0..65536) (/interface/ethernet/set (mtu); line 1)";
+		expect(
+			mapRouterOsResultError(text, {
+				transport: "mac-telnet",
+				scriptEnded: true,
+			}),
+		).toMatchObject({
+			code: "routeros/command-failed",
+			summary: "RouterOS command failed: value of mtu out of range (0..65536)",
+		});
+	});
+
+	test("`Script Error:` counts only on a console, and not after the end marker", () => {
+		const text = "a\nScript Error: syntax error (line 2 column 7)";
+		const mapped = (opts: Parameters<typeof mapRouterOsResultError>[1]) =>
+			mapRouterOsResultError(text, opts)?.code;
+		expect(mapped({ transport: "mac-telnet" })).toBe("routeros/command-failed");
+		expect(
+			mapped({ transport: "mac-telnet", scriptEnded: true }),
+		).toBeUndefined();
+		for (const transport of ["rest-api", "native-api"] as const) {
+			expect(mapped({ transport })).toBeUndefined();
 		}
 	});
 

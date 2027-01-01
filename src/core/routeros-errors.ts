@@ -444,8 +444,9 @@ function isResultDiagnostic(text: string): boolean {
  * REST and the native API say in no other way that a script failed, so there
  * the location is enough, whatever the message (#743). A script that prints
  * such text last, such as a caught error, is therefore reported as failed. SSH
- * and MAC-Telnet do not use that rule: SSH has its own failure signal
- * (`src/protocols/ssh.ts`), and MAC-Telnet is not measured.
+ * does not use that rule, because it has its own failure signal
+ * (`src/protocols/ssh.ts`). A MAC-Telnet console shows a location only from an
+ * import or a job, and has two more texts for a failed import (#761).
  */
 export function mapRouterOsResultError(
 	raw: string,
@@ -454,14 +455,17 @@ export function mapRouterOsResultError(
 	const trimmed = raw.trim();
 	if (trimmed.length === 0) return undefined;
 	const last = trimmed.slice(trimmed.lastIndexOf("\n") + 1).trim();
-	if (opts.transport === "rest-api" || opts.transport === "native-api") {
+	if (opts.transport !== undefined && opts.transport !== "ssh") {
 		if (
 			endsWithLogPrint(opts.script ?? "") &&
 			ROUTEROS_SCRIPT_LOG_ENTRY.test(last)
 		) {
 			return undefined;
 		}
-		const failure = scriptFailure(trimmed, last);
+		const failure =
+			(opts.transport === "mac-telnet" && !opts.scriptEnded
+				? consoleImportFailure(trimmed)
+				: undefined) ?? scriptFailure(trimmed, last);
 		if (failure !== undefined) {
 			const rule = scriptFailureRule(failure);
 			return rule
@@ -535,6 +539,24 @@ function verboseImportFailure(text: string): ScriptFailure | undefined {
 		block.slice(0, at).replace(QUOTED_OR_COMMENT, ""),
 	);
 	return raised || !message.includes("\n") ? { message, raised } : undefined;
+}
+
+/** A failed import on a console, at the start of a line (CHR 7.20.8 to 7.26rc4). */
+const CONSOLE_IMPORT_FAILURE =
+	/^(?:Script Error: ?|(?=Cannot (?:open|read) import file\b))/im;
+
+/**
+ * A failed `/import` on a console (#761): `Cannot open import file, file does
+ * not exist`, or `Script Error:`, the message and mostly the location in the
+ * file. centrs cannot tell from the missing end marker alone that an import
+ * failed, so this text decides. RouterOS also prints `Script Error: 5` for a file
+ * that ends in `:return 5`.
+ */
+function consoleImportFailure(text: string): ScriptFailure | undefined {
+	const match = CONSOLE_IMPORT_FAILURE.exec(text);
+	if (!match) return undefined;
+	const message = text.slice(match.index + match[0].length).trim();
+	return locatedFailure(message) ?? { message, raised: false };
 }
 
 /**

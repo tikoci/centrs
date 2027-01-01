@@ -12,13 +12,17 @@
  *   B. the **product command path** — `executeEnvelope()` over the resolver →
  *      `MacTelnetAdapter` → `createUdpMacTelnetTransport` (a real UDP socket) —
  *      with the bridge's UDP relay standing in for the L2 segment. This is the
- *      `commands/execute/examples.md` mac-telnet evidence (examples 20–22).
+ *      `commands/execute/examples.md` mac-telnet evidence (examples 20–24).
  *
  * The base flow is grounded on stock CHR 7.23.1 (see `mac-telnet-console.ts` and
  * `commands/execute/README.md`). REST is the source of truth for cross-checks.
  */
 
 import { describe, expect, test } from "bun:test";
+import {
+	consoleScript,
+	readConsoleScriptEnd,
+} from "../../src/core/script-end.ts";
 import type { CentrsError } from "../../src/errors.ts";
 import { executeEnvelope } from "../../src/execute.ts";
 import { parseMac } from "../../src/protocols/mac-telnet.ts";
@@ -96,6 +100,33 @@ const READER_CASES: [string, string, string][] = [
 		`${repeated("y", 1100)}; :put ("head\\n" . $s)`,
 		`head\n${"y".repeat(1100)}`,
 	],
+];
+/**
+ * `[script, output, whether it runs to its end]` (#761). Measured on CHR 7.20.8,
+ * 7.25.3 and 7.26rc4.
+ */
+const END_MARKER_CASES: [string, string, boolean][] = [
+	[
+		"/interface/ethernet/set ether1 mtu=99999999",
+		"value of mtu out of range (0..65536)",
+		false,
+	],
+	["/system/clock/set date=foo", "invalid date", false],
+	[":put before; :error boom", "before\nboom", false],
+	[":put a\n:error boom\n:put c", "a\nboom", false],
+	[":put before; :return 5", "before\n5", false],
+	["/import nosuch.rsc", "Cannot open import file, file does not exist", false],
+	[
+		"/import mt761.rsc",
+		"a\nScript file loaded and executed successfully",
+		true,
+	],
+	[':put "division by zero"', "division by zero", true],
+	[":onerror e in={:error boom} do={:put $e}", "boom", true],
+	[":put a\n# note", "a", true],
+	[':put ""', "", true],
+	[':put "a"; :put ""', "a\n", true],
+	[":put a\n:put b", "a\nb", true],
 ];
 const ENVELOPE_CASES = [
 	"trailing newline",
@@ -210,6 +241,24 @@ describeFast("execute over mac-telnet (console reader + command path)", () => {
 					lines.join("\n"),
 				);
 			}
+			// 23 — the end marker: every one of these failures prints only its text.
+			await chr.exec('/file/add name=mt761.rsc contents=":put a"');
+			const marker = "centrs-end-0123456789abcdef";
+			for (const [command, text, reachedEnd] of END_MARKER_CASES) {
+				const { output } = await cons.run(consoleScript(command, marker));
+				expect(readConsoleScriptEnd(output, marker), command).toEqual({
+					text: reachedEnd ? (await cons.run(command)).output : text,
+					reachedEnd,
+				});
+				if (reachedEnd) {
+					expect(readConsoleScriptEnd(output, marker).text, command).toBe(text);
+				}
+			}
+			// Longer than one datagram; the whole script used to get no reply.
+			const long = `${":local a 1;\n".repeat(150)}:put done`;
+			expect((await cons.run(consoleScript(long, marker))).output).toBe(
+				`done\n${marker}`,
+			);
 			cons.close();
 			cons = undefined;
 			// Detach the (now closed) console from the bridge; section B drives the
@@ -303,6 +352,49 @@ describeFast("execute over mac-telnet (console reader + command path)", () => {
 				expect(retOf(ran.data).split("\n"), command).toEqual(lines);
 			}
 
+			// 23 — a write, then a refused command, through the product path.
+			const failed = await executeEnvelope({
+				...base,
+				command:
+					"/ip/firewall/address-list/add list=mt761 address=192.0.2.9; /queue/simple/add name=q target=zz",
+				yes: true,
+			});
+			expect(failed.ok).toBe(false);
+			if (failed.ok) return;
+			expect(failed.error.code).toBe("routeros/command-failed");
+			expect(failed.error.context).toMatchObject({ partialRunPossible: true });
+			expect(failed.error.context?.["detail"]).toStartWith(
+				"invalid value for argument target:\n",
+			);
+			expect(failed.warnings.map((w) => w.code)).toContain(
+				"transport/write-outcome-unknown",
+			);
+			expect(JSON.stringify(failed)).not.toContain("centrs-end-");
+			expect(
+				asRecordArray(await chr.rest("/ip/firewall/address-list?list=mt761")),
+			).toHaveLength(1);
+			const noImport = await executeEnvelope({
+				...base,
+				command: "/import nosuch.rsc",
+				yes: true,
+			});
+			expect(noImport.ok).toBe(false);
+			if (noImport.ok) return;
+			expect(noImport.error.summary).toBe(
+				"RouterOS command failed: Cannot open import file, file does not exist",
+			);
+
+			// 24 — several lines run as one script, and text alone is no failure.
+			const lines = await executeEnvelope({
+				...base,
+				command: ':local x "division by zero"\n:put $x',
+				yes: true,
+			});
+			expect(lines).toMatchObject({
+				ok: true,
+				data: { ret: "division by zero" },
+			});
+
 			const resource = asRecord(await chr.rest("/system/resource"));
 			console.log(
 				`  mac-telnet execute: routeros=${resource["version"]} primeMs=${primeMs} ` +
@@ -317,7 +409,7 @@ describeFast("execute over mac-telnet (console reader + command path)", () => {
 				quickChrName: chr.name,
 				requestedChannel: started.requestedChannel,
 				requestedVersion: started.requestedVersion,
-				exampleIds: [20, 21, 22, "V10"],
+				exampleIds: [20, 21, 22, 23, 24, "V10"],
 			});
 		} finally {
 			cons?.close();
