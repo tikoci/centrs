@@ -170,7 +170,7 @@ selection**, examples F1–F5). `romon` and `winbox-terminal` remain
     a script that `/system/script/run` starts prints only its own text and is missed.
   - Over `mac-telnet`, a script sent with `--validate=false` carries no marker
     ([why](#mac-telnet-l2-validation)).
-  - `api` on `/execute` sends the caller's script without the marker (#762).
+  - `api` on `/execute` uses the same marker and the same rules (#762).
   - Starting a background job with `:execute` is a success once the job starts.
 - Output is *string*-shaped for script-mode; richer parsing is a future
   concern. The envelope must still distinguish RouterOS errors from successful

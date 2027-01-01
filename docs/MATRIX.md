@@ -547,6 +547,13 @@ done or declined. A nit that needs more explanation is an issue.
   pass an unknown property (`/container/print proplist=status` then fails as
   `routeros/invalid-value`, tikoci/app-t3code#29). A
   `/console/inspect request=completion` check of the names would catch it.
+- `execute --cmr`: a client failure that centrs does not recognize, such as
+  division by zero, gets `routeros/api-trap` (native-api) or
+  `routeros/request-failed` (rest-api) instead of `routeros/command-failed`
+  (CHR 7.26rc4).
+- `/cmr/device/run-script` called directly through `execute` or `api`: when the
+  script fails on the client, the envelope is `ok: true` and only the rows say
+  `status: failed`. A warning could say so and point at `execute --cmr`.
 - `btest` UDP: RouterOS's `tx-size` includes the 28-byte IP+UDP header (a
   1000 sends a 972-byte payload), while centrs sends the full size as payload;
   RouterOS's UDP client also fans out over 20 source ports

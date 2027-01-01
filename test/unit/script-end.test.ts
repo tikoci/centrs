@@ -11,13 +11,15 @@ import {
 } from "../../src/core/script-end.ts";
 import type { CentrsError } from "../../src/errors.ts";
 import { executeEnvelope } from "../../src/execute.ts";
-import {
-	encodeSentence,
-	SentenceReader,
-} from "../../src/protocols/native-api.ts";
 import { SshExecClient, type SshExecResult } from "../../src/protocols/ssh.ts";
 import { replyToEnd, sentEndMarker } from "./end-marker-reply.ts";
 import { HERMETIC_ENV } from "./hermetic-env.ts";
+import {
+	nativeRouter,
+	type Run,
+	restRouter,
+	stopRouters,
+} from "./script-router.ts";
 
 // cspell:ignore retu
 const MARKER = "centrs-end-0123456789abcdef";
@@ -299,59 +301,7 @@ describe("lastRouterOsText", () => {
 	])("%j", (output, last) => expect(lastRouterOsText(output)).toBe(last));
 });
 
-/** RouterOS behind REST or the native API: `run` answers each script but `:parse`. */
-type Run = (script: string) => string;
-const servers: { stop(force: boolean): void }[] = [];
-afterEach(() => {
-	for (const server of servers.splice(0)) server.stop(true);
-});
-
-const answer = (script: string, run: Run, sent: string[]): string => {
-	if (script.startsWith(":put [:parse ")) {
-		// The check reads the script as the user wrote it.
-		expect(script).not.toContain("centrs-end-");
-		return "(evl /put)";
-	}
-	sent.push(script);
-	return run(script);
-};
-
-function restRouter(run: Run, sent: string[]): number {
-	const server = Bun.serve({
-		hostname: "127.0.0.1",
-		port: 0,
-		async fetch(request) {
-			const { script } = (await request.json()) as { script: string };
-			return Response.json({ ret: answer(script, run, sent) });
-		},
-	});
-	servers.push(server);
-	return server.port as number;
-}
-
-function nativeRouter(run: Run, sent: string[]): number {
-	const readers = new WeakMap<object, SentenceReader>();
-	const listener = Bun.listen({
-		hostname: "127.0.0.1",
-		port: 0,
-		socket: {
-			open: (socket) => void readers.set(socket, new SentenceReader()),
-			data(socket, chunk) {
-				for (const words of readers.get(socket)?.push(new Uint8Array(chunk)) ??
-					[]) {
-					const tag = words.find((word) => word.startsWith(".tag=")) ?? "";
-					const script = words.find((word) => word.startsWith("=script="));
-					const ret = script && answer(script.slice(8), run, sent);
-					socket.write(
-						encodeSentence(["!done", ...(ret ? [`=ret=${ret}`] : []), tag]),
-					);
-				}
-			},
-		},
-	});
-	servers.push(listener);
-	return listener.port;
-}
+afterEach(stopRouters);
 
 const WRITE = "/ip/firewall/address-list/add list=p address=192.0.2.9; ";
 
